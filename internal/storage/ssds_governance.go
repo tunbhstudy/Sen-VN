@@ -128,10 +128,38 @@ func (s *Store) ListGovernanceRecords(kindFilter, phaseFilter string) ([]Governa
 		r.Approved = app != 0
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Tổng hợp trạng thái phê duyệt từ các bản ghi DECISION nối tiếp (chỉ khi lọc theo loại cụ thể để không làm sai lệch VerifyGovernanceChain).
+	if len(out) > 0 && strings.TrimSpace(kindFilter) != "" && !strings.EqualFold(strings.TrimSpace(kindFilter), "DECISION") {
+		decRows, dErr := s.db.Query(`SELECT payload_json FROM ssds_governance WHERE record_kind = 'DECISION' AND approved = 1`)
+		if dErr == nil {
+			defer decRows.Close()
+			approvedQuotes := make(map[string]string)
+			for decRows.Next() {
+				var p string
+				if decRows.Scan(&p) == nil {
+					var obj map[string]string
+					if json.Unmarshal([]byte(p), &obj) == nil {
+						if tid := strings.TrimSpace(obj["target_record_id"]); tid != "" {
+							approvedQuotes[tid] = obj["approver_quote"]
+						}
+					}
+				}
+			}
+			for i := range out {
+				if q, ok := approvedQuotes[out[i].RecordID]; ok {
+					out[i].Approved = true
+					out[i].PayloadJSON = mergeApprovalIntoPayload(out[i].PayloadJSON, q)
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
-// ApproveGovernanceRecord phê duyệt một bản ghi quản trị kèm câu trích dẫn tường minh và niêm phong lại chuỗi băm trong giao dịch.
+// ApproveGovernanceRecord phê duyệt một bản ghi quản trị bằng cách nối thêm bản ghi DECISION mới (strict append-only, không sửa lịch sử).
 func (s *Store) ApproveGovernanceRecord(recordID, approverQuote string) error {
 	cleanID := strings.TrimSpace(recordID)
 	quote := redact.ScrubText(strings.TrimSpace(approverQuote))
@@ -145,64 +173,32 @@ func (s *Store) ApproveGovernanceRecord(recordID, approverQuote string) error {
 		return fmt.Errorf("cannot approve on tampered governance chain: %w", err)
 	}
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	rows, err := tx.Query(`
-		SELECT rowid, record_id, record_kind, phase_id, authority_level, author_role, reviewer_role,
-		       evidence_mode, verdict, payload_json, approved, expires_at, prev_hash, entry_hash, created_at
-		FROM ssds_governance ORDER BY rowid ASC
-	`)
-	if err != nil {
-		return err
-	}
-	type rowItem struct {
-		rowID int64
-		rec   GovernanceRecord
-	}
-	var items []rowItem
-	found := false
-	for rows.Next() {
-		var it rowItem
-		var app int
-		if err := rows.Scan(
-			&it.rowID, &it.rec.RecordID, &it.rec.RecordKind, &it.rec.PhaseID, &it.rec.AuthorityLevel,
-			&it.rec.AuthorRole, &it.rec.ReviewerRole, &it.rec.EvidenceMode, &it.rec.Verdict,
-			&it.rec.PayloadJSON, &app, &it.rec.ExpiresAt, &it.rec.PrevHash, &it.rec.EntryHash, &it.rec.CreatedAt,
-		); err != nil {
-			rows.Close()
-			return err
-		}
-		it.rec.Approved = app != 0
-		if it.rec.RecordID == cleanID {
-			found = true
-			it.rec.Approved = true
-			it.rec.PayloadJSON = mergeApprovalIntoPayload(it.rec.PayloadJSON, quote)
-		}
-		items = append(items, it)
-	}
-	rows.Close()
-	if !found {
+	var targetPhase, targetAuth string
+	err := s.db.QueryRow(`SELECT phase_id, authority_level FROM ssds_governance WHERE record_id = ?`, cleanID).Scan(&targetPhase, &targetAuth)
+	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("governance record %q not found", cleanID)
 	}
-
-	prev := "GENESIS"
-	for _, it := range items {
-		it.rec.PrevHash = prev
-		it.rec.EntryHash = ComputeGovernanceHash(it.rec)
-		prev = it.rec.EntryHash
-		if _, err := tx.Exec(`
-			UPDATE ssds_governance
-			SET payload_json = ?, approved = ?, prev_hash = ?, entry_hash = ?
-			WHERE rowid = ?
-		`, it.rec.PayloadJSON, boolToInt(it.rec.Approved), it.rec.PrevHash, it.rec.EntryHash, it.rowID); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
-	return tx.Commit()
+
+	payloadBytes, _ := json.Marshal(map[string]string{
+		"target_record_id": cleanID,
+		"approver_quote":   quote,
+		"approved_at":      nowUTC(),
+	})
+	_, err = s.AppendGovernanceRecord(GovernanceRecord{
+		RecordKind:     "DECISION",
+		PhaseID:        targetPhase,
+		AuthorityLevel: targetAuth,
+		AuthorRole:     "Governance Approver",
+		ReviewerRole:   "User",
+		EvidenceMode:   "HUMAN_APPROVAL",
+		Verdict:        "PASS",
+		PayloadJSON:    string(payloadBytes),
+		Approved:       true,
+	})
+	return err
 }
 
 // VerifyGovernanceChain đối chiếu tính toàn vẹn của chuỗi băm SHA-256 trên toàn bộ bảng ssds_governance từ mốc GENESIS.

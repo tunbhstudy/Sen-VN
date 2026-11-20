@@ -2,6 +2,8 @@
 package bridge
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -117,9 +119,11 @@ func scanAgentsDirAtLevel(agentsDir string, st *CompanionStatus) {
 func verifyExistingSignedConfig(root string) (*runtimeConfigView, bool, error) {
 	cfgPath := filepath.Join(root, ".sen", "config.json")
 	sumPath := filepath.Join(root, ".sen", "config.sha256")
+	hmacPath := filepath.Join(root, ".sen", "config.hmac")
 	_, cfgErr := os.Stat(cfgPath)
 	_, sumErr := os.Stat(sumPath)
-	if os.IsNotExist(cfgErr) && os.IsNotExist(sumErr) {
+	_, hmacErr := os.Stat(hmacPath)
+	if os.IsNotExist(cfgErr) && os.IsNotExist(sumErr) && os.IsNotExist(hmacErr) {
 		return nil, false, nil
 	}
 	raw, err := os.ReadFile(cfgPath)
@@ -133,6 +137,13 @@ func verifyExistingSignedConfig(root string) (*runtimeConfigView, bool, error) {
 	sum := sha256.Sum256(raw)
 	if strings.TrimSpace(string(sumBytes)) != hex.EncodeToString(sum[:]) {
 		return nil, true, fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected)")
+	}
+	if !os.IsNotExist(hmacErr) {
+		key, kErr := os.ReadFile(filepath.Join(root, ".sen", ".secret_key"))
+		sigBytes, hErr := os.ReadFile(hmacPath)
+		if kErr != nil || hErr != nil || !verifyConfigHMAC(raw, key, strings.TrimSpace(string(sigBytes))) {
+			return nil, true, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
+		}
 	}
 	var cfg runtimeConfigView
 	if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
@@ -223,7 +234,33 @@ func writeAndSignConfigView(root string, cfg runtimeConfigView) error {
 		return err
 	}
 	sum := sha256.Sum256(data)
-	return os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o644); err != nil {
+		return err
+	}
+	keyPath := filepath.Join(root, ".sen", ".secret_key")
+	key, err := os.ReadFile(keyPath)
+	if err != nil || len(key) < 32 {
+		key = make([]byte, 32)
+		if _, rErr := rand.Read(key); rErr != nil {
+			return rErr
+		}
+		if wErr := os.WriteFile(keyPath, key, 0o600); wErr != nil {
+			return wErr
+		}
+	}
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return os.WriteFile(filepath.Join(root, ".sen", "config.hmac"), []byte(hex.EncodeToString(m.Sum(nil))+"\n"), 0o600)
+}
+
+func verifyConfigHMAC(data, key []byte, expectedHex string) bool {
+	got, err := hex.DecodeString(expectedHex)
+	if err != nil {
+		return false
+	}
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return hmac.Equal(m.Sum(nil), got)
 }
 
 // MatchRuleGlob kiểm tra xem đường dẫn tệp đang xét có khớp với mẫu path_glob của một luật dự án hay không.

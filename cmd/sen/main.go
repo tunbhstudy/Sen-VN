@@ -2,6 +2,8 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -168,8 +170,9 @@ func loadConfig(root string) (Config, error) {
 	}
 	cfgPath := filepath.Join(root, ".sen", "config.json")
 	sumPath := filepath.Join(root, ".sen", "config.sha256")
+	hmacPath := filepath.Join(root, ".sen", "config.hmac")
 	hasCfg := fileExists(cfgPath)
-	hasSum := fileExists(sumPath)
+	hasSum := fileExists(sumPath) || fileExists(hmacPath)
 	if hasCfg || hasSum {
 		raw, err := os.ReadFile(cfgPath)
 		if err != nil || len(raw) == 0 {
@@ -178,6 +181,13 @@ func loadConfig(root string) (Config, error) {
 		expectedBytes, sErr := os.ReadFile(sumPath)
 		if sErr != nil || strings.TrimSpace(string(expectedBytes)) != sha256Hex(raw) {
 			return cfg, fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected)")
+		}
+		if fileExists(hmacPath) {
+			key, kErr := os.ReadFile(filepath.Join(root, ".sen", ".secret_key"))
+			sigBytes, hErr := os.ReadFile(hmacPath)
+			if kErr != nil || hErr != nil || !verifyHMAC(raw, key, strings.TrimSpace(string(sigBytes))) {
+				return cfg, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
+			}
 		}
 		cfg.ProjectVerifyCmd = nil
 		if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
@@ -199,7 +209,7 @@ func loadConfig(root string) (Config, error) {
 	return cfg, nil
 }
 
-// saveConfig ghi .sen/config.json kèm tệp băm đối chứng .sen/config.sha256.
+// saveConfig ghi .sen/config.json kèm chữ ký HMAC-SHA256 (.sen/config.hmac) và .sen/config.sha256.
 func saveConfig(root string, cfg Config) error {
 	p := filepath.Join(root, ".sen", "config.json")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -213,7 +223,46 @@ func saveConfig(root string, cfg Config) error {
 	if err := os.WriteFile(p, data, 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(sha256Hex(data)+"\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(sha256Hex(data)+"\n"), 0o644); err != nil {
+		return err
+	}
+	key, err := ensureHMACSecretKey(root)
+	if err != nil {
+		return err
+	}
+	mac := computeHMAC(data, key)
+	return os.WriteFile(filepath.Join(root, ".sen", "config.hmac"), []byte(mac+"\n"), 0o600)
+}
+
+func ensureHMACSecretKey(root string) ([]byte, error) {
+	keyPath := filepath.Join(root, ".sen", ".secret_key")
+	if key, err := os.ReadFile(keyPath); err == nil && len(key) >= 32 {
+		return key, nil
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+func computeHMAC(data, key []byte) string {
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func verifyHMAC(data, key []byte, expectedHex string) bool {
+	got, err := hex.DecodeString(expectedHex)
+	if err != nil {
+		return false
+	}
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return hmac.Equal(m.Sum(nil), got)
 }
 
 // applyExpressFlagIfVisited cập nhật cờ express_mode vào .sen/config.json nếu người dùng truyền tường minh trên CLI.

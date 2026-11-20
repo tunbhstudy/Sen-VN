@@ -395,3 +395,65 @@ func executeControlledVersionUpgrade(st *storage.Store, root string, fs *flag.Fl
 	fmt.Fprintf(stdout, "Upgraded project SSDS standard to v%s (signed .sen/config.json updated)\n", cfg.SSDSVersion)
 	return nil
 }
+
+// sdlcReviewPack đóng gói tài liệu bàn giao thô và tiêu chí thành gói phản biện mù (.sen/review_packs/<id>.json).
+func sdlcReviewPack(cwd string, args []string, stdout io.Writer) error {
+	reordered := reorderFlagsFirst(args, map[string]bool{"phase": true, "author-model": true})
+	fs := flag.NewFlagSet("sdlc review-pack", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	phaseFlag := fs.String("phase", "", "SDLC phase ID")
+	authorModelFlag := fs.String("author-model", "", "author model identifier (e.g. gemini-flash)")
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	root := resolveProjectRoot(cwd)
+	st, err := openExistingStore(root)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	phaseID := strings.ToUpper(strings.TrimSpace(*phaseFlag))
+	if phaseID == "" {
+		if proj, _ := st.GetSSDSProject(); proj != nil {
+			phaseID = proj.CurrentPhase
+		}
+	}
+	pack, err := ssds.CreateBlindReviewPack(st, root, phaseID, *authorModelFlag)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Created Blind Review Packet: %s [phase=%s author_model=%s files=%d]\n",
+		pack.PackID, pack.PhaseID, pack.AuthorModel, len(pack.DeliverableHashes))
+	return nil
+}
+
+// sdlcReviewSubmit nộp kết quả phản biện mù với kiểm tra khác model, chống mớm cung và đối chiếu hash.
+func sdlcReviewSubmit(cwd string, args []string, stdout io.Writer) error {
+	reordered := reorderFlagsFirst(args, map[string]bool{
+		"pack": true, "reviewer-model": true, "transcript": true, "verdict": true, "notes": true,
+	})
+	fs := flag.NewFlagSet("sdlc review-submit", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	packFlag := fs.String("pack", "", "blind review packet ID")
+	revModelFlag := fs.String("reviewer-model", "", "reviewer model identifier (must differ from author-model)")
+	transcriptFlag := fs.String("transcript", "", "optional path to reviewer transcript file")
+	verdictFlag := fs.String("verdict", "", "PASS|FAIL")
+	notesFlag := fs.String("notes", "", "objective review findings")
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	root := resolveProjectRoot(cwd)
+	st, err := openExistingStore(root)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	rec, err := ssds.SubmitBlindReview(st, root, *packFlag, *revModelFlag, *transcriptFlag, *verdictFlag, *notesFlag)
+	if err != nil {
+		return err
+	}
+	_ = ssds.SyncProjectStateFiles(st, root)
+	fmt.Fprintf(stdout, "Recorded Blind Review %s [phase=%s mode=%s verdict=%s author=%q reviewer=%q]\n",
+		rec.RecordID, rec.PhaseID, rec.EvidenceMode, rec.Verdict, rec.AuthorRole, rec.ReviewerRole)
+	return nil
+}

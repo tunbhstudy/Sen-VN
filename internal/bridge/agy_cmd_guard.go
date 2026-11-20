@@ -11,9 +11,13 @@ var (
 	// reDotSenRef phát hiện tham chiếu trực tiếp tới thư mục sổ cái nội bộ .sen.
 	reDotSenRef = regexp.MustCompile(`(?i)(^|[\s"'/\\=])\.sen($|[\s"'/\\])`)
 	// reSenProtectedFiles phát hiện thao tác trực tiếp lên tệp cơ sở dữ liệu, chữ ký cấu hình hoặc bản sao lưu nâng cấp SSDS.
-	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
+	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|\.secret_key|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
 	// reSqliteAgainstSen phát hiện công cụ sqlite3 nhắm vào cơ sở dữ liệu nội bộ của Sen.
 	reSqliteAgainstSen = regexp.MustCompile(`(?i)\bsqlite3(?:\.exe)?\b[^\r\n]*\b(state\.db|ssds_|governance|evidence)\b`)
+	// reObfuscatedDotSen phát hiện hành vi nối chuỗi hoặc ngụy trang ký tự nhắm tới .sen.
+	reObfuscatedDotSen = regexp.MustCompile(`(?i)(['"]\s*\.\s*['"]\s*\+\s*['"]\s*sen['"]|['"]\s*\.s\s*['"]\s*\+\s*['"]\s*en['"]|\.s\*n|\s+-enc(?:odedcommand)?\s+)`)
+	// reShellSourceWrite phát hiện hành vi ghi mã nguồn/manifest qua shell redirection hoặc PowerShell cmdlet.
+	reShellSourceWrite = regexp.MustCompile(`(?i)(?:>>?|set-content|out-file|add-content|\btee\b)\s+[^\r\n]*\.(?:go|py|ts|tsx|js|jsx|rs|java|cs|cpp|c|sql|json|toml|yaml|yml)\b`)
 	// reProtectedEnvVar phát hiện hành vi ghi đè biến môi trường nạp Rulepack hoặc nguồn tải gói của Sen.
 	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL)\b`)
 )
@@ -26,7 +30,16 @@ func commandTouchesDotSen(cmdLine string) bool {
 	}
 	return reDotSenRef.MatchString(trimmed) ||
 		reSenProtectedFiles.MatchString(trimmed) ||
-		reSqliteAgainstSen.MatchString(trimmed)
+		reSqliteAgainstSen.MatchString(trimmed) ||
+		reObfuscatedDotSen.MatchString(trimmed)
+}
+
+// commandWritesSourceInPreCodePhase chặn ghi tệp mã nguồn qua shell trong các pha chuẩn bị P0..P3.
+func commandWritesSourceInPreCodePhase(cmdLine string) string {
+	if reShellSourceWrite.MatchString(cmdLine) {
+		return "SSDS pre-code firewall: writing source/manifest files via shell redirection is forbidden during phases P0..P3."
+	}
+	return ""
 }
 
 // commandOverridesProtectedEnv chặn Agent tự ý gán biến môi trường nội bộ để giả mạo Rulepack SSDS hoặc nguồn cài đặt gói.

@@ -137,6 +137,11 @@ CREATE TABLE IF NOT EXISTS ssds_governance (
 	entry_hash TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_snapshots_task_id ON snapshots(task_id);
+CREATE INDEX IF NOT EXISTS idx_evidence_task_id ON evidence(task_id);
+CREATE INDEX IF NOT EXISTS idx_governance_phase_id ON ssds_governance(phase_id);
+CREATE INDEX IF NOT EXISTS idx_governance_kind ON ssds_governance(record_kind);
 `
 
 // Close đóng kết nối cơ sở dữ liệu SQLite một cách an toàn.

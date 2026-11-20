@@ -50,6 +50,10 @@ func cmdSDLC(cwd string, args []string, stdout io.Writer) error {
 		return sdlcGate(cwd, rest, stdout)
 	case "review":
 		return sdlcReview(cwd, rest, stdout)
+	case "review-pack":
+		return sdlcReviewPack(cwd, rest, stdout)
+	case "review-submit":
+		return sdlcReviewSubmit(cwd, rest, stdout)
 	case "approve":
 		return sdlcApprove(cwd, rest, stdout)
 	case "impact":

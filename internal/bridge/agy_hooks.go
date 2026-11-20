@@ -252,6 +252,19 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 				"reason":   rawReason,
 			})
 		}
+		if st != nil {
+			if proj, _ := st.GetSSDSProject(); proj != nil {
+				p := strings.ToUpper(proj.CurrentPhase)
+				if p == "P0" || p == "P1" || p == "P2" || p == "P3" {
+					if writeReason := commandWritesSourceInPreCodePhase(cmdLine); writeReason != "" {
+						return writeJSON(stdout, map[string]any{
+							"decision": "deny",
+							"reason":   writeReason,
+						})
+					}
+				}
+			}
+		}
 		if ask, govReason := commandRequiresHumanGovernanceConfirmation(cmdLine); ask {
 			return writeJSON(stdout, map[string]any{
 				"decision": "force_ask",
