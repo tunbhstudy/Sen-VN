@@ -97,6 +97,14 @@ func DetectSoftwareIntent(projectRoot, userPrompt string) DetectionResult {
 		res.Reason = "read-only explanation or lookup without software creation/modification verbs"
 		return res
 	}
+	hasNonTechWriting := hasAnyPhrase(folded, []string{
+		"bai bao cao", "bao cao phan tich", "bai luan", "bai van", "bai tho", "thuyet trinh", "slide",
+		"giao duc", "kinh te", "xa hoi", "essay", "report on", "presentation", "blog post",
+	})
+	if hasNonTechWriting && !hasExplicitCodeArtifact && !hasCode {
+		res.Reason = "non-software document/report writing request"
+		return res
+	}
 	if (domainProf == "video" || domainProf == "media" || hasPureMediaOrDocs) && !hasExplicitCodeArtifact {
 		res.Reason = "non-software media/video/documentation request"
 		return res

@@ -22,16 +22,73 @@ const (
 	allowDeleteMarker = ".allow_delete"
 )
 
-// ignoredDirs liệt kê các thư mục hệ thống/phụ thuộc được bỏ qua khi quét ảnh chụp workspace.
+// ignoredDirs liệt kê tập thống nhất các thư mục hệ thống/build/cache được bỏ qua trên mọi công cụ quét của Sen.
 var ignoredDirs = map[string]bool{
-	".git":         true,
-	".sen":         true,
-	".agents":      true,
-	"node_modules": true,
-	".venv":        true,
-	"dist":         true,
-	"build":        true,
-	"__pycache__":  true,
+	".git":          true,
+	".sen":          true,
+	".agents":       true,
+	"node_modules":  true,
+	".venv":         true,
+	"venv":          true,
+	"dist":          true,
+	"build":         true,
+	"__pycache__":   true,
+	"vendor":        true,
+	"target":        true,
+	"bin":           true,
+	"obj":           true,
+	".next":         true,
+	".nuxt":         true,
+	".svelte-kit":   true,
+	".cache":        true,
+	"coverage":      true,
+	".pytest_cache": true,
+	".mypy_cache":   true,
+	".gradle":       true,
+	".terraform":    true,
+	"pods":          true,
+	"out":           true,
+}
+
+// IsIgnoredDir trả về true nếu tên thư mục nằm trong danh sách thư mục hệ thống/build/cache chuẩn của Sen.
+func IsIgnoredDir(name string) bool {
+	return ignoredDirs[strings.ToLower(strings.TrimSpace(name))]
+}
+
+// loadSenIgnorePatterns đọc danh sách pattern bỏ qua bổ sung từ tệp .senignore (nếu có tại gốc dự án).
+func loadSenIgnorePatterns(root string) []string {
+	raw, err := os.ReadFile(filepath.Join(root, ".senignore"))
+	if err != nil {
+		return nil
+	}
+	var pats []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		p := strings.TrimSpace(line)
+		if p == "" || strings.HasPrefix(p, "#") {
+			continue
+		}
+		pats = append(pats, strings.Trim(filepath.ToSlash(p), "/"))
+	}
+	return pats
+}
+
+// matchesSenIgnore kiểm tra đường dẫn tương đối có khớp bất kỳ mẫu nào trong .senignore hay không.
+func matchesSenIgnore(rel string, pats []string) bool {
+	if len(pats) == 0 {
+		return false
+	}
+	lowerRel := strings.ToLower(rel)
+	base := strings.ToLower(filepath.Base(rel))
+	for _, p := range pats {
+		lp := strings.ToLower(p)
+		if lowerRel == lp || strings.HasPrefix(lowerRel, lp+"/") || base == lp {
+			return true
+		}
+		if ok, err := filepath.Match(lp, base); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureNoSymlinkChain kiểm tra từng chặng thư mục cha bằng os.Lstat để chặn symlink và NTFS junction trỏ ra ngoài.
@@ -59,8 +116,18 @@ func ensureNoSymlinkChain(root, rel string) error {
 
 // scanWorkspaceFiles duyệt toàn bộ cây dự án, từ chối symlink/reparse point và thu thập siêu dữ liệu từng tệp.
 func scanWorkspaceFiles(root string) (map[string]storage.Snapshot, []storage.Snapshot, error) {
+	return scanWorkspaceFilesWithCache(root, nil, nil)
+}
+
+// scanWorkspaceFilesWithCache tối ưu hiệu năng O(N) bằng stat-cache (size + mtime_ns): chỉ tính lại SHA-256 khi tệp thay đổi hoặc thuộc forceHashKeys.
+func scanWorkspaceFilesWithCache(
+	root string,
+	baseCache map[string]storage.Snapshot,
+	forceHashKeys map[string]bool,
+) (map[string]storage.Snapshot, []storage.Snapshot, error) {
 	byKey := make(map[string]storage.Snapshot)
 	var list []storage.Snapshot
+	ignorePats := loadSenIgnorePatterns(root)
 
 	err := filepath.WalkDir(root, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -78,9 +145,12 @@ func scanWorkspaceFiles(root string) (map[string]storage.Snapshot, []storage.Sna
 			return fmt.Errorf("symlink or reparse point forbidden in workspace: %s", rel)
 		}
 		if d.IsDir() {
-			if ignoredDirs[strings.ToLower(d.Name())] || isIsolatedNestedProjectDir(fullPath) {
+			if IsIgnoredDir(d.Name()) || matchesSenIgnore(rel, ignorePats) || isIsolatedNestedProjectDir(fullPath) {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if matchesSenIgnore(rel, ignorePats) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -90,18 +160,35 @@ func scanWorkspaceFiles(root string) (map[string]storage.Snapshot, []storage.Sna
 		if err != nil {
 			return err
 		}
+		key := PathKey(rel)
+		if baseCache != nil && !forceHashKeys[key] && !IsLockedAsset(rel) {
+			if cached, ok := baseCache[key]; ok && cached.OrigSHA256 != "" &&
+				cached.OrigSize == info.Size() && cached.OrigMtimeNS == info.ModTime().UnixNano() {
+				sn := storage.Snapshot{
+					RelPath:       rel,
+					ExistedBefore: true,
+					OrigSHA256:    cached.OrigSHA256,
+					OrigSize:      info.Size(),
+					OrigMtimeNS:   info.ModTime().UnixNano(),
+					IsLockedTest:  false,
+				}
+				byKey[key] = sn
+				list = append(list, sn)
+				return nil
+			}
+		}
 		sn, err := buildFileSnapshot(fullPath, rel, info)
 		if err != nil {
 			return err
 		}
-		byKey[PathKey(rel)] = sn
+		byKey[key] = sn
 		list = append(list, sn)
 		return nil
 	})
 	return byKey, list, err
 }
 
-// buildFileSnapshot tính SHA-256 cho tệp <=10MB; khóa bất biến cả tệp kiểm thử và tư liệu gốc (raw/master/footage/originals).
+// buildFileSnapshot tính SHA-256 đầy đủ cho tệp <=10MB hoặc sampled-SHA256 (đầu+giữa+cuối) cho tệp >10MB.
 func buildFileSnapshot(fullPath, rel string, info fs.FileInfo) (storage.Snapshot, error) {
 	sn := storage.Snapshot{
 		RelPath:       rel,
@@ -111,6 +198,11 @@ func buildFileSnapshot(fullPath, rel string, info fs.FileInfo) (storage.Snapshot
 		IsLockedTest:  IsLockedAsset(rel),
 	}
 	if info.Size() > MaxSnapshotBytes {
+		sum, err := hashFileSampledSHA256(fullPath, info.Size())
+		if err != nil {
+			return sn, err
+		}
+		sn.OrigSHA256 = sum
 		return sn, nil
 	}
 	sum, err := hashFileSHA256(fullPath)
@@ -119,6 +211,34 @@ func buildFileSnapshot(fullPath, rel string, info fs.FileInfo) (storage.Snapshot
 	}
 	sn.OrigSHA256 = sum
 	return sn, nil
+}
+
+// hashFileSampledSHA256 băm kích thước + 64KB đầu + 64KB giữa + 64KB cuối để bảo vệ tệp >10MB trong <1ms.
+func hashFileSampledSHA256(fullPath string, size int64) (string, error) {
+	f, err := os.Open(fullPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	const chunk = 64 * 1024
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "sampled:%d:", size)
+	buf := make([]byte, chunk)
+	offsets := []int64{0, size / 2, size - chunk}
+	for _, off := range offsets {
+		if off < 0 {
+			off = 0
+		}
+		n, rErr := f.ReadAt(buf, off)
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+		}
+		if rErr != nil && rErr != io.EOF {
+			return "", rErr
+		}
+	}
+	return "sampled:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // hashFileSHA256 đọc luồng dữ liệu tệp và trả về mã băm SHA-256 thập lục phân.
@@ -245,22 +365,38 @@ func normalizeAndValidateScope(root string, scopeFiles []string) ([]string, erro
 	return normScope, nil
 }
 
-// collectTaskSnapshots sao lưu các tài sản bị khóa và các tệp phạm vi <=10MB vào .sen/snapshots/<task_id>/.
+// storeObjectBackup lưu bản sao chống trùng lặp theo mã băm SHA-256 tại .sen/objects/<h[:2]>/<h>.
+func storeObjectBackup(root, srcPath, sha256Hex string) (string, error) {
+	if len(sha256Hex) < 4 || strings.HasPrefix(sha256Hex, "sampled:") {
+		return "", nil
+	}
+	objPath := filepath.Join(root, ".sen", "objects", sha256Hex[:2], sha256Hex)
+	if info, err := os.Stat(objPath); err == nil && info.Mode().IsRegular() {
+		return objPath, nil
+	}
+	if err := copyFileBytes(srcPath, objPath); err != nil {
+		return "", err
+	}
+	return objPath, nil
+}
+
+// collectTaskSnapshots sao lưu các tài sản bị khóa và tệp phạm vi <=10MB vào kho đối tượng chống trùng lặp .sen/objects/.
 func collectTaskSnapshots(
 	root, taskID, snapBaseDir string,
 	normScope []string,
 	currentByKey map[string]storage.Snapshot,
 	currentList []storage.Snapshot,
 ) ([]storage.Snapshot, error) {
+	_ = snapBaseDir
 	var snaps []storage.Snapshot
 	for _, item := range currentList {
 		if !item.IsLockedTest {
 			continue
 		}
 		item.TaskID = taskID
-		if item.OrigSize <= MaxSnapshotBytes {
-			bkp := filepath.Join(snapBaseDir, "__locked__", filepath.FromSlash(item.RelPath))
-			if err := copyFileBytes(filepath.Join(root, filepath.FromSlash(item.RelPath)), bkp); err != nil {
+		if item.OrigSize <= MaxSnapshotBytes && item.OrigSHA256 != "" {
+			bkp, err := storeObjectBackup(root, filepath.Join(root, filepath.FromSlash(item.RelPath)), item.OrigSHA256)
+			if err != nil {
 				return nil, fmt.Errorf("backup locked asset %s: %w", item.RelPath, err)
 			}
 			item.BackupPath = bkp
@@ -271,9 +407,9 @@ func collectTaskSnapshots(
 		if existing, ok := currentByKey[PathKey(rel)]; ok {
 			existing.TaskID = taskID
 			existing.IsLockedTest = false
-			if existing.OrigSize <= MaxSnapshotBytes {
-				bkp := filepath.Join(snapBaseDir, "files", filepath.FromSlash(existing.RelPath))
-				if err := copyFileBytes(filepath.Join(root, filepath.FromSlash(existing.RelPath)), bkp); err != nil {
+			if existing.OrigSize <= MaxSnapshotBytes && existing.OrigSHA256 != "" {
+				bkp, err := storeObjectBackup(root, filepath.Join(root, filepath.FromSlash(existing.RelPath)), existing.OrigSHA256)
+				if err != nil {
 					return nil, fmt.Errorf("backup scope file %s: %w", existing.RelPath, err)
 				}
 				existing.BackupPath = bkp

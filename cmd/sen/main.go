@@ -2,11 +2,6 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -19,17 +14,8 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// Config lưu trữ cấu hình kiểm chứng, phiên bản SSDS đã ghim, định danh dự án, chế độ tự hành và chuyên ngành tại .sen/config.json.
-type Config struct {
-	Version          string   `json:"version"`
-	SSDSVersion      string   `json:"ssds_version,omitempty"`
-	ProjectID        string   `json:"project_id,omitempty"`
-	AllowedBinaries  []string `json:"allowed_binaries"`
-	ProjectVerifyCmd []string `json:"project_verify_cmd"`
-	TimeoutSeconds   int      `json:"timeout_seconds"`
-	ExpressMode      bool     `json:"express_mode"`
-	DomainProfile    string   `json:"domain_profile"`
-}
+// Config là bí danh thống nhất trỏ tới workspace.RuntimeConfig (nguồn sự thật duy nhất).
+type Config = workspace.RuntimeConfig
 
 // main khởi chạy CLI dựa trên thư mục làm việc hiện tại và trả mã thoát chuẩn cho hệ điều hành.
 func main() {
@@ -41,21 +27,21 @@ func main() {
 	os.Exit(RunInDir(cwd, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// printUsage in bảng hướng dẫn sử dụng đúng 9 lệnh cốt lõi của Sen-VN v1.2.0 + SSDS v1.0.0.
+// printUsage in bảng hướng dẫn sử dụng đúng 9 lệnh cốt lõi của Sen-VN v1.3.0 + SSDS v1.0.0.
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `Sen-VN v1.2.0 — Deterministic AI Coding & SSDS Referee (9 Commands)
+	fmt.Fprintln(w, `Sen-VN v1.3.0 — Deterministic AI Coding & SSDS Referee (9 Commands)
 
 Usage:
-  sen [--project <dir>] init [--with-companions] [--install-companions] [--packs <list|all|csv>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update]
+  sen [--project <dir>] init [--with-companions] [--install-companions] [--packs <list|all|csv>] [--install-toolchain <list|auto|go,node,python,ffmpeg>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update]
   sen [--project <dir>] brief [--path <file>] [--hook [event]]
   sen [--project <dir>] intake --quote "<raw>" --req "<summary>" [--bugfix] [--security] [--vn-law] [--express]
   sen [--project <dir>] intake --rule "<text>" [--quote "<raw>"] [--glob "*"] [--replace <id>] [--delete <id>]
-  sen [--project <dir>] begin <task_id> --reqs R1,R2 --files f1,f2 [--phase P5] [--components C1,C2] [--kind feature|bugfix|ui] [--allow-delete] [--express] [--title "..."]
+  sen [--project <dir>] begin <task_id> --reqs R1,R2 --files f1,f2 [--phase P5] [--components C1,C2] [--kind feature|bugfix|ui] [--allow-delete] [--parallel] [--express] [--title "..."]
   sen [--project <dir>] verify <task_id> -- <bin> [args...]
   sen [--project <dir>] undo [task_id]
   sen [--project <dir>] done [-- <suite_bin> <args...>]
-  sen [--project <dir>] status [--approve] [--express]
-  sen [--project <dir>] sdlc <classify|status|gate|review|approve|impact|exception|sync|version> [flags]`)
+  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline]
+  sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]`)
 }
 
 // RunInDir điều phối và thực thi một trong 9 lệnh CLI cấp cao nhất của Sen-VN (hỗ trợ cờ --project cô lập đa dự án).
@@ -158,41 +144,22 @@ func openExistingStore(root string) (*storage.Store, error) {
 	return storage.Open(dbPath)
 }
 
-// loadConfig đọc .sen/config.json và bắt buộc đối chiếu chữ ký SHA-256 trong .sen/config.sha256 để chống sửa trộm.
+// loadConfig đọc .sen/config.json và bắt buộc đối chiếu chữ ký SHA-256 + HMAC-SHA256 (chống hạ cấp HMAC).
 func loadConfig(root string) (Config, error) {
 	resolvedDefault := workspace.ResolveDomainProfile(root, "auto")
 	cfg := Config{
-		Version:          "1.2",
+		Version:          "1.3",
 		AllowedBinaries:  verify.DefaultAllowedBinaries(),
 		ProjectVerifyCmd: detectDefaultVerifyCmd(root, resolvedDefault),
 		TimeoutSeconds:   120,
 		DomainProfile:    "auto",
 	}
-	cfgPath := filepath.Join(root, ".sen", "config.json")
-	sumPath := filepath.Join(root, ".sen", "config.sha256")
-	hmacPath := filepath.Join(root, ".sen", "config.hmac")
-	hasCfg := fileExists(cfgPath)
-	hasSum := fileExists(sumPath) || fileExists(hmacPath)
-	if hasCfg || hasSum {
-		raw, err := os.ReadFile(cfgPath)
-		if err != nil || len(raw) == 0 {
-			return cfg, fmt.Errorf(".sen/config.json missing or empty while signature exists (tampering detected)")
-		}
-		expectedBytes, sErr := os.ReadFile(sumPath)
-		if sErr != nil || strings.TrimSpace(string(expectedBytes)) != sha256Hex(raw) {
-			return cfg, fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected)")
-		}
-		if fileExists(hmacPath) {
-			key, kErr := os.ReadFile(filepath.Join(root, ".sen", ".secret_key"))
-			sigBytes, hErr := os.ReadFile(hmacPath)
-			if kErr != nil || hErr != nil || !verifyHMAC(raw, key, strings.TrimSpace(string(sigBytes))) {
-				return cfg, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
-			}
-		}
-		cfg.ProjectVerifyCmd = nil
-		if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
-			return cfg, fmt.Errorf("invalid .sen/config.json: %w", jErr)
-		}
+	loaded, exists, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		return cfg, err
+	}
+	if exists && loaded != nil {
+		cfg = *loaded
 		if len(cfg.ProjectVerifyCmd) == 0 {
 			cfg.ProjectVerifyCmd = detectDefaultVerifyCmd(root, workspace.ResolveDomainProfile(root, cfg.DomainProfile))
 		}
@@ -209,60 +176,9 @@ func loadConfig(root string) (Config, error) {
 	return cfg, nil
 }
 
-// saveConfig ghi .sen/config.json kèm chữ ký HMAC-SHA256 (.sen/config.hmac) và .sen/config.sha256.
+// saveConfig ghi .sen/config.json kèm chữ ký .sen/config.sha256 và .sen/config.hmac dùng khóa OS-level.
 func saveConfig(root string, cfg Config) error {
-	p := filepath.Join(root, ".sen", "config.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if err := os.WriteFile(p, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(sha256Hex(data)+"\n"), 0o644); err != nil {
-		return err
-	}
-	key, err := ensureHMACSecretKey(root)
-	if err != nil {
-		return err
-	}
-	mac := computeHMAC(data, key)
-	return os.WriteFile(filepath.Join(root, ".sen", "config.hmac"), []byte(mac+"\n"), 0o600)
-}
-
-func ensureHMACSecretKey(root string) ([]byte, error) {
-	keyPath := filepath.Join(root, ".sen", ".secret_key")
-	if key, err := os.ReadFile(keyPath); err == nil && len(key) >= 32 {
-		return key, nil
-	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
-		return nil, err
-	}
-	return key, nil
-}
-
-func computeHMAC(data, key []byte) string {
-	m := hmac.New(sha256.New, key)
-	_, _ = m.Write(data)
-	return hex.EncodeToString(m.Sum(nil))
-}
-
-func verifyHMAC(data, key []byte, expectedHex string) bool {
-	got, err := hex.DecodeString(expectedHex)
-	if err != nil {
-		return false
-	}
-	m := hmac.New(sha256.New, key)
-	_, _ = m.Write(data)
-	return hmac.Equal(m.Sum(nil), got)
+	return workspace.SaveSignedConfig(root, cfg)
 }
 
 // applyExpressFlagIfVisited cập nhật cờ express_mode vào .sen/config.json nếu người dùng truyền tường minh trên CLI.
@@ -289,12 +205,6 @@ func flagVisited(fs *flag.FlagSet, name string) bool {
 	return found
 }
 
-// sha256Hex tính mã băm SHA-256 dạng chuỗi thập lục phân viết thường cho mảng byte.
-func sha256Hex(b []byte) string {
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
 // detectDefaultVerifyCmd tự động nhận diện lệnh kiểm thử mặc định theo ngôn ngữ và chuyên ngành của dự án.
 func detectDefaultVerifyCmd(root, resolvedProfile string) []string {
 	switch resolvedProfile {
@@ -303,7 +213,7 @@ func detectDefaultVerifyCmd(root, resolvedProfile string) []string {
 	}
 	switch {
 	case fileExists(filepath.Join(root, "go.mod")):
-		return []string{"go", "test", "-v", "./..."}
+		return []string{"go", "test", "-count=1", "-v", "./..."}
 	case fileExists(filepath.Join(root, "package.json")):
 		return []string{"npm", "test"}
 	case fileExists(filepath.Join(root, "pyproject.toml")) || fileExists(filepath.Join(root, "pytest.ini")):
@@ -329,15 +239,24 @@ func splitDoubleDash(args []string) (before, after []string) {
 	return args, nil
 }
 
-// reorderFlagsFirst đưa các cờ (--flag) lên trước đối số vị trí để tương thích với bộ phân tích flag chuẩn của Go.
+// reorderFlagsFirst đưa các cờ (--flag) lên trước đối số vị trí (dừng tại "--" và bảo toàn giá trị bắt đầu bằng dấu "-").
 func reorderFlagsFirst(args []string, valueFlags map[string]bool) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
+		if tok == "--" {
+			pos = append(pos, args[i:]...)
+			break
+		}
 		if strings.HasPrefix(tok, "-") && tok != "-" {
-			flags = append(flags, tok)
 			name := strings.TrimLeft(tok, "-")
-			if !strings.Contains(name, "=") && valueFlags[name] && i+1 < len(args) {
+			eqIdx := strings.IndexByte(name, '=')
+			if eqIdx >= 0 {
+				flags = append(flags, tok)
+				continue
+			}
+			flags = append(flags, tok)
+			if valueFlags[name] && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}

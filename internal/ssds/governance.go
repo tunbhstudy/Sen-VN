@@ -100,6 +100,10 @@ func hasAuthorizedChangeImpact(st *storage.Store, lowerRel, currentSealedHash st
 		if r.Verdict == "FAIL" || r.Verdict == "BLOCKED" {
 			continue
 		}
+		// Sửa đổi tài liệu baseline P1/P2 đã phê duyệt bắt buộc phải có CIA cấp MAJOR hoặc CRITICAL (đủ 10 chiều), cấm dùng MINOR để lách khóa!
+		if !strings.EqualFold(r.AuthorityLevel, "MAJOR") && !strings.EqualFold(r.AuthorityLevel, "CRITICAL") {
+			continue
+		}
 		if strings.EqualFold(r.AuthorityLevel, "CRITICAL") && !r.Approved {
 			continue
 		}

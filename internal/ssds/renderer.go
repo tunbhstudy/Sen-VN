@@ -62,6 +62,11 @@ func SyncProjectStateFiles(st *storage.Store, projectRoot string) error {
 	if err := os.WriteFile(filepath.Join(docsDir, "DECISIONS.md"), []byte(renderDecisionsMD(govs)), 0o644); err != nil {
 		return err
 	}
+	if lastEv, e1 := st.LastEvidenceHash(); e1 == nil {
+		if lastGov, e2 := st.LastGovernanceHash(); e2 == nil {
+			_ = workspace.WriteLedgerAnchor(projectRoot, lastEv, lastGov)
+		}
+	}
 	if baseSnaps, sErr := st.GetSnapshots(workspace.BaselineTaskID); sErr == nil && len(baseSnaps) > 0 {
 		toSync := []string{"PROJECT_STATUS.md", "TASKS.md", "ROADMAP.md", "docs/DECISIONS.md"}
 		hasOpen := false

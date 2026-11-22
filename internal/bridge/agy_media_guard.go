@@ -21,6 +21,12 @@ var expressTriggerPhrases = []string{
 	"chay thang",
 }
 
+// expressNegationTokens liệt kê các từ phủ định đứng trước cụm từ ủy quyền khiến --express không được kích hoạt nhầm.
+var expressNegationTokens = []string{
+	"đừng", "dung", "không", "khong", "khoan", "chưa", "chua", "cấm", "cam",
+	"don't", "dont", "do not", "never", "not", "stop",
+}
+
 // ffmpegValueFlags liệt kê các cờ nhận đối số đi kèm trong câu lệnh ffmpeg để phân biệt tệp đầu ra ở cuối lệnh.
 var ffmpegValueFlags = map[string]bool{
 	"-i": true, "-vf": true, "-af": true, "-filter_complex": true, "-lavfi": true,
@@ -28,13 +34,31 @@ var ffmpegValueFlags = map[string]bool{
 	"-b:v": true, "-b:a": true, "-preset": true, "-crf": true, "-pix_fmt": true,
 	"-map": true, "-r": true, "-s": true, "-t": true, "-ss": true, "-to": true,
 	"-f": true, "-loglevel": true, "-v": true, "-threads": true, "-metadata": true, "-ar": true, "-ac": true,
+	"-movflags": true, "-bsf:v": true, "-bsf:a": true, "-profile:v": true, "-level": true,
+	"-g": true, "-bf": true, "-rc": true, "-cq": true, "-qp": true, "-tune": true, "-tag:v": true,
 }
 
-// ContainsExpressPhrase kiểm tra không phân biệt hoa thường xem người dùng có ủy quyền chạy tự hành (--express) hay không.
+// ContainsExpressPhrase kiểm tra không phân biệt hoa thường xem người dùng có ủy quyền chạy tự hành (--express) hay không (chống câu phủ định).
 func ContainsExpressPhrase(input string) bool {
 	lower := strings.ToLower(input)
 	for _, phrase := range expressTriggerPhrases {
-		if strings.Contains(lower, phrase) {
+		idx := strings.Index(lower, phrase)
+		if idx < 0 {
+			continue
+		}
+		prefixStart := idx - 32
+		if prefixStart < 0 {
+			prefixStart = 0
+		}
+		prefix := " " + lower[prefixStart:idx] + " "
+		negated := false
+		for _, neg := range expressNegationTokens {
+			if strings.Contains(prefix, " "+neg+" ") || strings.HasSuffix(strings.TrimSpace(prefix), neg) {
+				negated = true
+				break
+			}
+		}
+		if !negated {
 			return true
 		}
 	}
@@ -49,7 +73,10 @@ func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args ma
 	}
 	rel, err := workspace.NormalizeRelPath(root, rawPath)
 	if err != nil {
-		return writeJSON(stdout, map[string]any{"decision": "allow"})
+		return writeJSON(stdout, map[string]any{
+			"decision": "deny",
+			"reason":   fmt.Sprintf("Blocked by Sen (fail-closed): target path %q is invalid or escapes workspace root (%v).", rawPath, err),
+		})
 	}
 	lowerRel := strings.ToLower(rel)
 	if lowerRel == ".sen" || strings.HasPrefix(lowerRel, ".sen/") {
@@ -209,21 +236,51 @@ func isFileInTaskScope(root, rel string, scopeFiles []string) bool {
 	return false
 }
 
-// commandMutatesRawMedia phát hiện lệnh ffmpeg/magick ghi đầu ra vào thư mục tư liệu gốc hoặc ghi đè trực tiếp lên tệp đầu vào.
+// commandMutatesRawMedia phát hiện lệnh ffmpeg/magick/convert/sox hoặc lệnh xóa/di chuyển/ghi đè tư liệu gốc raw/master/footage/originals.
 func commandMutatesRawMedia(cmdLine string) string {
-	tokens := splitShellTokens(cmdLine)
-	for idx := 0; idx < len(tokens); idx++ {
-		base := strings.ToLower(filepath.Base(strings.ReplaceAll(tokens[idx], "\\", "/")))
-		base = strings.TrimSuffix(base, ".exe")
-		if base == "ffmpeg" {
-			if reason := inspectFFmpegSegment(tokens[idx+1:]); reason != "" {
-				return reason
-			}
-		} else if base == "magick" {
-			if reason := inspectMagickSegment(tokens[idx+1:]); reason != "" {
-				return reason
+	for _, seg := range splitShellCommandSegments(cmdLine) {
+		tokens := tokenizeShellSegment(seg)
+		for idx := 0; idx < len(tokens); idx++ {
+			base := strings.ToLower(filepath.Base(strings.ReplaceAll(tokens[idx], "\\", "/")))
+			base = strings.TrimSuffix(base, ".exe")
+			switch base {
+			case "ffmpeg":
+				if reason := inspectFFmpegSegment(tokens[idx+1:]); reason != "" {
+					return reason
+				}
+			case "magick", "convert", "mogrify":
+				if reason := inspectMagickSegment(tokens[idx+1:]); reason != "" {
+					return reason
+				}
+			case "rm", "del", "erase", "remove-item", "ri", "mv", "move", "move-item", "mi", "cp", "copy", "copy-item", "sox":
+				if reason := inspectDestructiveRawMediaSegment(base, tokens[idx+1:]); reason != "" {
+					return reason
+				}
 			}
 		}
+	}
+	return ""
+}
+
+// inspectDestructiveRawMediaSegment chặn lệnh hệ thống xóa, di chuyển hoặc ghi đè tệp trong thư mục tư liệu gốc bất biến.
+func inspectDestructiveRawMediaSegment(cmdName string, args []string) string {
+	var pos []string
+	for _, tok := range args {
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		pos = append(pos, tok)
+	}
+	for i, p := range pos {
+		clean := filepath.ToSlash(strings.ReplaceAll(p, "\\", "/"))
+		if !workspace.IsLockedRawMedia(clean) {
+			continue
+		}
+		// Với cp/copy: chỉ chặn nếu đích cuối cùng nằm trong raw/master (cho phép đọc từ raw/ sang output/).
+		if (cmdName == "cp" || cmdName == "copy" || cmdName == "copy-item") && i < len(pos)-1 {
+			continue
+		}
+		return fmt.Sprintf("Blocked by Sen: command %q cannot mutate or delete immutable raw/master media (%s).", cmdName, p)
 	}
 	return ""
 }
@@ -300,35 +357,5 @@ func inspectMagickSegment(args []string) string {
 		}
 	}
 	return ""
-}
-
-// splitShellTokens tách chuỗi lệnh thành các token có tôn trọng cặp dấu nháy đơn và nháy kép.
-func splitShellTokens(s string) []string {
-	var out []string
-	var cur strings.Builder
-	var quote rune
-	for _, r := range s {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '"' || r == '\'':
-			quote = r
-		case r == ' ' || r == '\t' || r == '\r' || r == '\n':
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-				cur.Reset()
-			}
-		default:
-			cur.WriteRune(r)
-		}
-	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
-	return out
 }
 

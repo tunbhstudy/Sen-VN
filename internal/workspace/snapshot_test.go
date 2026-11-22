@@ -104,8 +104,8 @@ func TestLargeMediaFileSkipsHashAndCopy(t *testing.T) {
 	if len(snaps) != 1 {
 		t.Fatalf("expected 1 baseline entry, got %d", len(snaps))
 	}
-	if snaps[0].OrigSHA256 != "" {
-		t.Errorf("expected empty OrigSHA256 for >10MB file, got %q", snaps[0].OrigSHA256)
+	if !strings.HasPrefix(snaps[0].OrigSHA256, "sampled:") {
+		t.Errorf("expected sampled SHA-256 prefix for >10MB file, got %q", snaps[0].OrigSHA256)
 	}
 	if snaps[0].OrigSize != bigSize || snaps[0].OrigMtimeNS == 0 {
 		t.Errorf("expected size/mtime tracked for >10MB file, got %+v", snaps[0])

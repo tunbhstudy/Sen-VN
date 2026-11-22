@@ -11,15 +11,15 @@ var (
 	// reDotSenRef phát hiện tham chiếu trực tiếp tới thư mục sổ cái nội bộ .sen.
 	reDotSenRef = regexp.MustCompile(`(?i)(^|[\s"'/\\=])\.sen($|[\s"'/\\])`)
 	// reSenProtectedFiles phát hiện thao tác trực tiếp lên tệp cơ sở dữ liệu, chữ ký cấu hình hoặc bản sao lưu nâng cấp SSDS.
-	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|\.secret_key|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
+	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|ledger\.hmac|\.secret_key|quarantine_reset_|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
 	// reSqliteAgainstSen phát hiện công cụ sqlite3 nhắm vào cơ sở dữ liệu nội bộ của Sen.
 	reSqliteAgainstSen = regexp.MustCompile(`(?i)\bsqlite3(?:\.exe)?\b[^\r\n]*\b(state\.db|ssds_|governance|evidence)\b`)
-	// reObfuscatedDotSen phát hiện hành vi nối chuỗi hoặc ngụy trang ký tự nhắm tới .sen.
-	reObfuscatedDotSen = regexp.MustCompile(`(?i)(['"]\s*\.\s*['"]\s*\+\s*['"]\s*sen['"]|['"]\s*\.s\s*['"]\s*\+\s*['"]\s*en['"]|\.s\*n|\s+-enc(?:odedcommand)?\s+)`)
-	// reShellSourceWrite phát hiện hành vi ghi mã nguồn/manifest qua shell redirection hoặc PowerShell cmdlet.
-	reShellSourceWrite = regexp.MustCompile(`(?i)(?:>>?|set-content|out-file|add-content|\btee\b)\s+[^\r\n]*\.(?:go|py|ts|tsx|js|jsx|rs|java|cs|cpp|c|sql|json|toml|yaml|yml)\b`)
+	// reObfuscatedDotSen phát hiện hành vi nối chuỗi, globbing hoặc mã hóa PowerShell (-e/-ec/-en/-enc/-encodedcommand) nhắm tới .sen.
+	reObfuscatedDotSen = regexp.MustCompile(`(?i)(['"]\s*\.\s*['"]\s*\+\s*['"]\s*sen['"]|['"]\s*\.s\s*['"]\s*\+\s*['"]\s*en['"]|\.s[\*\?]n|\.\*en|\[\.\]sen|\s+-(?:e|ec|en|enc|encodedcommand)\s+)`)
+	// reShellSourceWrite phát hiện hành vi ghi mã nguồn/manifest qua shell redirection, PowerShell cmdlet hoặc script inline.
+	reShellSourceWrite = regexp.MustCompile(`(?i)(?:>>?|set-content|out-file|add-content|\btee\b|writealltext|writeallbytes|\bcurl\b[^\r\n]*\s-o\s|\bgit\s+apply\b|\bsed\s+-i\b)\s*[^\r\n]*(?:\.(?:go|py|ts|tsx|js|jsx|rs|java|cs|cpp|c|sql|json|toml|yaml|yml)\b|\b(?:dockerfile|makefile)\b)`)
 	// reProtectedEnvVar phát hiện hành vi ghi đè biến môi trường nạp Rulepack hoặc nguồn tải gói của Sen.
-	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL)\b`)
+	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_GITHUB_REPO)\b`)
 )
 
 // commandTouchesDotSen kiểm tra câu lệnh shell có truy cập trái phép vào .sen, state.db, config.sha256 hoặc sqlite3 hay không.
@@ -59,9 +59,9 @@ func commandRequiresHumanGovernanceConfirmation(cmdLine string) (bool, string) {
 	return commandRequiresHumanGovernanceConfirmationDepth(cmdLine, 0)
 }
 
-// commandRequiresHumanGovernanceConfirmationDepth đệ quy tối đa 3 tầng để bắt cả lệnh bọc qua powershell -c, cmd /c, sh -c, go run.
+// commandRequiresHumanGovernanceConfirmationDepth đệ quy tối đa 6 tầng để bắt cả lệnh bọc qua powershell -c, cmd /c, sh -c, go run.
 func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) (bool, string) {
-	if depth > 3 {
+	if depth > 6 {
 		return false, ""
 	}
 	for _, seg := range splitShellCommandSegments(cmdLine) {
@@ -78,7 +78,9 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 			}
 			rest := tokens[i+1:]
 			sawSDLC := false
-			for _, arg := range rest {
+			sawReview := false
+			sawVersion := false
+			for j, arg := range rest {
 				clean := normalizeShellToken(arg)
 				if clean == "--approve" || clean == "-approve" ||
 					strings.HasPrefix(clean, "--approve=") || strings.HasPrefix(clean, "-approve=") {
@@ -88,12 +90,44 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 					strings.HasPrefix(clean, "--express=") || strings.HasPrefix(clean, "-express=") {
 					return true, "Autonomous Mode Gate: Human confirmation required before enabling `--express`."
 				}
+				if clean == "--sync-baseline" || clean == "-sync-baseline" {
+					return true, "Workspace Integrity Gate: Human confirmation required before resetting `__BASELINE__` via `--sync-baseline`."
+				}
+				if clean == "--install-toolchain" || clean == "-install-toolchain" {
+					nextVal := ""
+					if j+1 < len(rest) {
+						nextVal = normalizeShellToken(rest[j+1])
+					}
+					if nextVal != "list" {
+						return true, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`."
+					}
+				}
+				if strings.HasPrefix(clean, "--install-toolchain=") || strings.HasPrefix(clean, "-install-toolchain=") {
+					val := clean[strings.IndexByte(clean, '=')+1:]
+					if val != "list" {
+						return true, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`."
+					}
+				}
 				if clean == "sdlc" {
 					sawSDLC = true
 					continue
 				}
-				if sawSDLC && (clean == "approve" || clean == "exception") {
-					return true, "SSDS §21/§27 Governance Gate: Human confirmation required for `sen sdlc " + clean + "`."
+				if sawSDLC && (clean == "approve" || clean == "exception" || clean == "impact") {
+					return true, "SSDS §17/§21/§27 Governance Gate: Human confirmation required for `sen sdlc " + clean + "`."
+				}
+				if sawSDLC && clean == "review" {
+					sawReview = true
+					continue
+				}
+				if sawReview && (clean == "human_approval" || strings.HasSuffix(clean, "=human_approval")) {
+					return true, "SSDS §21 Governance Gate: Human confirmation required for `sen sdlc review --mode HUMAN_APPROVAL`."
+				}
+				if sawSDLC && clean == "version" {
+					sawVersion = true
+					continue
+				}
+				if sawVersion && (clean == "--rollback" || clean == "-rollback") {
+					return true, "SSDS Part II Governance Gate: Human confirmation required for `sen sdlc version --rollback`."
 				}
 			}
 		}

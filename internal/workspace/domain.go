@@ -14,7 +14,7 @@ import (
 
 const (
 	// CurrentVersion định danh phiên bản phát hành chính thức của Sen-VN.
-	CurrentVersion = "1.2.0"
+	CurrentVersion = "1.3.0"
 	// DefaultSSDSVersion định danh phiên bản tiêu chuẩn SEN-STD-SDLC-001 mặc định ghim cho dự án mới.
 	DefaultSSDSVersion = "1.0.0"
 	// MaxRepairRounds giới hạn tối đa 3 lần chạy verify thất bại liên tiếp trước khi kích hoạt cách ly (Quarantine).
@@ -132,7 +132,7 @@ func QuarantineResetPath(root, taskID string) string {
 	return filepath.Join(root, ".sen", "quarantine_reset_"+taskID)
 }
 
-// WriteQuarantineReset ghi mốc seq hiện tại vào .sen/quarantine_reset_<taskID> khi người dùng duyệt mở khóa (--approve).
+// WriteQuarantineReset ghi mốc seq hiện tại kèm chữ ký HMAC-SHA256 vào .sen/quarantine_reset_<taskID> khi User duyệt (--approve).
 func WriteQuarantineReset(st *storage.Store, root, taskID string) error {
 	if err := ValidateTaskID(taskID); err != nil {
 		return err
@@ -141,11 +141,17 @@ func WriteQuarantineReset(st *storage.Store, root, taskID string) error {
 	if err != nil {
 		return err
 	}
+	key, err := EnsureProjectHMACKey(root)
+	if err != nil {
+		return err
+	}
+	payload := fmt.Sprintf("task=%s|seq=%d", taskID, maxSeq)
+	mac := ComputeHMAC([]byte(payload), key)
 	p := QuarantineResetPath(root, taskID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(fmt.Sprintf("seq=%d\n", maxSeq)), 0o644)
+	return os.WriteFile(p, []byte(fmt.Sprintf("seq=%d\nhmac=%s\n", maxSeq, mac)), 0o600)
 }
 
 // ClearQuarantineReset dọn tệp dấu mở khóa sau khi task đã được verify thành công hoặc được hoàn tác (undo).
@@ -156,49 +162,55 @@ func ClearQuarantineReset(root, taskID string) {
 	_ = os.Remove(QuarantineResetPath(root, taskID))
 }
 
-// ActiveFailedVerifyCount trả về số lần verify lỗi liên tiếp trong chu kỳ hiện tại (tính từ sau lần mở khóa gần nhất).
+// ActiveFailedVerifyCount trả về số lần verify lỗi liên tiếp trong chu kỳ hiện tại (tính từ sau lần mở khóa có chữ ký HMAC hợp lệ).
 func ActiveFailedVerifyCount(st *storage.Store, root, taskID string) (int, error) {
 	if st == nil || taskID == "" {
 		return 0, nil
 	}
-	afterSeq, hasManualToken := readQuarantineResetSeq(root, taskID)
-	if hasManualToken {
-		return 0, nil
-	}
+	afterSeq := readQuarantineResetSeq(root, taskID)
 	return st.CountConsecutiveFailedEvidenceSince(taskID, afterSeq)
 }
 
-// ConsumeQuarantineResetForAttempt chuẩn hóa tệp dấu mở khóa (nếu được tạo thủ công) sang mốc seq hiện tại trước khi chạy verify.
+// ConsumeQuarantineResetForAttempt trả về số lỗi liên tiếp sau mốc reset đã xác thực HMAC.
 func ConsumeQuarantineResetForAttempt(st *storage.Store, root, taskID string) (int, error) {
 	if st == nil || taskID == "" {
 		return 0, nil
 	}
-	afterSeq, hasManualToken := readQuarantineResetSeq(root, taskID)
-	if hasManualToken {
-		maxSeq, err := st.MaxEvidenceSeq()
-		if err != nil {
-			return 0, err
-		}
-		_ = os.WriteFile(QuarantineResetPath(root, taskID), []byte(fmt.Sprintf("seq=%d\n", maxSeq)), 0o644)
-		return 0, nil
-	}
+	afterSeq := readQuarantineResetSeq(root, taskID)
 	return st.CountConsecutiveFailedEvidenceSince(taskID, afterSeq)
 }
 
-// readQuarantineResetSeq đọc mốc seq từ tệp .sen/quarantine_reset_<taskID>; trả về hasManualToken=true nếu tệp không ghi seq.
-func readQuarantineResetSeq(root, taskID string) (int64, bool) {
+// readQuarantineResetSeq đọc và xác thực HMAC mốc seq từ .sen/quarantine_reset_<taskID> (chặn tạo file rỗng/giả mạo để vượt Quarantine).
+func readQuarantineResetSeq(root, taskID string) int64 {
 	if root == "" || taskID == "" {
-		return 0, false
+		return 0
 	}
 	raw, err := os.ReadFile(QuarantineResetPath(root, taskID))
 	if err != nil {
-		return 0, false
+		return 0
 	}
-	text := strings.TrimSpace(string(raw))
-	if strings.HasPrefix(text, "seq=") {
-		if n, pErr := strconv.ParseInt(strings.TrimPrefix(text, "seq="), 10, 64); pErr == nil && n >= 0 {
-			return n, false
+	var seqVal int64 = -1
+	var sigHex string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "seq=") {
+			if n, pErr := strconv.ParseInt(strings.TrimPrefix(line, "seq="), 10, 64); pErr == nil && n >= 0 {
+				seqVal = n
+			}
+		} else if strings.HasPrefix(line, "hmac=") {
+			sigHex = strings.TrimSpace(strings.TrimPrefix(line, "hmac="))
 		}
 	}
-	return 0, true
+	if seqVal < 0 || sigHex == "" {
+		return 0
+	}
+	key, kErr := readExistingProjectHMACKey(root)
+	if kErr != nil {
+		return 0
+	}
+	payload := fmt.Sprintf("task=%s|seq=%d", taskID, seqVal)
+	if !VerifyHMAC([]byte(payload), key, sigHex) {
+		return 0
+	}
+	return seqVal
 }

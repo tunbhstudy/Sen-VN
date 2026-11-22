@@ -44,7 +44,7 @@ func cmdVerify(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "VERIFIED %s: strength=%s tests_ran=%d hash=%s\n",
-		taskID, ev.Strength, ev.TestsRan, ev.EntryHash[:12])
+		taskID, ev.Strength, ev.TestsRan, workspace.ShortHash(ev.EntryHash))
 	return nil
 }
 
@@ -132,6 +132,8 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	approve := fs.Bool("approve", false, "approve all pending requirements and unlock quarantined OPEN tasks")
 	express := fs.Bool("express", false, "toggle autonomous express mode")
+	gcFlag := fs.Bool("gc", false, "garbage-collect closed task snapshots and orphaned .sen/objects")
+	syncBaseline := fs.Bool("sync-baseline", false, "re-capture __BASELINE__ after external git pull/rebase (requires 0 OPEN tasks)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -146,6 +148,28 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 		if err := approveAndUnlockQuarantine(st, root, stdout); err != nil {
 			return err
 		}
+	}
+	if *gcFlag {
+		rmDirs, rmObjs, gErr := workspace.GarbageCollectSnapshots(st, root)
+		if gErr != nil {
+			return gErr
+		}
+		fmt.Fprintf(stdout, "Garbage collected snapshots: removed %d closed task dirs, %d orphaned objects.\n", rmDirs, rmObjs)
+	}
+	if *syncBaseline {
+		tasks, tErr := st.ListTasks()
+		if tErr != nil {
+			return tErr
+		}
+		for _, t := range tasks {
+			if t.Status == "OPEN" {
+				return fmt.Errorf("cannot --sync-baseline while task %q is OPEN (verify or undo it first)", t.ID)
+			}
+		}
+		if err := workspace.CaptureBaseline(st, root); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "Re-captured workspace __BASELINE__ snapshot cleanly.")
 	}
 	renderStatusOverview(st, root, cfg, stdout)
 	return nil

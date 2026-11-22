@@ -51,13 +51,21 @@ func installSingleCatalogPackage(
 
 	srcDir := cloned.dir
 	if strings.TrimSpace(pkg.SubPath) != "" {
-		srcDir = filepath.Join(cloned.dir, filepath.FromSlash(pkg.SubPath))
+		cleanSub := filepath.Clean(filepath.FromSlash(pkg.SubPath))
+		if filepath.IsAbs(cleanSub) || cleanSub == ".." || strings.HasPrefix(filepath.ToSlash(cleanSub), "../") {
+			return InstalledPackageResult{}, fmt.Errorf("package %s has unsafe subPath %q (path traversal blocked)", pkg.ID, pkg.SubPath)
+		}
+		srcDir = filepath.Join(cloned.dir, cleanSub)
 	}
 	if !dirExists(srcDir) {
 		return InstalledPackageResult{}, fmt.Errorf("package %s subPath %q missing in cloned repo", pkg.ID, pkg.SubPath)
 	}
 
-	destAbs := filepath.Join(root, filepath.FromSlash(pkg.Dest))
+	cleanDest := filepath.Clean(filepath.FromSlash(pkg.Dest))
+	if filepath.IsAbs(cleanDest) || cleanDest == ".." || strings.HasPrefix(filepath.ToSlash(cleanDest), "../") {
+		return InstalledPackageResult{}, fmt.Errorf("package %s has unsafe dest %q (path traversal blocked)", pkg.ID, pkg.Dest)
+	}
+	destAbs := filepath.Join(root, cleanDest)
 	if err := copyDirectoryClean(srcDir, destAbs); err != nil {
 		return InstalledPackageResult{}, fmt.Errorf("copy package %s: %w", pkg.ID, err)
 	}
@@ -93,7 +101,7 @@ func clonePinnedRepo(ctx context.Context, repoURL, pinnedCommit string) (string,
 	if cleanURL == "" || strings.HasPrefix(cleanURL, "-") {
 		return "", fmt.Errorf("invalid or unsafe repository URL %q", repoURL)
 	}
-	allowLocalOverride := strings.TrimSpace(os.Getenv("SEN_PACKAGE_URL_OVERRIDES")) != ""
+	allowLocalOverride := packageURLOverridesEnv() != ""
 	if !allowLocalOverride && !strings.HasPrefix(strings.ToLower(cleanURL), "https://") {
 		return "", fmt.Errorf("non-HTTPS repository URL %q is forbidden", cleanURL)
 	}

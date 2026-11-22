@@ -45,6 +45,7 @@ func cmdBegin(cwd string, args []string, stdout io.Writer) error {
 	phaseFlag := fs.String("phase", "P5", "SDLC phase ID (default P5)")
 	componentsCSV := fs.String("components", "", "comma-separated architecture component IDs (e.g. AUTH-001,DB-001)")
 	allowDelete := fs.Bool("allow-delete", false, "permit deleting declared existing scope files (LARGE risk)")
+	parallel := fs.Bool("parallel", false, "allow opening alongside other OPEN tasks if scope_files are disjoint")
 	express := fs.Bool("express", false, "toggle autonomous express mode")
 	titleFlag := fs.String("title", "", "task title")
 	if err := fs.Parse(reordered); err != nil {
@@ -60,7 +61,11 @@ func cmdBegin(cwd string, args []string, stdout io.Writer) error {
 	if err := workspace.ValidateTaskID(taskID); err != nil {
 		return err
 	}
-	if err := ensureCanOpenNewTask(st, taskID); err != nil {
+	normFiles, err := resolveBeginFiles(root, *filesCSV)
+	if err != nil {
+		return err
+	}
+	if err := ensureCanOpenNewTask(st, root, taskID, normFiles, *parallel); err != nil {
 		return err
 	}
 
@@ -174,18 +179,33 @@ func enforceSSDSBeginGuard(st *storage.Store, root string, normFiles []string) e
 	return nil
 }
 
-// ensureCanOpenNewTask đảm bảo mã task chưa từng được dùng và không có task nào khác đang mở (OPEN).
-func ensureCanOpenNewTask(st *storage.Store, taskID string) error {
+// ensureCanOpenNewTask đảm bảo mã task chưa từng được dùng và không có task OPEN khác (trừ khi bật --parallel với scope_files không giao nhau).
+func ensureCanOpenNewTask(st *storage.Store, root, taskID string, newScope []string, allowParallel bool) error {
 	tasks, err := st.ListTasks()
 	if err != nil {
 		return err
+	}
+	newKeys := make(map[string]bool, len(newScope))
+	for _, f := range newScope {
+		newKeys[workspace.PathKey(f)] = true
 	}
 	for _, t := range tasks {
 		if t.ID == taskID {
 			return fmt.Errorf("task %q already exists (status=%s); choose a new task ID", taskID, t.Status)
 		}
 		if t.Status == "OPEN" {
-			return fmt.Errorf("cannot begin %q while task %q is still OPEN", taskID, t.ID)
+			if !allowParallel {
+				return fmt.Errorf("cannot begin %q while task %q is still OPEN (pass --parallel for disjoint file scopes)", taskID, t.ID)
+			}
+			for _, sf := range t.ScopeFiles {
+				norm, nErr := workspace.NormalizeRelPath(root, sf)
+				if nErr != nil {
+					norm = sf
+				}
+				if newKeys[workspace.PathKey(norm)] {
+					return fmt.Errorf("cannot begin parallel task %q: scope file %q overlaps with OPEN task %q", taskID, norm, t.ID)
+				}
+			}
 		}
 	}
 	return nil

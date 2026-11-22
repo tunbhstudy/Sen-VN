@@ -37,7 +37,7 @@ var validSSDSWorkflows = map[string]bool{
 // cmdSDLC định tuyến 9 lệnh con quản trị vòng đời phần mềm chuẩn SEN-STD-SDLC-001 (SSDS).
 func cmdSDLC(cwd string, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: sen sdlc <classify|status|gate|review|approve|impact|exception|sync|version> [flags]")
+		return errors.New("usage: sen sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
@@ -65,7 +65,7 @@ func cmdSDLC(cwd string, args []string, stdout io.Writer) error {
 	case "version":
 		return sdlcVersion(cwd, rest, stdout)
 	default:
-		return fmt.Errorf("unknown `sen sdlc` subcommand %q (expected classify|status|gate|review|approve|impact|exception|sync|version)", sub)
+		return fmt.Errorf("unknown `sen sdlc` subcommand %q (expected classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version)", sub)
 	}
 }
 
@@ -298,7 +298,7 @@ func sdlcGate(cwd string, args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  Synced Requirements: %d\n", gate.SyncedReqs)
 	}
 	for rel, sum := range gate.DeliverableHashes {
-		fmt.Fprintf(stdout, "  Verified Deliverable: %s (sha256:%s)\n", rel, sum[:12])
+		fmt.Fprintf(stdout, "  Verified Deliverable: %s (sha256:%s)\n", rel, workspace.ShortHash(sum))
 	}
 	for _, w := range gate.Warnings {
 		fmt.Fprintf(stdout, "  WARNING: %s\n", w)

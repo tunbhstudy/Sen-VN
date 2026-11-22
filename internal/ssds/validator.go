@@ -28,7 +28,7 @@ var (
 	reHeadingLine  = regexp.MustCompile(`^(#{1,4})\s+(.+?)\s*$`)
 	reLeadNumber   = regexp.MustCompile(`^(?i)(?:section\s+)?\d+(?:\.\d+)*[.):\-\s]+`)
 	reReqDefLine   = regexp.MustCompile(`(?i)^\s*(?:[-*+]|\d+\.|#{2,5})?\s*\**\s*(REQ-(?:F|NF|BR|CON)-\d+)\s*\**\s*[:\-–]\s*(.+)$`)
-	reUserStory    = regexp.MustCompile(`(?is)\bas\s+an?\s+.+?,?\s+i\s+want\s+.+?,?\s+so\s+that\s+.+`)
+	reUserStory    = regexp.MustCompile(`(?is)(?:\bas\s+an?\s+.+?,?\s+i\s+want\s+.+?,?\s+so\s+that\s+.+|với\s+tư\s+cách\s+là\s+.+?,?\s+tôi\s+muốn\s+.+?,?\s+(?:để|nhằm)\s+.+|voi\s+tu\s+cach\s+la\s+.+?,?\s+toi\s+muon\s+.+?,?\s+(?:de|nham)\s+.+)`)
 	reTaskIDToken  = regexp.MustCompile(`\bTASK-[A-Za-z0-9_-]+\b`)
 	reClaimedPass  = regexp.MustCompile(`(?i)\bPASS(?:ED)?\b`)
 	reOpenSeverity = regexp.MustCompile(`(?i)\b(P0|P1)\b[^\n]*\b(OPEN|UNRESOLVED|NEW|ACTIVE)\b|\b(OPEN|UNRESOLVED|NEW|ACTIVE)\b[^\n]*\b(P0|P1)\b`)
@@ -241,11 +241,14 @@ func validateAndSyncPhase1Requirements(st *storage.Store, proj *storage.SSDSProj
 	docSHA, _ := hashDeliverableFile(reqPath)
 
 	if !reUserStory.MatchString(content) {
-		res.Violations = append(res.Violations, "SSDS §6 violation: docs/01-requirements.md must include User Stories matching 'As a [user], I want [capability], so that [value]'")
+		res.Violations = append(res.Violations, "SSDS §6 violation: docs/01-requirements.md must include User Stories matching 'As a [user], I want [capability], so that [value]' (or Vietnamese 'Với tư cách là ..., tôi muốn ..., để ...')")
 	}
 	lower := strings.ToLower(content)
-	if !strings.Contains(lower, "given ") || !strings.Contains(lower, "when ") || !strings.Contains(lower, "then ") {
-		res.Violations = append(res.Violations, "SSDS §6 violation: Acceptance Criteria in docs/01-requirements.md must use Given / When / Then")
+	hasEnGWT := strings.Contains(lower, "given ") && strings.Contains(lower, "when ") && strings.Contains(lower, "then ")
+	hasViGWT := (strings.Contains(lower, "cho trước") || strings.Contains(lower, "cho truoc") || strings.Contains(lower, "giả sử") || strings.Contains(lower, "gia su")) &&
+		strings.Contains(lower, "khi ") && (strings.Contains(lower, "thì ") || strings.Contains(lower, "thi "))
+	if !hasEnGWT && !hasViGWT {
+		res.Violations = append(res.Violations, "SSDS §6 violation: Acceptance Criteria in docs/01-requirements.md must use Given / When / Then (or Cho trước / Khi / Thì)")
 	}
 
 	seenDefs := make(map[string]bool)
@@ -253,15 +256,24 @@ func validateAndSyncPhase1Requirements(st *storage.Store, proj *storage.SSDSProj
 	var list []parsedReq
 	funcCount := 0
 	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "|") {
-			continue
+		trimmedLine := strings.TrimSpace(line)
+		var id, sum string
+		if strings.HasPrefix(trimmedLine, "|") && strings.HasSuffix(trimmedLine, "|") {
+			cells := splitMarkdownTableRow(trimmedLine)
+			if len(cells) >= 2 && reReqToken.MatchString(cells[0]) {
+				id = strings.ToUpper(reReqToken.FindString(cells[0]))
+				sum = cleanCellValue(cells[1])
+			} else {
+				continue
+			}
+		} else {
+			m := reReqDefLine.FindStringSubmatch(line)
+			if len(m) != 3 {
+				continue
+			}
+			id = strings.ToUpper(m[1])
+			sum = strings.TrimSpace(m[2])
 		}
-		m := reReqDefLine.FindStringSubmatch(line)
-		if len(m) != 3 {
-			continue
-		}
-		id := strings.ToUpper(m[1])
-		sum := strings.TrimSpace(m[2])
 		if isPlaceholderValue(sum) {
 			res.Violations = append(res.Violations, fmt.Sprintf("SSDS §6 violation: requirement %s has placeholder summary", id))
 			continue

@@ -5,14 +5,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 )
 
-// snapshotDrifted phát hiện sự thay đổi nội dung dựa trên SHA-256 (hoặc kích thước + mtime_ns với tệp >10MB).
+// snapshotDrifted phát hiện sự thay đổi nội dung dựa trên SHA-256 (hoặc sampled-SHA256 + kích thước + mtime_ns với tệp >10MB).
 func snapshotDrifted(sn storage.Snapshot, cur storage.Snapshot) bool {
 	if sn.OrigSHA256 == "" || cur.OrigSHA256 == "" {
 		return sn.OrigSize != cur.OrigSize || sn.OrigMtimeNS != cur.OrigMtimeNS
+	}
+	if strings.HasPrefix(sn.OrigSHA256, "sampled:") || strings.HasPrefix(cur.OrigSHA256, "sampled:") {
+		return sn.OrigSHA256 != cur.OrigSHA256 || sn.OrigSize != cur.OrigSize || sn.OrigMtimeNS != cur.OrigMtimeNS
 	}
 	return sn.OrigSHA256 != cur.OrigSHA256
 }
@@ -33,9 +37,13 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 			return err
 		}
 	}
-	currentByKey, _, err := scanWorkspaceFiles(root)
+	baseSnaps, err := st.GetSnapshots(BaselineTaskID)
 	if err != nil {
 		return err
+	}
+	baseByKey := make(map[string]storage.Snapshot, len(baseSnaps))
+	for _, b := range baseSnaps {
+		baseByKey[PathKey(b.RelPath)] = b
 	}
 
 	allowedKeys := make(map[string]bool)
@@ -50,17 +58,13 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 		allowedKeys[PathKey(rel)] = true
 	}
 
-	if err := verifyLockedTestsUntouched(st, taskID, currentByKey); err != nil {
-		return err
-	}
-
-	baseSnaps, err := st.GetSnapshots(BaselineTaskID)
+	currentByKey, _, err := scanWorkspaceFilesWithCache(root, baseByKey, allowedKeys)
 	if err != nil {
 		return err
 	}
-	baseByKey := make(map[string]storage.Snapshot, len(baseSnaps))
-	for _, b := range baseSnaps {
-		baseByKey[PathKey(b.RelPath)] = b
+
+	if err := verifyLockedTestsUntouched(st, taskID, currentByKey); err != nil {
+		return err
 	}
 
 	// Phát hiện tệp bị chỉnh sửa ngoài phạm vi hoặc tệp lạ mới phát sinh không nằm trong scope_files.
@@ -204,4 +208,51 @@ func restoreSingleSnapshot(root string, sn storage.Snapshot) (bool, error) {
 		return false, fmt.Errorf("restore %s: %w", sn.RelPath, err)
 	}
 	return true, nil
+}
+
+// GarbageCollectSnapshots dọn dẹp thư mục snapshot của các task đã đóng (VERIFIED/UNDONE) và các đối tượng mồ côi trong .sen/objects/.
+func GarbageCollectSnapshots(st *storage.Store, root string) (removedDirs int, removedObjects int, err error) {
+	tasks, err := st.ListTasks()
+	if err != nil {
+		return 0, 0, err
+	}
+	openTaskIDs := make(map[string]bool)
+	referencedObjects := make(map[string]bool)
+	for _, t := range tasks {
+		if t.Status == "OPEN" {
+			openTaskIDs[t.ID] = true
+			if snaps, sErr := st.GetSnapshots(t.ID); sErr == nil {
+				for _, sn := range snaps {
+					if sn.BackupPath != "" {
+						referencedObjects[PathKey(filepath.Clean(sn.BackupPath))] = true
+					}
+				}
+			}
+		}
+	}
+
+	snapRoot := filepath.Join(root, ".sen", "snapshots")
+	if entries, rErr := os.ReadDir(snapRoot); rErr == nil {
+		for _, e := range entries {
+			if e.IsDir() && !openTaskIDs[e.Name()] {
+				if os.RemoveAll(filepath.Join(snapRoot, e.Name())) == nil {
+					removedDirs++
+				}
+			}
+		}
+	}
+
+	objRoot := filepath.Join(root, ".sen", "objects")
+	_ = filepath.WalkDir(objRoot, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil || d.IsDir() {
+			return nil
+		}
+		if !referencedObjects[PathKey(filepath.Clean(p))] {
+			if os.Remove(p) == nil {
+				removedObjects++
+			}
+		}
+		return nil
+	})
+	return removedDirs, removedObjects, nil
 }

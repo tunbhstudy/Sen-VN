@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Trình bọc khởi chạy nhanh Zero-Build cho Sen MVP trên macOS và Linux (UTF-8 không BOM, chuẩn LF).
+# Trình bọc khởi chạy nhanh Zero-Build cho Sen-VN v1.3.0 trên macOS và Linux (UTF-8 không BOM, chuẩn LF).
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -39,13 +39,8 @@ TARGET_BIN="$CACHE_DIR/sen"
         *)             ARCH="$UNAME_M" ;;
     esac
 
-    # Tự động xác định kho GitHub từ biến môi trường, git remote origin hoặc mặc định developerfs0110/Sen-VN.
-    SLUG="${SEN_GITHUB_REPO:-}"
-    if [ -z "$SLUG" ] && command -v git >/dev/null 2>&1; then
-        ORIGIN="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
-        SLUG="$(printf '%s' "$ORIGIN" | sed -n 's#.*github\.com[:/]\([^/][^/]*/[^/.][^/.]*\)\(\.git\)\{0,1\}$#\1#p')"
-    fi
-    [ -z "$SLUG" ] && SLUG="developerfs0110/Sen-VN"
+    # Ghim cứng kho GitHub chính thức developerfs0110/Sen-VN (chống chiếm quyền nguồn tải từ git remote origin của fork lạ).
+    SLUG="${SEN_GITHUB_REPO:-developerfs0110/Sen-VN}"
 
     ASSET="sen-${OS}-${ARCH}"
     BASE_URL="https://github.com/${SLUG}/releases/latest/download"
@@ -54,11 +49,11 @@ TARGET_BIN="$CACHE_DIR/sen"
     cleanup() { rm -f "$TMP_SUM" "$TMP_BIN"; }
     trap cleanup EXIT
 
-    # Bước 2: Tải bản dựng sẵn từ GitHub Releases qua HTTPS và đối chiếu mã băm SHA-256 bắt buộc.
+    # Bước 2: Tải bản dựng sẵn từ GitHub Releases qua HTTPS và đối chiếu mã băm SHA-256 bắt buộc (timeout ngắn 5s/10s).
     DOWNLOADED=0
     if command -v curl >/dev/null 2>&1; then
-        if curl -fsSL --connect-timeout 10 "$BASE_URL/checksums.txt" -o "$TMP_SUM" 2>/dev/null && \
-           curl -fsSL --connect-timeout 15 "$BASE_URL/$ASSET" -o "$TMP_BIN" 2>/dev/null; then
+        if curl -fsSL --connect-timeout 5 --max-time 10 "$BASE_URL/checksums.txt" -o "$TMP_SUM" 2>/dev/null && \
+           curl -fsSL --connect-timeout 5 --max-time 15 "$BASE_URL/$ASSET" -o "$TMP_BIN" 2>/dev/null; then
             WANT="$(awk -v a="$ASSET" '$2 == a || $2 == "*"a { print tolower($1); exit }' "$TMP_SUM")"
             if [ -n "$WANT" ]; then
                 if command -v sha256sum >/dev/null 2>&1; then

@@ -83,15 +83,106 @@ func ValidateAllowedBinary(bin string, allowedBins []string) (string, error) {
 	return "", fmt.Errorf("binary %q is not in allowed_binaries %v", norm, allowedBins)
 }
 
-// ResolveSafeBinary phân giải đường dẫn thực thi từ PATH và chặn giả mạo binary nằm trong workspace hoặc thư mục tạm (%TEMP%).
+// ValidateCommandArgs chặn các lệnh con cho phép thực thi mã tùy ý hoặc tải gói từ xa trong sen verify/done (như `go run`, `npx` không có `--no-install`).
+func ValidateCommandArgs(normBin string, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	first := strings.ToLower(strings.TrimSpace(args[0]))
+	switch normBin {
+	case "go":
+		if first == "run" {
+			return errors.New("`go run` is forbidden in sen verify/done (use `go test`, `go build`, or `go vet`)")
+		}
+	case "npx":
+		hasNoInstall := false
+		for _, a := range args {
+			la := strings.ToLower(strings.TrimSpace(a))
+			if la == "--no-install" || la == "--no" || la == "--offline" {
+				hasNoInstall = true
+				break
+			}
+		}
+		if !hasNoInstall {
+			return errors.New("`npx` without `--no-install` is forbidden in sen verify/done to prevent arbitrary remote package execution")
+		}
+	}
+	return nil
+}
+
+// ManagedToolchainBinDirs trả về danh sách các thư mục bin của toolchain portable do Sen quản lý tại thư mục cấp user.
+func ManagedToolchainBinDirs() []string {
+	var base string
+	if runtime.GOOS == "windows" {
+		if la := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); la != "" {
+			base = filepath.Join(la, "sen-vn", "toolchains")
+		}
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		base = filepath.Join(home, ".local", "share", "sen-vn", "toolchains")
+	}
+	if base == "" {
+		return nil
+	}
+	var dirs []string
+	toolEntries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	for _, te := range toolEntries {
+		if !te.IsDir() {
+			continue
+		}
+		verEntries, vErr := os.ReadDir(filepath.Join(base, te.Name()))
+		if vErr != nil {
+			continue
+		}
+		for _, ve := range verEntries {
+			if !ve.IsDir() {
+				continue
+			}
+			candBin := filepath.Join(base, te.Name(), ve.Name(), "bin")
+			if st, sErr := os.Stat(candBin); sErr == nil && st.IsDir() {
+				dirs = append(dirs, candBin)
+			} else {
+				dirs = append(dirs, filepath.Join(base, te.Name(), ve.Name()))
+			}
+		}
+	}
+	return dirs
+}
+
+// ResolveSafeBinary phân giải đường dẫn thực thi từ toolchain của Sen hoặc PATH, chặn giả mạo binary nằm trong workspace hoặc thư mục tạm (%TEMP%).
 func ResolveSafeBinary(bin string, allowedBins []string, workspaceRoot string) (string, error) {
 	norm, err := ValidateAllowedBinary(bin, allowedBins)
 	if err != nil {
 		return "", err
 	}
-	resolved, err := exec.LookPath(strings.TrimSpace(bin))
-	if err != nil {
-		return "", fmt.Errorf("locate binary %q: %w", bin, err)
+	trimmedBin := strings.TrimSpace(bin)
+	resolved := ""
+	if !strings.ContainsAny(trimmedBin, `/\:`) {
+		for _, dir := range ManagedToolchainBinDirs() {
+			cands := []string{trimmedBin}
+			if runtime.GOOS == "windows" && filepath.Ext(trimmedBin) == "" {
+				cands = []string{trimmedBin + ".exe", trimmedBin + ".cmd", trimmedBin}
+			}
+			for _, c := range cands {
+				p := filepath.Join(dir, c)
+				if info, sErr := os.Stat(p); sErr == nil && !info.IsDir() {
+					resolved = p
+					break
+				}
+			}
+			if resolved != "" {
+				break
+			}
+		}
+	}
+	if resolved == "" {
+		var lErr error
+		resolved, lErr = exec.LookPath(trimmedBin)
+		if lErr != nil {
+			return "", fmt.Errorf("locate binary %q: %w", bin, lErr)
+		}
 	}
 	absBin, err := filepath.Abs(resolved)
 	if err != nil {
@@ -230,20 +321,30 @@ func ParseTestRun(bin string, args []string, stdout string, exitCode int) (strin
 	}
 }
 
-// parseGoTestOutput đếm số hàm TestXxx hoặc gói thực thi thật sự, chặn trường hợp [no test files] / [no tests to run].
+// parseGoTestOutput đếm số hàm TestXxx hoặc gói thực thi thật sự, chặn [no test files], [no tests to run] và kết quả (cached).
 func parseGoTestOutput(stdout string, exitCode int) (string, int, error) {
 	passFuncs := len(reGoPassFunc.FindAllStringIndex(stdout, -1))
 	okRealPkgs := 0
+	sawCached := false
 	for _, m := range reGoOkPkg.FindAllStringSubmatch(stdout, -1) {
-		if !strings.Contains(strings.ToLower(m[1]), "no tests to run") {
-			okRealPkgs++
+		tail := strings.ToLower(m[1])
+		if strings.Contains(tail, "no tests to run") {
+			continue
 		}
+		if strings.Contains(tail, "(cached)") {
+			sawCached = true
+			continue
+		}
+		okRealPkgs++
 	}
 	count := passFuncs
 	if count == 0 {
 		count = okRealPkgs
 	}
 	if exitCode == 0 && count == 0 {
+		if sawCached {
+			return "TEST", 0, errors.New("zero tests executed: cached go test results rejected (re-run with `go test -count=1`)")
+		}
 		return "TEST", 0, errors.New("zero tests executed: go test found [no test files] or [no tests to run]")
 	}
 	return "TEST", count, nil

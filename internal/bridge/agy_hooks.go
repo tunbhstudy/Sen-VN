@@ -42,7 +42,18 @@ type hookToolCall struct {
 	Args map[string]any `json:"args"`
 }
 
-// writeToolNames liệt kê các công cụ chỉnh sửa tệp tin cần được kiểm soát phạm vi (scope_files) trước khi chạy.
+// shellToolNames liệt kê tên công cụ thực thi lệnh shell trên nhiều Harness (Antigravity, Claude Code, Cursor, Codex).
+var shellToolNames = map[string]bool{
+	"run_command":       true,
+	"bash":              true,
+	"shell":             true,
+	"execute_command":   true,
+	"run_shell_command": true,
+	"terminal":          true,
+	"exec":              true,
+}
+
+// writeToolNames liệt kê các công cụ chỉnh sửa tệp tin đa Harness cần được kiểm soát phạm vi (scope_files) trước khi chạy.
 var writeToolNames = map[string]bool{
 	"write_file":                 true,
 	"edit_file":                  true,
@@ -50,6 +61,19 @@ var writeToolNames = map[string]bool{
 	"multi_replace_file_content": true,
 	"create_file":                true,
 	"delete_file":                true,
+	"write":                      true,
+	"edit":                       true,
+	"multiedit":                  true,
+	"notebookedit":               true,
+	"patch_file":                 true,
+	"apply_patch":                true,
+	"str_replace_editor":         true,
+}
+
+// IsGuardedPreToolUseTool kiểm tra nhanh một tên công cụ có cần mở SQLite để kiểm duyệt tại PreToolUse hay không (fast-path).
+func IsGuardedPreToolUseTool(toolName string) bool {
+	t := strings.ToLower(strings.TrimSpace(toolName))
+	return shellToolNames[t] || writeToolNames[t]
 }
 
 // terminalStopBypass liệt kê các nguyên nhân dừng bất khả kháng không được phép chặn lặp vô hạn tại Stop hook.
@@ -77,7 +101,13 @@ func HandleAntigravityHookWithEvent(st *storage.Store, root, fallbackEvent strin
 		if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
 			if jsonErr := json.Unmarshal(raw, &p); jsonErr != nil {
 				ev := strings.TrimSpace(fallbackEvent)
-				if ev == "PreToolUse" || ev == "Stop" {
+				if ev == "PreToolUse" {
+					return writeJSON(stdout, map[string]any{
+						"decision": "deny",
+						"reason":   "Malformed PreToolUse JSON payload rejected by Sen (fail-closed).",
+					})
+				}
+				if ev == "Stop" {
 					return writeJSON(stdout, map[string]any{"decision": "allow"})
 				}
 				return writeJSON(stdout, map[string]any{})
@@ -232,8 +262,8 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 	}
 	toolName := strings.ToLower(strings.TrimSpace(tc.Name))
 
-	if toolName == "run_command" {
-		cmdLine := extractStringArg(tc.Args, "CommandLine", "command", "cmd")
+	if shellToolNames[toolName] {
+		cmdLine := extractStringArg(tc.Args, "CommandLine", "command", "cmd", "script")
 		if commandTouchesDotSen(cmdLine) {
 			return writeJSON(stdout, map[string]any{
 				"decision": "deny",

@@ -81,9 +81,12 @@ irm https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/instal
 curl -fsSL https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.sh | sh
 ```
 
-**Plugin Antigravity Bản địa:**
+**Lấy về từ GitHub & Tự Động Kích Hoạt (1-Click):**
 ```bash
-git clone https://github.com/developerfs0110/Sen-VN.git .agents/plugins/sen-vn
+git clone https://github.com/developerfs0110/Sen-VN.git
+cd Sen-VN
+setup          # Trên Windows (tự động build & link plugin vào ~/.gemini/config/plugins)
+./setup.sh     # Trên macOS & Linux
 ```
 
 Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).

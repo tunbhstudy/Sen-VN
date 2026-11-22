@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -33,8 +33,11 @@ jobs:
           check-latest: true
 
       - name: Run go vet
-        run: go vet ./...
+        run: go vet -tags=sentest ./...
 
       - name: Run unit & adversarial E2E suite
-        run: go test -count=1 -v ./...
+        run: go test -tags=sentest -count=1 -v ./...
+
+      - name: Verify production build (without sentest tag)
+        run: CGO_ENABLED=0 go build ./cmd/sen
 

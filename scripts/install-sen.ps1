@@ -200,6 +200,24 @@ try {
         Merge-SenAntigravityHooks -ConfigPath $HooksConfigPath -ExePath $targetExe
     }
 
+    # Tự động liên kết plugin Sen-VN toàn cục vào Antigravity (~/.gemini/config/plugins/sen-vn)
+    $localRepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+    if (Test-Path -LiteralPath (Join-Path $localRepoRoot "plugin.json")) {
+        $globalPluginDir = Join-Path $HOME ".gemini\config\plugins\sen-vn"
+        $pluginsParent = Split-Path -Parent $globalPluginDir
+        if (-not (Test-Path -LiteralPath $pluginsParent)) {
+            New-Item -ItemType Directory -Path $pluginsParent -Force | Out-Null
+        }
+        if (-not (Test-Path -LiteralPath $globalPluginDir)) {
+            try {
+                New-Item -ItemType Junction -Path $globalPluginDir -Target $localRepoRoot -Force | Out-Null
+                Write-Host "Linked Sen-VN plugin into Antigravity global plugins: $globalPluginDir"
+            } catch {
+                Write-Host "Note: Could not create junction for global plugin ($($_.Exception.Message))"
+            }
+        }
+    }
+
     # Khởi tạo hoặc cập nhật ngay không gian làm việc và gói kỹ năng nếu truyền tham số -Workspace.
     if (-not [string]::IsNullOrWhiteSpace($Workspace)) {
         if (-not (Test-Path -LiteralPath $Workspace)) {

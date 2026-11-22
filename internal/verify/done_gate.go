@@ -129,6 +129,13 @@ func verifyPreDoneState(st *storage.Store, root string) error {
 	if err := st.VerifyGovernanceChain(); err != nil {
 		return fmt.Errorf("governance hash-chain violation: %w", err)
 	}
+	if lastEv, e1 := st.LastEvidenceHash(); e1 == nil {
+		if lastGov, e2 := st.LastGovernanceHash(); e2 == nil {
+			if err := workspace.VerifyLedgerAnchor(root, lastEv, lastGov); err != nil {
+				return fmt.Errorf("ledger HMAC anchor violation: %w", err)
+			}
+		}
+	}
 	tasks, err := st.ListTasks()
 	if err != nil {
 		return err
@@ -247,6 +254,9 @@ func runFinalLiveSuite(
 	if err != nil {
 		return nil, err
 	}
+	if lastGov, gErr := st.LastGovernanceHash(); gErr == nil {
+		_ = workspace.WriteLedgerAnchor(root, ev.EntryHash, lastGov)
+	}
 	if res.zeroTestErr != nil {
 		return nil, fmt.Errorf("final verification suite failed empty-test check: %w", res.zeroTestErr)
 	}
@@ -259,12 +269,13 @@ func runFinalLiveSuite(
 	return ev, nil
 }
 
-// sanitizeCell làm sạch ký tự xuống dòng và dấu gạch đứng để không làm vỡ bảng Markdown.
+// sanitizeCell làm sạch ký tự xuống dòng, dấu gạch đứng và cắt an toàn theo rune UTF-8 để không làm vỡ chữ tiếng Việt.
 func sanitizeCell(s string, max int) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(s), "\r", " "), "\n", " ")
 	s = strings.ReplaceAll(s, "|", "\\|")
-	if len(s) > max && max > 3 {
-		return s[:max-3] + "..."
+	runes := []rune(s)
+	if len(runes) > max && max > 3 {
+		return string(runes[:max-3]) + "..."
 	}
 	return s
 }
@@ -303,7 +314,7 @@ func formatCoverageTable(rows []DoneRow, finalEv *storage.Evidence, opts DoneOpt
 	}
 	if finalEv != nil {
 		b.WriteString(fmt.Sprintf("\n**Final Live Suite:** `%s` — `PASS` (`%s`, `%d` tests/streams, hash `%s`)\n",
-			finalEv.Command, finalEv.Strength, finalEv.TestsRan, finalEv.EntryHash[:12]))
+			finalEv.Command, finalEv.Strength, finalEv.TestsRan, workspace.ShortHash(finalEv.EntryHash)))
 	}
 	return b.String()
 }

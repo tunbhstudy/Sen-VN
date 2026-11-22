@@ -173,7 +173,9 @@ func (s *Store) UserTableNames() ([]string, error) {
 	return out, rows.Err()
 }
 
-// Open khởi tạo hoặc mở tệp SQLite ở chế độ WAL với busy_timeout 5000ms, khóa ngoại và nâng cấp cột idempotent.
+const currentSchemaVersion = 1
+
+// Open khởi tạo hoặc mở tệp SQLite ở chế độ WAL với busy_timeout 5000ms, khóa ngoại và nâng cấp cột idempotent (tối ưu bằng PRAGMA user_version).
 func Open(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir db dir: %w", err)
@@ -195,13 +197,18 @@ func Open(dbPath string) (*Store, error) {
 			return nil, fmt.Errorf("pragma %q: %w", p, err)
 		}
 	}
-	if _, err := db.Exec(schemaSQL); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("init schema: %w", err)
-	}
-	if err := ensureColumnMigrations(db); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("migrate columns: %w", err)
+	var userVer int
+	_ = db.QueryRow(`PRAGMA user_version;`).Scan(&userVer)
+	if userVer < currentSchemaVersion {
+		if _, err := db.Exec(schemaSQL); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("init schema: %w", err)
+		}
+		if err := ensureColumnMigrations(db); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("migrate columns: %w", err)
+		}
+		_, _ = db.Exec(fmt.Sprintf("PRAGMA user_version = %d;", currentSchemaVersion))
 	}
 	return &Store{db: db}, nil
 }

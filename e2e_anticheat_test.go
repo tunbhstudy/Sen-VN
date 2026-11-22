@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 	}
 	compiledSenBin = filepath.Join(tmpDir, binName)
 
-	build := exec.Command("go", "build", "-o", compiledSenBin, "./cmd/sen")
+	build := exec.Command("go", "build", "-tags=sentest", "-o", compiledSenBin, "./cmd/sen")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to build sen binary: %v\n%s\n", err, string(out))
 		_ = os.RemoveAll(tmpDir)

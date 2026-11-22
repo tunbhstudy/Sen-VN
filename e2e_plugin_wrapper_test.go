@@ -65,7 +65,7 @@ func assertPluginManifestAndFiles(t *testing.T) map[string]any {
 	if err := json.Unmarshal(rawPlugin, &manifest); err != nil {
 		t.Fatalf("invalid plugin.json: %v", err)
 	}
-	if manifest["name"] != "sen-vn" || manifest["version"] != "1.2.0" || manifest["repository"] != "https://github.com/developerfs0110/Sen-VN" {
+	if manifest["name"] != "sen-vn" || manifest["version"] != "1.3.0" || manifest["repository"] != "https://github.com/developerfs0110/Sen-VN" {
 		t.Fatalf("unexpected plugin.json metadata: %+v", manifest)
 	}
 

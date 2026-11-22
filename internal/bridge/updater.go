@@ -33,12 +33,14 @@ func RunWorkspaceUpdate(ctx context.Context, root string, stdout io.Writer) erro
 	return syncInstalledWorkspacePackages(ctx, root, stdout)
 }
 
-// checkLatestReleaseVersion truy vấn GitHub Releases API (hoặc SEN_UPDATE_API_URL) và so sánh với CurrentVersion (v1.1.0).
+// checkLatestReleaseVersion truy vấn GitHub Releases API (hoặc SEN_UPDATE_API_URL trong sentest) và so sánh với CurrentVersion.
 func checkLatestReleaseVersion(ctx context.Context, stdout io.Writer) error {
-	apiURL := strings.TrimSpace(os.Getenv("SEN_UPDATE_API_URL"))
+	apiURL := updateAPIURLEnv()
 	customURL := apiURL != ""
 	if !customURL {
 		apiURL = defaultReleasesAPIURL
+	} else if !strings.HasPrefix(strings.ToLower(apiURL), "https://") && !strings.HasPrefix(strings.ToLower(apiURL), "http://127.0.0.1") && !strings.HasPrefix(strings.ToLower(apiURL), "http://localhost") {
+		return fmt.Errorf("non-HTTPS update API URL %q is forbidden", apiURL)
 	}
 	tctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

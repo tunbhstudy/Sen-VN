@@ -2,11 +2,6 @@
 package bridge
 
 import (
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -29,18 +24,6 @@ type CompanionStatus struct {
 	Dialectical       bool
 	SkillCapture      bool
 	AntigravityEnv    bool
-}
-
-// runtimeConfigView ánh xạ các trường cấu hình vận hành trong .sen/config.json cần thiết cho hook, SSDS và brief.
-type runtimeConfigView struct {
-	Version          string   `json:"version"`
-	SSDSVersion      string   `json:"ssds_version,omitempty"`
-	ProjectID        string   `json:"project_id,omitempty"`
-	AllowedBinaries  []string `json:"allowed_binaries,omitempty"`
-	ProjectVerifyCmd []string `json:"project_verify_cmd,omitempty"`
-	TimeoutSeconds   int      `json:"timeout_seconds,omitempty"`
-	ExpressMode      bool     `json:"express_mode"`
-	DomainProfile    string   `json:"domain_profile,omitempty"`
 }
 
 // FormatCompact định dạng ngắn gọn trạng thái bật/tắt của 3 gói kỹ năng đồng hành cốt lõi trên một dòng.
@@ -115,50 +98,13 @@ func scanAgentsDirAtLevel(agentsDir string, st *CompanionStatus) {
 	}
 }
 
-// verifyExistingSignedConfig kiểm tra nghiêm ngặt tính toàn vẹn cặp tệp .sen/config.json và .sen/config.sha256 (bắt cả lỗi xóa/rỗng).
-func verifyExistingSignedConfig(root string) (*runtimeConfigView, bool, error) {
-	cfgPath := filepath.Join(root, ".sen", "config.json")
-	sumPath := filepath.Join(root, ".sen", "config.sha256")
-	hmacPath := filepath.Join(root, ".sen", "config.hmac")
-	_, cfgErr := os.Stat(cfgPath)
-	_, sumErr := os.Stat(sumPath)
-	_, hmacErr := os.Stat(hmacPath)
-	if os.IsNotExist(cfgErr) && os.IsNotExist(sumErr) && os.IsNotExist(hmacErr) {
-		return nil, false, nil
-	}
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil || len(raw) == 0 {
-		return nil, true, fmt.Errorf(".sen/config.json missing or empty while signature exists (tampering detected)")
-	}
-	sumBytes, sErr := os.ReadFile(sumPath)
-	if sErr != nil {
-		return nil, true, fmt.Errorf(".sen/config.sha256 missing (tampering detected)")
-	}
-	sum := sha256.Sum256(raw)
-	if strings.TrimSpace(string(sumBytes)) != hex.EncodeToString(sum[:]) {
-		return nil, true, fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected)")
-	}
-	if !os.IsNotExist(hmacErr) {
-		key, kErr := os.ReadFile(filepath.Join(root, ".sen", ".secret_key"))
-		sigBytes, hErr := os.ReadFile(hmacPath)
-		if kErr != nil || hErr != nil || !verifyConfigHMAC(raw, key, strings.TrimSpace(string(sigBytes))) {
-			return nil, true, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
-		}
-	}
-	var cfg runtimeConfigView
-	if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
-		return nil, true, fmt.Errorf("invalid .sen/config.json: %w", jErr)
-	}
-	return &cfg, true, nil
-}
-
-// ReadVerifiedRuntimeConfig đọc .sen/config.json và đối chiếu chữ ký .sen/config.sha256 để chống Agent sửa/xóa trộm cấu hình.
+// ReadVerifiedRuntimeConfig đọc .sen/config.json và đối chiếu chữ ký SHA-256 + HMAC-SHA256 để chống Agent sửa/xóa trộm cấu hình.
 func ReadVerifiedRuntimeConfig(root string) (bool, string, bool) {
 	defaultProf := workspace.DetectDomainProfile(root)
 	if strings.TrimSpace(root) == "" {
 		return false, defaultProf, false
 	}
-	cfg, exists, err := verifyExistingSignedConfig(root)
+	cfg, exists, err := workspace.VerifySignedConfig(root)
 	if err != nil {
 		return false, defaultProf, true
 	}
@@ -170,9 +116,9 @@ func ReadVerifiedRuntimeConfig(root string) (bool, string, bool) {
 
 // WriteSignedRuntimeConfig cập nhật express_mode và domain_profile vào .sen/config.json (không kế thừa dữ liệu từ tệp cấu hình bị sửa trộm).
 func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile string) error {
-	existing, hasExisting, err := verifyExistingSignedConfig(root)
-	cfg := runtimeConfigView{
-		Version:        "1.2",
+	existing, hasExisting, err := workspace.VerifySignedConfig(root)
+	cfg := workspace.RuntimeConfig{
+		Version:        "1.3",
 		TimeoutSeconds: 120,
 		DomainProfile:  "auto",
 	}
@@ -185,28 +131,28 @@ func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile strin
 		}
 		_ = st.Close()
 	}
-	if cfg.Version == "" || cfg.Version == "1.0" || cfg.Version == "1.1" {
-		cfg.Version = "1.2"
+	if cfg.Version == "" || cfg.Version == "1.0" || cfg.Version == "1.1" || cfg.Version == "1.2" {
+		cfg.Version = "1.3"
 	}
 	cfg.ExpressMode = expressMode
 	if strings.TrimSpace(domainProfile) != "" {
 		cfg.DomainProfile = strings.ToLower(strings.TrimSpace(domainProfile))
 	}
-	return writeAndSignConfigView(root, cfg)
+	return workspace.SaveSignedConfig(root, cfg)
 }
 
 // WriteSignedSSDSConfig cập nhật project_id và ssds_version vào .sen/config.json (không kế thừa dữ liệu từ tệp cấu hình bị sửa trộm).
 func WriteSignedSSDSConfig(root, projectID, ssdsVersion string, expressMode *bool) error {
-	existing, hasExisting, err := verifyExistingSignedConfig(root)
-	cfg := runtimeConfigView{
-		Version:        "1.2",
+	existing, hasExisting, err := workspace.VerifySignedConfig(root)
+	cfg := workspace.RuntimeConfig{
+		Version:        "1.3",
 		TimeoutSeconds: 120,
 		DomainProfile:  "auto",
 	}
 	if err == nil && hasExisting && existing != nil {
 		cfg = *existing
 	}
-	cfg.Version = "1.2"
+	cfg.Version = "1.3"
 	if strings.TrimSpace(projectID) != "" {
 		cfg.ProjectID = strings.TrimSpace(projectID)
 	}
@@ -216,51 +162,7 @@ func WriteSignedSSDSConfig(root, projectID, ssdsVersion string, expressMode *boo
 	if expressMode != nil {
 		cfg.ExpressMode = *expressMode
 	}
-	return writeAndSignConfigView(root, cfg)
-}
-
-// writeAndSignConfigView ghi tệp .sen/config.json và xuất chữ ký .sen/config.sha256 tương ứng.
-func writeAndSignConfigView(root string, cfg runtimeConfigView) error {
-	cfgPath := filepath.Join(root, ".sen", "config.json")
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if err := os.WriteFile(cfgPath, data, 0o644); err != nil {
-		return err
-	}
-	sum := sha256.Sum256(data)
-	if err := os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o644); err != nil {
-		return err
-	}
-	keyPath := filepath.Join(root, ".sen", ".secret_key")
-	key, err := os.ReadFile(keyPath)
-	if err != nil || len(key) < 32 {
-		key = make([]byte, 32)
-		if _, rErr := rand.Read(key); rErr != nil {
-			return rErr
-		}
-		if wErr := os.WriteFile(keyPath, key, 0o600); wErr != nil {
-			return wErr
-		}
-	}
-	m := hmac.New(sha256.New, key)
-	_, _ = m.Write(data)
-	return os.WriteFile(filepath.Join(root, ".sen", "config.hmac"), []byte(hex.EncodeToString(m.Sum(nil))+"\n"), 0o600)
-}
-
-func verifyConfigHMAC(data, key []byte, expectedHex string) bool {
-	got, err := hex.DecodeString(expectedHex)
-	if err != nil {
-		return false
-	}
-	m := hmac.New(sha256.New, key)
-	_, _ = m.Write(data)
-	return hmac.Equal(m.Sum(nil), got)
+	return workspace.SaveSignedConfig(root, cfg)
 }
 
 // MatchRuleGlob kiểm tra xem đường dẫn tệp đang xét có khớp với mẫu path_glob của một luật dự án hay không.

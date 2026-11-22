@@ -81,7 +81,7 @@ func LoadCatalogManifestWithOverrides() (*CatalogManifest, error) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, fmt.Errorf("parse packages.lock.json: %w", err)
 	}
-	ovRaw := strings.TrimSpace(os.Getenv("SEN_PACKAGE_URL_OVERRIDES"))
+	ovRaw := packageURLOverridesEnv()
 	if ovRaw != "" {
 		var overrides map[string]PackageURLOverride
 		if err := json.Unmarshal([]byte(ovRaw), &overrides); err != nil {

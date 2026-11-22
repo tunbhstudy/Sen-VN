@@ -139,7 +139,7 @@ func LoadRulepack(version string) (*Rulepack, error) {
 		return &rp, nil
 	}
 
-	if extraDir := strings.TrimSpace(os.Getenv(ExtraVersionsEnvVar)); extraDir != "" {
+	if extraDir := extraVersionsDir(); extraDir != "" {
 		extPath := filepath.Join(extraDir, "v"+ver, "manifest.json")
 		if rawExt, err := os.ReadFile(extPath); err == nil {
 			var rp Rulepack
@@ -177,7 +177,7 @@ func ListBundledVersions() []string {
 			}
 		}
 	}
-	if extraDir := strings.TrimSpace(os.Getenv(ExtraVersionsEnvVar)); extraDir != "" {
+	if extraDir := extraVersionsDir(); extraDir != "" {
 		if extEntries, err := os.ReadDir(extraDir); err == nil {
 			for _, e := range extEntries {
 				if e.IsDir() {

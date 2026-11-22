@@ -167,9 +167,28 @@ fi
 cp "$SRC_FILE" "$INSTALL_DIR/sen"
 chmod +x "$INSTALL_DIR/sen"
 echo "Installed sen successfully at: $INSTALL_DIR/sen"
+case ":${PATH}:" in
+    *":${INSTALL_DIR}:"*) ;;
+    *)
+        echo "NOTE: $INSTALL_DIR is not in your PATH. Add the following line to ~/.zshrc or ~/.bashrc:"
+        echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
+        ;;
+esac
 
 if [ "$CONFIGURE_HOOKS" = "1" ] && [ -n "$HOOKS_CONFIG" ]; then
     merge_antigravity_hooks "$HOOKS_CONFIG" "$INSTALL_DIR/sen"
+fi
+
+# Tự động liên kết plugin Sen-VN toàn cục vào Antigravity (~/.gemini/config/plugins/sen-vn)
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+LOCAL_REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+if [ -f "$LOCAL_REPO_ROOT/plugin.json" ]; then
+    GLOBAL_PLUGIN_DIR="${HOME}/.gemini/config/plugins/sen-vn"
+    mkdir -p "$(dirname "$GLOBAL_PLUGIN_DIR")"
+    if [ ! -e "$GLOBAL_PLUGIN_DIR" ]; then
+        ln -sf "$LOCAL_REPO_ROOT" "$GLOBAL_PLUGIN_DIR" 2>/dev/null || true
+        echo "Linked Sen-VN plugin into Antigravity global plugins: $GLOBAL_PLUGIN_DIR"
+    fi
 fi
 
 # Khởi tạo hoặc đồng bộ ngay không gian làm việc cùng các gói kỹ năng nếu người dùng chỉ định --workspace.

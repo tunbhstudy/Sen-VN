@@ -22,12 +22,13 @@ import (
 
 // cmdInit khởi tạo sổ cái .sen/state.db, cấu hình v1.2 (bảo toàn ssds_version đã ghim), cài đặt gói đồng hành và chụp __BASELINE__.
 func cmdInit(cwd string, args []string, stdout io.Writer) error {
-	reordered := reorderFlagsFirst(args, map[string]bool{"packs": true, "profile": true})
+	reordered := reorderFlagsFirst(args, map[string]bool{"packs": true, "profile": true, "install-toolchain": true})
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	withCompanions := fs.Bool("with-companions", false, "report companion discovery")
 	installCompanions := fs.Bool("install-companions", false, "install default companion skills")
 	packsFlag := fs.String("packs", "", "list | all | comma-separated pack names")
+	toolchainFlag := fs.String("install-toolchain", "", "list | auto | comma-separated toolchains (go,node,python,ffmpeg)")
 	profileFlag := fs.String("profile", "auto", "auto|code|web|video|media|docs")
 	expressFlag := fs.Bool("express", false, "enable autonomous express mode")
 	updateFlag := fs.Bool("update", false, "check Sen-VN updates and sync installed packages")
@@ -41,14 +42,23 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		fmt.Fprint(stdout, bridge.FormatPacksCatalog())
 		return nil
 	}
+	if strings.EqualFold(strings.TrimSpace(*toolchainFlag), "list") {
+		fmt.Fprint(stdout, bridge.FormatToolchainsCatalog())
+		return nil
+	}
 	root := resolveProjectRoot(cwd)
-	if *updateFlag && !*installCompanions && strings.TrimSpace(*packsFlag) == "" {
+	if *updateFlag && !*installCompanions && strings.TrimSpace(*packsFlag) == "" && strings.TrimSpace(*toolchainFlag) == "" {
 		return bridge.RunWorkspaceUpdate(context.Background(), root, stdout)
 	}
 
 	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, *expressFlag, *overwriteAgents)
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(*toolchainFlag) != "" {
+		if _, err := bridge.InstallToolchains(context.Background(), root, *toolchainFlag, stdout); err != nil {
+			return err
+		}
 	}
 	if *installCompanions || strings.TrimSpace(*packsFlag) != "" {
 		if _, err := bridge.InstallCompanionsAndPacks(
@@ -209,18 +219,46 @@ func cmdBrief(cwd string, args []string, stdin io.Reader, stdout io.Writer) erro
 	return nil
 }
 
-// runHookBrief chuyển tiếp dữ liệu JSON stdin sang bộ định tuyến đa dự án HandleAntigravityHookWithEvent.
+// runHookBrief chuyển tiếp dữ liệu JSON stdin sang bộ định tuyến đa dự án HandleAntigravityHookWithEvent (kèm fast-path bỏ qua SQLite cho tool chỉ đọc).
 func runHookBrief(root, fallbackEvent string, stdin io.Reader, stdout io.Writer) error {
 	var rawBuf []byte
 	if stdin != nil {
 		rawBuf, _ = io.ReadAll(stdin)
 	}
 	var probe struct {
-		Cwd            string   `json:"cwd"`
-		WorkspacePaths []string `json:"workspacePaths"`
+		HookEventName    string   `json:"hookEventName"`
+		HookEventNameAlt string   `json:"hook_event_name"`
+		Cwd              string   `json:"cwd"`
+		WorkspacePaths   []string `json:"workspacePaths"`
+		ToolName         string   `json:"toolName"`
+		ToolNameAlt      string   `json:"tool_name"`
+		ToolCall         *struct {
+			Name string `json:"name"`
+		} `json:"toolCall"`
 	}
 	if len(rawBuf) > 0 {
-		_ = json.Unmarshal(rawBuf, &probe)
+		if err := json.Unmarshal(rawBuf, &probe); err == nil {
+			ev := strings.TrimSpace(probe.HookEventName)
+			if ev == "" {
+				ev = strings.TrimSpace(probe.HookEventNameAlt)
+			}
+			if ev == "" {
+				ev = strings.TrimSpace(fallbackEvent)
+			}
+			if ev == "PreToolUse" {
+				tName := strings.TrimSpace(probe.ToolName)
+				if tName == "" {
+					tName = strings.TrimSpace(probe.ToolNameAlt)
+				}
+				if tName == "" && probe.ToolCall != nil {
+					tName = strings.TrimSpace(probe.ToolCall.Name)
+				}
+				if tName != "" && !bridge.IsGuardedPreToolUseTool(tName) {
+					_, _ = io.WriteString(stdout, "{\"decision\":\"allow\"}\n")
+					return nil
+				}
+			}
+		}
 		if strings.TrimSpace(probe.Cwd) != "" {
 			root = strings.TrimSpace(probe.Cwd)
 		} else if len(probe.WorkspacePaths) > 0 && strings.TrimSpace(probe.WorkspacePaths[0]) != "" {

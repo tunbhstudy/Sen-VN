@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Trình khởi tạo tự động (Cold-Start Bootstrapper) cho `bin/sen.cmd` trên Windows.
 .DESCRIPTION
@@ -30,17 +30,8 @@ if (Test-Path -LiteralPath $targetExe) {
     exit 0
 }
 
-# Xác định định danh kho GitHub từ biến môi trường, git remote origin hoặc mặc định developerfs0110/Sen-VN.
+# Ghim cứng kho GitHub chính thức developerfs0110/Sen-VN (chống chiếm quyền nguồn tải từ git remote origin của fork lạ).
 $slug = $env:SEN_GITHUB_REPO
-if ([string]::IsNullOrWhiteSpace($slug)) {
-    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
-    if ($null -ne $gitCmd) {
-        $originUrl = (& $gitCmd.Source -C $RepoRoot remote get-url origin 2>$null | Out-String).Trim()
-        if ($originUrl -match 'github\.com[:/]([^/\s]+/[^/\s\.]+?)(?:\.git)?$') {
-            $slug = $Matches[1]
-        }
-    }
-}
 if ([string]::IsNullOrWhiteSpace($slug)) {
     $slug = "developerfs0110/Sen-VN"
 }
@@ -52,10 +43,10 @@ $downloaded = $false
 $tmpSum = Join-Path ([System.IO.Path]::GetTempPath()) ("sen-sum-" + [guid]::NewGuid().ToString("N") + ".txt")
 $tmpBin = Join-Path ([System.IO.Path]::GetTempPath()) ("sen-bin-" + [guid]::NewGuid().ToString("N") + ".exe")
 
-# Bước 2: Tải checksums.txt + sen-windows-<arch>.exe qua HTTPS và đối chiếu SHA-256 nghiêm ngặt.
+# Bước 2: Tải checksums.txt + sen-windows-<arch>.exe qua HTTPS và đối chiếu SHA-256 nghiêm ngặt (timeout ngắn 5s/10s).
 try {
-    Invoke-WebRequest -Uri "$baseReleaseUrl/checksums.txt" -OutFile $tmpSum -UseBasicParsing -TimeoutSec 15
-    Invoke-WebRequest -Uri "$baseReleaseUrl/$assetName" -OutFile $tmpBin -UseBasicParsing -TimeoutSec 30
+    Invoke-WebRequest -Uri "$baseReleaseUrl/checksums.txt" -OutFile $tmpSum -UseBasicParsing -TimeoutSec 5
+    Invoke-WebRequest -Uri "$baseReleaseUrl/$assetName" -OutFile $tmpBin -UseBasicParsing -TimeoutSec 10
     $wantHash = ""
     foreach ($line in (Get-Content -LiteralPath $tmpSum)) {
         if ($line -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($assetName))$") {

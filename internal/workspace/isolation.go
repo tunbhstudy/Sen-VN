@@ -312,12 +312,7 @@ func IsUmbrellaMultiProjectDir(dir string) bool {
 
 // isUmbrellaIgnoredChild bỏ qua các thư mục hệ thống/cấu hình dùng chung khi quét dự án con trong Workspace mẹ.
 func isUmbrellaIgnoredChild(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case ".git", ".sen", ".agents", "node_modules", ".venv", "dist", "build", "__pycache__":
-		return true
-	default:
-		return false
-	}
+	return IsIgnoredDir(name)
 }
 
 // pathExists kiểm tra nhanh sự hiện diện của tệp hoặc thư mục bằng os.Lstat.

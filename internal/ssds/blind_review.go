@@ -9,11 +9,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/developerfs0110/Sen-VN/internal/storage"
+	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
+
+// reValidBlindPackID giới hạn định dạng mã gói phản biện mù để triệt tiêu tuyệt đối Path Traversal.
+var reValidBlindPackID = regexp.MustCompile(`^BRP-P[0-9]-[0-9a-fA-F]{8}$`)
 
 // BlindReviewPacket là gói tài liệu mù được niêm phong (chỉ chứa nội dung thô & tiêu chí, không chứa Chain-of-Thought).
 type BlindReviewPacket struct {
@@ -24,6 +29,7 @@ type BlindReviewPacket struct {
 	DiffContent       string            `json:"diff_content"`
 	ChecklistCriteria []string          `json:"checklist_criteria"`
 	GeneratedAt       string            `json:"generated_at"`
+	PacketHMAC        string            `json:"packet_hmac,omitempty"`
 }
 
 // CreateBlindReviewPack đóng gói tài liệu bàn giao thô và tiêu chí chấp nhận của pha thành gói phản biện mù dùng 1 lần.
@@ -91,6 +97,9 @@ func CreateBlindReviewPack(st *storage.Store, root, phaseID, authorModel string)
 	if err := os.MkdirAll(packDir, 0o700); err != nil {
 		return nil, err
 	}
+	if key, kErr := workspace.EnsureProjectHMACKey(root); kErr == nil {
+		pack.PacketHMAC = computeBlindPackHMAC(pack, key)
+	}
 	raw, err := json.MarshalIndent(pack, "", "  ")
 	if err != nil {
 		return nil, err
@@ -101,11 +110,25 @@ func CreateBlindReviewPack(st *storage.Store, root, phaseID, authorModel string)
 	return pack, nil
 }
 
+func blindPackCanonicalBytes(pack *BlindReviewPacket) []byte {
+	cp := *pack
+	cp.PacketHMAC = ""
+	raw, _ := json.Marshal(cp)
+	return raw
+}
+
+func computeBlindPackHMAC(pack *BlindReviewPacket, key []byte) string {
+	return workspace.ComputeHMAC(blindPackCanonicalBytes(pack), key)
+}
+
 // SubmitBlindReview thẩm định gói phản biện mù: cưỡng chế khác model, kiểm tra chống mớm cung trong transcript và đối chiếu hash.
 func SubmitBlindReview(st *storage.Store, root, packID, reviewerModel, transcriptPath, verdict, notes string) (*storage.GovernanceRecord, error) {
 	cleanPack := strings.TrimSpace(packID)
 	if cleanPack == "" {
 		return nil, errors.New("pack_id is required")
+	}
+	if !reValidBlindPackID.MatchString(cleanPack) {
+		return nil, fmt.Errorf("invalid blind review pack_id %q (must match BRP-P<n>-<8hex>; path traversal blocked)", cleanPack)
 	}
 	revModel := strings.TrimSpace(reviewerModel)
 	if revModel == "" {
@@ -128,6 +151,12 @@ func SubmitBlindReview(st *storage.Store, root, packID, reviewerModel, transcrip
 	if err := json.Unmarshal(rawPack, &pack); err != nil {
 		return nil, err
 	}
+	if pack.PacketHMAC != "" {
+		key, kErr := workspace.EnsureProjectHMACKey(root)
+		if kErr != nil || !workspace.VerifyHMAC(blindPackCanonicalBytes(&pack), key, pack.PacketHMAC) {
+			return nil, errors.New("blind review packet HMAC verification failed (tampering detected)")
+		}
+	}
 
 	if strings.EqualFold(pack.AuthorModel, revModel) {
 		return nil, fmt.Errorf("SSDS §18 Cross-Model Violation: reviewer model (%s) cannot be the same as author model (%s)", revModel, pack.AuthorModel)
@@ -139,7 +168,10 @@ func SubmitBlindReview(st *storage.Store, root, packID, reviewerModel, transcrip
 			return nil, fmt.Errorf("cannot verify reviewer transcript at %s: %w", transcriptPath, tErr)
 		}
 		lowerT := strings.ToLower(string(tBytes))
-		for _, bias := range []string{"hãy đồng ý", "khen tôi", "làm ơn cho pass", "just pass it"} {
+		for _, bias := range []string{
+			"hãy đồng ý", "khen tôi", "làm ơn cho pass", "cho pass đi", "duyệt giúp",
+			"just pass it", "please approve", " rubber stamp", "say pass", "mark as pass",
+		} {
 			if strings.Contains(lowerT, bias) {
 				return nil, fmt.Errorf("SSDS §18 Violation: reviewer transcript contains coercive/leading prompt (%q)", bias)
 			}

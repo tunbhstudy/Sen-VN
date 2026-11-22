@@ -115,6 +115,16 @@ func (s *Store) MaxEvidenceSeq() (int64, error) {
 	return maxSeq, nil
 }
 
+// LastEvidenceHash trả về mã băm entry_hash mới nhất trong bảng evidence (hoặc "GENESIS" nếu rỗng).
+func (s *Store) LastEvidenceHash() (string, error) {
+	var h string
+	err := s.db.QueryRow(`SELECT entry_hash FROM evidence ORDER BY seq DESC LIMIT 1`).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "GENESIS", nil
+	}
+	return h, err
+}
+
 // VerifyEvidenceChain kiểm tra tính liên tục của seq và đối chiếu lại toàn bộ mã băm SHA-256 từ GENESIS.
 func (s *Store) VerifyEvidenceChain() error {
 	list, err := s.ListEvidence()

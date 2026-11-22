@@ -93,8 +93,45 @@ func (s *Store) AppendGovernanceRecord(rec GovernanceRecord) (*GovernanceRecord,
 	return &rec, nil
 }
 
-// ListGovernanceRecords truy vấn danh sách hồ sơ quản trị theo bộ lọc loại bản ghi và mã pha (truyền rỗng để lấy tất cả).
+// ListGovernanceRecords truy vấn danh sách hồ sơ quản trị theo bộ lọc loại bản ghi và mã pha (luôn tổng hợp trạng thái duyệt từ DECISION).
 func (s *Store) ListGovernanceRecords(kindFilter, phaseFilter string) ([]GovernanceRecord, error) {
+	out, err := s.listGovernanceRecordsRaw(kindFilter, phaseFilter)
+	if err != nil {
+		return nil, err
+	}
+	// Tổng hợp trạng thái phê duyệt từ các bản ghi DECISION nối tiếp cho mọi bản ghi không phải DECISION.
+	if len(out) > 0 && !strings.EqualFold(strings.TrimSpace(kindFilter), "DECISION") {
+		decRows, dErr := s.db.Query(`SELECT payload_json FROM ssds_governance WHERE record_kind = 'DECISION' AND approved = 1`)
+		if dErr == nil {
+			defer decRows.Close()
+			approvedQuotes := make(map[string]string)
+			for decRows.Next() {
+				var p string
+				if decRows.Scan(&p) == nil {
+					var obj map[string]string
+					if json.Unmarshal([]byte(p), &obj) == nil {
+						if tid := strings.TrimSpace(obj["target_record_id"]); tid != "" {
+							approvedQuotes[tid] = obj["approver_quote"]
+						}
+					}
+				}
+			}
+			for i := range out {
+				if out[i].RecordKind == "DECISION" {
+					continue
+				}
+				if q, ok := approvedQuotes[out[i].RecordID]; ok {
+					out[i].Approved = true
+					out[i].PayloadJSON = mergeApprovalIntoPayload(out[i].PayloadJSON, q)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// listGovernanceRecordsRaw đọc nguyên bản các dòng trong bảng ssds_governance không gộp trạng thái (dùng cho VerifyGovernanceChain).
+func (s *Store) listGovernanceRecordsRaw(kindFilter, phaseFilter string) ([]GovernanceRecord, error) {
 	query := `
 		SELECT record_id, record_kind, phase_id, authority_level, author_role, reviewer_role,
 		       evidence_mode, verdict, payload_json, approved, expires_at, prev_hash, entry_hash, created_at
@@ -128,35 +165,7 @@ func (s *Store) ListGovernanceRecords(kindFilter, phaseFilter string) ([]Governa
 		r.Approved = app != 0
 		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Tổng hợp trạng thái phê duyệt từ các bản ghi DECISION nối tiếp (chỉ khi lọc theo loại cụ thể để không làm sai lệch VerifyGovernanceChain).
-	if len(out) > 0 && strings.TrimSpace(kindFilter) != "" && !strings.EqualFold(strings.TrimSpace(kindFilter), "DECISION") {
-		decRows, dErr := s.db.Query(`SELECT payload_json FROM ssds_governance WHERE record_kind = 'DECISION' AND approved = 1`)
-		if dErr == nil {
-			defer decRows.Close()
-			approvedQuotes := make(map[string]string)
-			for decRows.Next() {
-				var p string
-				if decRows.Scan(&p) == nil {
-					var obj map[string]string
-					if json.Unmarshal([]byte(p), &obj) == nil {
-						if tid := strings.TrimSpace(obj["target_record_id"]); tid != "" {
-							approvedQuotes[tid] = obj["approver_quote"]
-						}
-					}
-				}
-			}
-			for i := range out {
-				if q, ok := approvedQuotes[out[i].RecordID]; ok {
-					out[i].Approved = true
-					out[i].PayloadJSON = mergeApprovalIntoPayload(out[i].PayloadJSON, q)
-				}
-			}
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // ApproveGovernanceRecord phê duyệt một bản ghi quản trị bằng cách nối thêm bản ghi DECISION mới (strict append-only, không sửa lịch sử).
@@ -201,9 +210,19 @@ func (s *Store) ApproveGovernanceRecord(recordID, approverQuote string) error {
 	return err
 }
 
+// LastGovernanceHash trả về mã băm entry_hash mới nhất trong bảng ssds_governance (hoặc "GENESIS" nếu rỗng).
+func (s *Store) LastGovernanceHash() (string, error) {
+	var h string
+	err := s.db.QueryRow(`SELECT entry_hash FROM ssds_governance ORDER BY rowid DESC LIMIT 1`).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "GENESIS", nil
+	}
+	return h, err
+}
+
 // VerifyGovernanceChain đối chiếu tính toàn vẹn của chuỗi băm SHA-256 trên toàn bộ bảng ssds_governance từ mốc GENESIS.
 func (s *Store) VerifyGovernanceChain() error {
-	list, err := s.ListGovernanceRecords("", "")
+	list, err := s.listGovernanceRecordsRaw("", "")
 	if err != nil {
 		return err
 	}

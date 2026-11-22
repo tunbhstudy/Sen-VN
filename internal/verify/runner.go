@@ -39,6 +39,9 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 	if err != nil {
 		return nil, err
 	}
+	if err := ValidateCommandArgs(NormalizeBinName(cmdArgs[0]), cmdArgs[1:]); err != nil {
+		return nil, err
+	}
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
@@ -47,7 +50,11 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 
 	cmd := exec.CommandContext(tctx, resolvedBin, cmdArgs[1:]...)
 	cmd.Dir = root
-	cmd.Env = redact.FilterEnv(os.Environ())
+	filteredEnv := redact.FilterEnv(os.Environ())
+	if managedBins := ManagedToolchainBinDirs(); len(managedBins) > 0 {
+		filteredEnv = prependPathEnv(filteredEnv, managedBins)
+	}
+	cmd.Env = filteredEnv
 
 	var combined bytes.Buffer
 	cmd.Stdout = &combined
@@ -111,6 +118,11 @@ func RunTaskVerification(
 	if err := workspace.CheckIntegrity(st, root, taskID, task.ScopeFiles); err != nil {
 		return nil, err
 	}
+	if len(cmdArgs) > 0 && NormalizeBinName(cmdArgs[0]) == "ffprobe" {
+		if err := validateFFprobeTargetInScope(root, cmdArgs[1:], task.ScopeFiles); err != nil {
+			return nil, err
+		}
+	}
 
 	res, err := executeFilteredSubprocess(ctx, root, allowedBins, cmdArgs, timeout)
 	if err != nil {
@@ -152,6 +164,9 @@ func finalizeTaskVerification(
 	if err != nil {
 		return nil, err
 	}
+	if lastGov, gErr := st.LastGovernanceHash(); gErr == nil {
+		_ = workspace.WriteLedgerAnchor(root, ev.EntryHash, lastGov)
+	}
 	if policyErr != nil || res.rawExitCode != 0 || res.execErr != nil {
 		failState := "EXECUTED"
 		if strings.EqualFold(res.strength, "TEST") {
@@ -172,11 +187,18 @@ func finalizeTaskVerification(
 		return ev, fmt.Errorf("advance baseline: %w", err)
 	}
 	passState := "EXECUTED"
+	nextStatus := "VERIFIED"
 	if strings.EqualFold(res.strength, "TEST") && res.testsRan > 0 {
 		passState = "VERIFIED"
+	} else if proj, _ := st.GetSSDSProject(); proj != nil && strings.EqualFold(task.PhaseID, "P5") {
+		// Tránh deadlock P5: giữ task ở OPEN (ExecState=EXECUTED) nếu mới chỉ chạy BUILD/RUN thay vì TEST thực.
+		nextStatus = "OPEN"
 	}
-	if err := st.UpdateTaskExecutionState(task.ID, passState, "PASS", "VERIFIED"); err != nil {
+	if err := st.UpdateTaskExecutionState(task.ID, passState, "PASS", nextStatus); err != nil {
 		return ev, err
+	}
+	if nextStatus == "OPEN" {
+		return ev, fmt.Errorf("SSDS P5 requires TEST verification with tests_ran > 0 (got %s); task %s recorded as EXECUTED and remains OPEN for test verification", res.strength, task.ID)
 	}
 	workspace.ClearQuarantineReset(root, task.ID)
 	return ev, nil
@@ -203,4 +225,74 @@ func taskRequiresTestStrength(st *storage.Store, task *storage.Task) bool {
 		}
 	}
 	return false
+}
+
+// prependPathEnv đưa các thư mục bin của toolchain do Sen quản lý lên đầu biến PATH của tiến trình con.
+func prependPathEnv(env []string, extraDirs []string) []string {
+	prefix := strings.Join(extraDirs, string(os.PathListSeparator))
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, entry := range env {
+		idx := strings.IndexByte(entry, '=')
+		if idx > 0 && strings.EqualFold(entry[:idx], "PATH") {
+			out = append(out, entry[:idx+1]+prefix+string(os.PathListSeparator)+entry[idx+1:])
+			found = true
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !found {
+		out = append(out, "PATH="+prefix)
+	}
+	return out
+}
+
+// validateFFprobeTargetInScope đảm bảo tệp media được ffprobe kiểm định nằm trong scope_files của task và không phải tệp raw/master gốc.
+func validateFFprobeTargetInScope(root string, args []string, scopeFiles []string) error {
+	scopeKeys := make(map[string]bool, len(scopeFiles))
+	for _, sf := range scopeFiles {
+		if rel, err := workspace.NormalizeRelPath(root, sf); err == nil {
+			scopeKeys[workspace.PathKey(rel)] = true
+		}
+	}
+	ffprobeValFlags := map[string]bool{
+		"-v": true, "-loglevel": true, "-print_format": true, "-of": true,
+		"-show_entries": true, "-select_streams": true, "-i": true, "-f": true,
+	}
+	var targets []string
+	for i := 0; i < len(args); i++ {
+		tok := strings.TrimSpace(args[i])
+		if tok == "" {
+			continue
+		}
+		if tok == "-i" && i+1 < len(args) {
+			i++
+			targets = append(targets, args[i])
+			continue
+		}
+		if ffprobeValFlags[strings.ToLower(tok)] && i+1 < len(args) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		targets = append(targets, tok)
+	}
+	if len(targets) == 0 {
+		return errors.New("ffprobe verification requires an explicit media file path inside task scope_files")
+	}
+	for _, t := range targets {
+		rel, err := workspace.NormalizeRelPath(root, t)
+		if err != nil {
+			return fmt.Errorf("ffprobe target %q escapes workspace: %w", t, err)
+		}
+		if workspace.IsLockedRawMedia(rel) {
+			return fmt.Errorf("ffprobe target %q cannot point to immutable raw/master media; verify the newly generated output file", rel)
+		}
+		if !scopeKeys[workspace.PathKey(rel)] {
+			return fmt.Errorf("ffprobe target %q is outside task scope_files %v", rel, scopeFiles)
+		}
+	}
+	return nil
 }

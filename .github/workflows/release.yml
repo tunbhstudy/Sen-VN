@@ -13,6 +13,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -30,8 +32,8 @@ jobs:
 
       - name: Verify test suite before release
         run: |
-          go vet ./...
-          go test -count=1 ./...
+          go vet -tags=sentest ./...
+          go test -tags=sentest -count=1 ./...
 
       - name: Cross-compile CGO_ENABLED=0 release binaries
         run: |
@@ -45,6 +47,11 @@ jobs:
           cd dist-release
           sha256sum sen-* > checksums.txt
           cat checksums.txt
+
+      - name: Attest Build Provenance (Sigstore / SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-release/*'
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

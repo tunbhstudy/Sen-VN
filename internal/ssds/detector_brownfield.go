@@ -175,12 +175,7 @@ func quickInspectSoftwareFootprint(projectRoot string) (bool, string) {
 
 // isSkippedScanDir nhận diện các thư mục hệ thống/phụ thuộc cần bỏ qua khi quét mã nguồn dự án.
 func isSkippedScanDir(nameLower string) bool {
-	switch nameLower {
-	case ".git", ".sen", ".agents", "node_modules", ".venv", "dist", "build", "__pycache__":
-		return true
-	default:
-		return false
-	}
+	return workspace.IsIgnoredDir(nameLower)
 }
 
 // hasNestedChildBoundary kiểm tra xem thư mục con có chứa ranh giới dự án độc lập (.sen hoặc .git) hay không.

@@ -1,0 +1,240 @@
+// Tệp config.go hợp nhất toàn bộ logic đọc, ghi và ký HMAC-SHA256 cho .sen/config.json với khóa bí mật lưu ngoài workspace.
+package workspace
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// RuntimeConfig ánh xạ cấu hình kiểm chứng, phiên bản SSDS đã ghim, định danh dự án, chế độ tự hành và chuyên ngành tại .sen/config.json.
+type RuntimeConfig struct {
+	Version          string   `json:"version"`
+	SSDSVersion      string   `json:"ssds_version,omitempty"`
+	ProjectID        string   `json:"project_id,omitempty"`
+	AllowedBinaries  []string `json:"allowed_binaries,omitempty"`
+	ProjectVerifyCmd []string `json:"project_verify_cmd,omitempty"`
+	TimeoutSeconds   int      `json:"timeout_seconds,omitempty"`
+	ExpressMode      bool     `json:"express_mode"`
+	DomainProfile    string   `json:"domain_profile,omitempty"`
+}
+
+// ProjectHMACKeyPath trả về đường dẫn khóa bí mật 32-byte lưu tại thư mục cấu hình cấp user của hệ điều hành (ngoài workspace .sen/).
+func ProjectHMACKeyPath(root string) (string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		absRoot = filepath.Clean(root)
+	}
+	rootHash := sha256HexBytes([]byte(PathKey(absRoot)))
+	keyName := rootHash[:24] + ".key"
+
+	cfgDir, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(cfgDir) == "" {
+		return filepath.Join(root, ".sen", ".secret_key"), nil
+	}
+	return filepath.Join(cfgDir, "sen-vn", "keys", keyName), nil
+}
+
+// EnsureProjectHMACKey đọc hoặc sinh mới khóa bí mật HMAC 32-byte tại thư mục user của OS (tự động di chuyển khóa cũ từ .sen/.secret_key).
+func EnsureProjectHMACKey(root string) ([]byte, error) {
+	osKeyPath, err := ProjectHMACKeyPath(root)
+	if err != nil {
+		return nil, err
+	}
+	if key, rErr := os.ReadFile(osKeyPath); rErr == nil && len(key) >= 32 {
+		return key, nil
+	}
+
+	// Tương thích ngược: tự động di chuyển khóa cũ từ .sen/.secret_key ra ngoài workspace nếu tồn tại.
+	legacyPath := filepath.Join(root, ".sen", ".secret_key")
+	if legacyPath != osKeyPath {
+		if legacyKey, lErr := os.ReadFile(legacyPath); lErr == nil && len(legacyKey) >= 32 {
+			if mErr := os.MkdirAll(filepath.Dir(osKeyPath), 0o700); mErr == nil {
+				if wErr := os.WriteFile(osKeyPath, legacyKey, 0o600); wErr == nil {
+					_ = os.Remove(legacyPath)
+					return legacyKey, nil
+				}
+			}
+			return legacyKey, nil
+		}
+	}
+
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(osKeyPath), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(osKeyPath, key, 0o600); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+// ComputeHMAC tính mã xác thực HMAC-SHA256 dạng chuỗi thập lục phân viết thường.
+func ComputeHMAC(data, key []byte) string {
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// VerifyHMAC đối chiếu chữ ký HMAC-SHA256 theo thời gian hằng số để chống tấn công timing.
+func VerifyHMAC(data, key []byte, expectedHex string) bool {
+	got, err := hex.DecodeString(strings.TrimSpace(expectedHex))
+	if err != nil {
+		return false
+	}
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(data)
+	return hmac.Equal(m.Sum(nil), got)
+}
+
+// VerifySignedConfig kiểm tra nghiêm ngặt .sen/config.json, .sen/config.sha256 và bắt buộc .sen/config.hmac (chống hạ cấp HMAC).
+func VerifySignedConfig(root string) (*RuntimeConfig, bool, error) {
+	cfgPath := filepath.Join(root, ".sen", "config.json")
+	sumPath := filepath.Join(root, ".sen", "config.sha256")
+	hmacPath := filepath.Join(root, ".sen", "config.hmac")
+
+	_, cfgErr := os.Stat(cfgPath)
+	_, sumErr := os.Stat(sumPath)
+	_, hmacErr := os.Stat(hmacPath)
+
+	hasCfg := cfgErr == nil
+	hasSum := sumErr == nil
+	hasHmac := hmacErr == nil
+
+	if !hasCfg && !hasSum && !hasHmac {
+		return nil, false, nil
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil || len(raw) == 0 {
+		return nil, true, fmt.Errorf(".sen/config.json missing or empty while signature exists (tampering detected)")
+	}
+	sumBytes, sErr := os.ReadFile(sumPath)
+	if sErr != nil {
+		return nil, true, fmt.Errorf(".sen/config.sha256 missing (tampering detected)")
+	}
+	if strings.TrimSpace(string(sumBytes)) != sha256HexBytes(raw) {
+		return nil, true, fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected)")
+	}
+
+	// Bắt buộc phải có config.hmac — tuyệt đối không cho phép xóa config.hmac để hạ cấp xuống SHA-256 thuần.
+	sigBytes, hErr := os.ReadFile(hmacPath)
+	if hErr != nil {
+		return nil, true, fmt.Errorf(".sen/config.hmac missing — HMAC downgrade rejected (tampering detected)")
+	}
+	key, kErr := readExistingProjectHMACKey(root)
+	if kErr != nil || !VerifyHMAC(raw, key, string(sigBytes)) {
+		return nil, true, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
+	}
+
+	var cfg RuntimeConfig
+	if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
+		return nil, true, fmt.Errorf("invalid .sen/config.json: %w", jErr)
+	}
+	return &cfg, true, nil
+}
+
+// SaveSignedConfig ghi .sen/config.json kèm chữ ký .sen/config.sha256 và .sen/config.hmac bằng khóa OS-level.
+func SaveSignedConfig(root string, cfg RuntimeConfig) error {
+	senDir := filepath.Join(root, ".sen")
+	if err := os.MkdirAll(senDir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(filepath.Join(senDir, "config.json"), data, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(senDir, "config.sha256"), []byte(sha256HexBytes(data)+"\n"), 0o644); err != nil {
+		return err
+	}
+	key, err := EnsureProjectHMACKey(root)
+	if err != nil {
+		return err
+	}
+	mac := ComputeHMAC(data, key)
+	return os.WriteFile(filepath.Join(senDir, "config.hmac"), []byte(mac+"\n"), 0o600)
+}
+
+// readExistingProjectHMACKey đọc khóa HMAC hiện có (ưu tiên khóa OS-level, dự phòng đọc khóa cũ .sen/.secret_key khi migrate).
+func readExistingProjectHMACKey(root string) ([]byte, error) {
+	osKeyPath, err := ProjectHMACKeyPath(root)
+	if err == nil {
+		if key, rErr := os.ReadFile(osKeyPath); rErr == nil && len(key) >= 32 {
+			return key, nil
+		}
+	}
+	legacyPath := filepath.Join(root, ".sen", ".secret_key")
+	key, err := os.ReadFile(legacyPath)
+	if err != nil || len(key) < 32 {
+		return nil, fmt.Errorf("project HMAC key missing")
+	}
+	return key, nil
+}
+
+// sha256HexBytes tính mã băm SHA-256 dạng chuỗi thập lục phân viết thường.
+func sha256HexBytes(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// ShortHash cắt an toàn tiền tố 12 ký tự của mã băm để hiển thị mà không bao giờ gây panic.
+func ShortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+// WriteLedgerAnchor ký HMAC-SHA256 mốc đầu chuỗi của bảng evidence và ssds_governance vào .sen/ledger.hmac bằng khóa OS-level.
+func WriteLedgerAnchor(root, lastEvidenceHash, lastGovernanceHash string) error {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	key, err := EnsureProjectHMACKey(root)
+	if err != nil {
+		return err
+	}
+	payload := fmt.Sprintf("ev=%s|gov=%s", strings.TrimSpace(lastEvidenceHash), strings.TrimSpace(lastGovernanceHash))
+	mac := ComputeHMAC([]byte(payload), key)
+	anchorPath := filepath.Join(root, ".sen", "ledger.hmac")
+	if err := os.MkdirAll(filepath.Dir(anchorPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(anchorPath, []byte(mac+"\n"), 0o600)
+}
+
+// VerifyLedgerAnchor xác thực chữ ký HMAC của mốc đầu chuỗi evidence & ssds_governance để chống tính lại toàn chuỗi SHA-256 trái phép.
+func VerifyLedgerAnchor(root, lastEvidenceHash, lastGovernanceHash string) error {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	anchorPath := filepath.Join(root, ".sen", "ledger.hmac")
+	sigBytes, err := os.ReadFile(anchorPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	key, kErr := readExistingProjectHMACKey(root)
+	if kErr != nil {
+		return fmt.Errorf("ledger HMAC anchor present but project key missing (tampering detected)")
+	}
+	payload := fmt.Sprintf("ev=%s|gov=%s", strings.TrimSpace(lastEvidenceHash), strings.TrimSpace(lastGovernanceHash))
+	if !VerifyHMAC([]byte(payload), key, string(sigBytes)) {
+		return fmt.Errorf("ledger HMAC anchor mismatch (state.db hash chain was rewritten outside Sen)")
+	}
+	return nil
+}

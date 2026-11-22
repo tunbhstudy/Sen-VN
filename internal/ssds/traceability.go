@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/storage"
+	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
 // TraceabilityRow biểu diễn 1 dòng liên kết 6 mắt xích chuẩn SSDS §16: Requirement -> Architecture -> Task -> Source -> Test -> Release.
@@ -167,7 +168,7 @@ func VerifyApprovedBaselineIntegrity(st *storage.Store, projectRoot string) []st
 	return violations
 }
 
-// sourceLinkExistsOnDisk xác minh ít nhất một tệp mã nguồn được liệt kê trong cột Source Code thực sự tồn tại trên đĩa.
+// sourceLinkExistsOnDisk xác minh ít nhất một tệp mã nguồn/manifest hợp lệ nằm trong workspace thực sự tồn tại trên đĩa.
 func sourceLinkExistsOnDisk(projectRoot, rawCell string) bool {
 	if strings.TrimSpace(projectRoot) == "" {
 		return true
@@ -178,7 +179,14 @@ func sourceLinkExistsOnDisk(projectRoot, rawCell string) bool {
 		if clean == "" {
 			continue
 		}
-		info, err := os.Stat(filepath.Join(projectRoot, filepath.FromSlash(clean)))
+		norm, err := workspace.NormalizeRelPath(projectRoot, clean)
+		if err != nil {
+			continue
+		}
+		if !workspace.IsSoftwareSourceOrManifestPath(norm) {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(projectRoot, filepath.FromSlash(norm)))
 		if err == nil && !info.IsDir() {
 			return true
 		}
