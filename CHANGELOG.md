@@ -2,6 +2,20 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.4.0] - 2026-11-24
+
+### Added
+- **Dual-Mode Auto-Governance (`SSDS v1.1.0` + `WF_FAST`):** Added `WF_FAST` (`P5 -> P6`) alongside immutable `v1.0.0` so solo/personal tasks skip `P0..P3` documentation ceremony while keeping 100% of deterministic technical guardrails (`scope_files`, locked tests, real binary `tests_ran > 0`, Quarantine `<= 3`, `sen undo`). Auto-escalates to `WF_STANDARD`/`WF_CRITICAL` for team repos (`CODEOWNERS`, multi-service infra, `>= 5` git authors), critical domains, or explicit enterprise intent; configurable via `sen init --mode auto|personal|enterprise`.
+- **Web SEO Engineering Standard (`SEN-STD-SEO-001 v1.0.0`):** Embedded rulepack and deterministic static Go checker (`12 REQUIRED` + `5 RECOMMENDED` rules covering `robots`, `sitemap`, `canonical`, `404`/`manifest`, `<html lang>`, title/description/OG/Twitter/viewport, `<h1>`, image `alt`, JSON-LD, and CWV signals) auto-enforced on `web` projects during `sen verify` and `sen done`.
+- **Diff-Aware Detailed Code Comment Standard (`SEN-STD-CODE-001 v1.0.0`):** Embedded rulepack with Go AST (`go/parser` + `go/ast`) and TS/TSX/JS/JSX/Python structural scanner enforcing `CMT-FILE-01`, `CMT-FUNC-01`, `CMT-SYNC-01`, `CMT-BLOCK-01`, and `CMT-NOISE-01` strictly on newly created or modified files/functions against task snapshots (zero legacy penalty). `--skip-seo` and `--skip-comments` require `PreToolUse` `force_ask`.
+- **Trust-Once Per-Project Auto-Push & Bounded Auto-Fix CI (`SEN-STD-CI-001 v1.0.0`):** Added `sen done --push [--allow-main] [--watch-ci]` and `sen status --approve-auto-push-main | --revoke-auto-push-main`. Grants permanent per-project `main`/`master` auto-push after one-time `force_ask` approval pinned via OS-level HMAC + remote URL + branch; enforces scoped staging (blocking `.env`/keys), blocks `--force`, watches GitHub Actions via direct `gh` subprocess with redacted logs and `[CI QUARANTINE 3/3]`.
+- **Safe Legacy HMAC Re-Key & Antigravity Artifact Path Support:** Added `sen status --rekey-hmac` (`force_ask`, requiring intact SHA-256 & SQLite chains), allowed Antigravity internal `~/.gemini/antigravity/brain/` writes across drives in `PreToolUse`, and replaced `Get-FileHash` in `scripts/install-sen.ps1` with direct `.NET SHA256`.
+
+## [1.3.0] - 2026-11-22
+
+### Security & Hardening
+- Hardened `.sen/config.json` and SQLite evidence/governance chains with OS-level 32-byte HMAC-SHA256 keys (`.sen/config.hmac`, `.sen/ledger.hmac`), anti-downgrade fail-closed checks, blind review path-traversal protection, `(cached)` `go test` rejection, expanded secret redaction, and portable HTTPS SHA-256 toolchain auto-installer.
+
 ## [1.2.0] - 2026-11-11
 
 ### Added
