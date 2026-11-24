@@ -1,0 +1,25 @@
+{
+  "standard_id": "SEN-STD-SEO-001",
+  "version": "1.0.0",
+  "title": "Sen Web SEO Engineering Standard",
+  "applies_to_profiles": ["web"],
+  "rules": [
+    {"id": "SEO-TECH-01", "group": "technical", "severity": "REQUIRED", "summary": "robots.txt or robots.ts exists without unguarded blanket Disallow: /"},
+    {"id": "SEO-TECH-02", "group": "technical", "severity": "REQUIRED", "summary": "sitemap.xml, sitemap.ts, or sitemap generator config exists"},
+    {"id": "SEO-TECH-03", "group": "technical", "severity": "REQUIRED", "summary": "canonical URL or metadataBase defined"},
+    {"id": "SEO-TECH-04", "group": "technical", "severity": "REQUIRED", "summary": "custom 404/not-found page and web app manifest exist"},
+    {"id": "SEO-META-01", "group": "metadata", "severity": "REQUIRED", "summary": "root <html lang=\"...\"> has valid BCP-47 language tag"},
+    {"id": "SEO-META-02", "group": "metadata", "severity": "REQUIRED", "summary": "non-placeholder title (10-70 chars, warn >65)"},
+    {"id": "SEO-META-03", "group": "metadata", "severity": "REQUIRED", "summary": "non-placeholder meta description (50-170 chars, warn >160)"},
+    {"id": "SEO-META-04", "group": "metadata", "severity": "REQUIRED", "summary": "OpenGraph (title, description, image) and Twitter Card present"},
+    {"id": "SEO-META-05", "group": "metadata", "severity": "REQUIRED", "summary": "responsive viewport metadata configured"},
+    {"id": "SEO-SEM-01", "group": "semantic", "severity": "REQUIRED", "summary": "at most 1 literal <h1> per page template and at least 1 on main landing page"},
+    {"id": "SEO-SEM-02", "group": "semantic", "severity": "RECOMMENDED", "summary": "heading hierarchy does not skip levels (h1 -> h2 -> h3)"},
+    {"id": "SEO-SEM-03", "group": "semantic", "severity": "REQUIRED", "summary": "all <img> / <Image> elements have meaningful alt (or aria-hidden/presentation)"},
+    {"id": "SEO-SEM-04", "group": "semantic", "severity": "RECOMMENDED", "summary": "semantic landmarks (<main>, <header>, <footer>/<nav>) present"},
+    {"id": "SEO-SCHEMA-01", "group": "schema", "severity": "REQUIRED", "summary": "valid JSON-LD application/ld+json with schema.org @context and @type"},
+    {"id": "SEO-PERF-01", "group": "performance", "severity": "RECOMMENDED", "summary": "images declare width/height or use next/image with lazy loading"},
+    {"id": "SEO-PERF-02", "group": "performance", "severity": "RECOMMENDED", "summary": "external scripts use async/defer or next/script"},
+    {"id": "SEO-PERF-03", "group": "performance", "severity": "RECOMMENDED", "summary": "webfonts use next/font or font-display: swap"}
+  ]
+}
