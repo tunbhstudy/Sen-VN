@@ -39,14 +39,17 @@ func resolveBootstrapParams(projectRoot, projectName string, rp *Rulepack, det D
 		}
 	}
 	tier := strings.ToUpper(strings.TrimSpace(det.SuggestedWorkflow))
-	if tier != "WF_MICRO" && tier != "WF_STANDARD" && tier != "WF_CRITICAL" {
+	if tier != "WF_FAST" && tier != "WF_MICRO" && tier != "WF_STANDARD" && tier != "WF_CRITICAL" {
 		tier = "WF_STANDARD"
 	}
 	activeIDs := rp.Workflows[tier]
 	if len(activeIDs) == 0 {
-		if tier == "WF_MICRO" {
+		switch tier {
+		case "WF_FAST":
+			activeIDs = []string{"P5", "P6"}
+		case "WF_MICRO":
 			activeIDs = []string{"P1", "P3", "P5", "P6", "P8"}
-		} else {
+		default:
 			activeIDs = []string{"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"}
 		}
 	}
@@ -71,7 +74,7 @@ func seedInitialPhaseRows(st *storage.Store, rp *Rulepack, tier string, activeID
 			SupportingRoles:      spec.SupportingRoles,
 			RequiredDeliverables: spec.EffectiveDeliverables(tier),
 			VerifiedDeliverables: map[string]string{},
-			RequiresUserApproval: spec.RequiresUserApproval,
+			RequiresUserApproval: spec.EffectiveRequiresUserApproval(tier),
 			GatePassed:           false,
 		}
 		if err := st.UpsertSSDSPhase(ph); err != nil {
@@ -135,10 +138,17 @@ func BootstrapProject(
 	return savedProj, savedPhases, err
 }
 
-// FormatActivationDeclaration kết xuất thông báo kích hoạt tự động và bản tuyên bố Workflow Declaration chuẩn SSDS §3.4.
+// FormatActivationDeclaration kết xuất thông báo kích hoạt tự động và bản tuyên bố Workflow Declaration chuẩn SSDS §3.4 (rút gọn 1-2 dòng cho WF_FAST).
 func FormatActivationDeclaration(proj *storage.SSDSProject, phases []storage.SSDSPhase, latestBundled string) string {
 	if proj == nil {
 		return ""
+	}
+	if strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+		var b strings.Builder
+		fmt.Fprintf(&b, "[SSDS v%s | Mode: WF_FAST (Nhanh–Chắc–Chuẩn) | Project: %s | Phase: %s]\n",
+			proj.AppliedSSDSVersion, proj.ProjectName, proj.CurrentPhase)
+		fmt.Fprintf(&b, "Guardrails: scope_files + real-test + CODE/SEO/CI standards active (switch to full SDLC: `sen sdlc classify --workflow WF_STANDARD`).\n")
+		return b.String()
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[SSDS v%s — Đã kích hoạt tự động | %s]\n", proj.AppliedSSDSVersion, StandardID)

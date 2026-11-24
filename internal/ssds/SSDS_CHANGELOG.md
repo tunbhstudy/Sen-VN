@@ -9,6 +9,11 @@ Tài liệu này theo dõi toàn bộ lịch sử phiên bản của **SEN SOFTW
 
 ---
 
+## `[1.1.0]` — 2026-11-24 (`MINOR — DUAL-MODE & LINKED STANDARDS`)
+- **Dual-Mode tự động (`WF_FAST` — Nhanh–Chắc–Chuẩn):** Bổ sung bậc quy trình `WF_FAST` (`P5 -> P6`) bên cạnh `WF_MICRO | WF_STANDARD | WF_CRITICAL`. Cho phép phát triển cá nhân/solo vào thẳng pha code (`P5`) mà không bị khóa bởi bộ tài liệu hành chính `P0..P3`, nhưng giữ nguyên 100% tường lửa phạm vi tệp, khóa test cũ, kiểm chứng binary thật (`tests_ran > 0`), Quarantine `<= 3` và `sen undo`. Tự động nâng lên `WF_STANDARD`/`WF_CRITICAL` với repo nhóm/doanh nghiệp hoặc miền rủi ro cao.
+- **Chuẩn liên kết (`§15.1–§15.3`):** Kết nối trực tiếp 3 tiêu chuẩn chuyên ngành quản trị phiên bản độc lập: `SEN-STD-SEO-001` (SEO Web), `SEN-STD-CODE-001` (Comment chi tiết diff-aware), và `SEN-STD-CI-001` (Trust-Once Auto-Push Git & Auto-Fix CI `<= 3` vòng).
+- **Tương thích ngược tuyệt đối:** Gói `v1.0.0` giữ nguyên bất biến; mọi dự án cũ đang ghim `v1.0.0` không bị ảnh hưởng cho tới khi người dùng chủ động chạy `sen sdlc version --upgrade 1.1.0`.
+
 ## `[1.0.0]` — 2026-11-11 (`INITIAL BASELINE`)
 - **Phạm vi:** 7 Phần, 28 Điều khoản chính thức của `SEN-STD-SDLC-001 v1.0.0`.
 - **Tự động kích hoạt (§1–§3):** Bao phủ 15 loại hình yêu cầu phần mềm, phân loại 7 nhóm dự án (`GREENFIELD..RESEARCH`), chấm điểm 8 chiều rủi ro và tuyển chọn 3 khung `WF_MICRO | WF_STANDARD | WF_CRITICAL`.

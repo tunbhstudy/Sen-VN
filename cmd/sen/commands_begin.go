@@ -71,6 +71,12 @@ func cmdBegin(cwd string, args []string, stdout io.Writer) error {
 
 	phaseID := strings.ToUpper(strings.TrimSpace(*phaseFlag))
 	if proj, _ := st.GetSSDSProject(); proj != nil {
+		if strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+			if err := ssds.ReopenFastPhase5IfCompleted(st); err != nil {
+				return err
+			}
+			proj, _ = st.GetSSDSProject()
+		}
 		if !flagVisited(fs, "phase") || phaseID == "" {
 			phaseID = proj.CurrentPhase
 		} else if !strings.EqualFold(phaseID, proj.CurrentPhase) {

@@ -80,6 +80,9 @@ func CheckWriteFirewall(st *storage.Store, projectRoot, relPath string) error {
 			return fmt.Errorf("SSDS §8 P3 firewall: path %q is outside allowed P3 planning/traceability deliverables", rel)
 		}
 	case "P6":
+		if strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+			return nil
+		}
 		if isCode && !workspace.IsTestFile(rel) && !strings.HasPrefix(lower, "test/") && !strings.HasPrefix(lower, "tests/") && !strings.HasPrefix(lower, "e2e/") {
 			return fmt.Errorf("SSDS §11 P6 firewall: production source %q cannot be modified directly in QA phase (re-enter P5 for fixes)", rel)
 		}
@@ -376,4 +379,66 @@ func collectPhaseBaselineHashes(projectRoot, phaseID string, existing map[string
 		}
 	}
 	return out
+}
+
+// CompleteFastDonePhases tự động hoàn tất P5 và chốt P6 cho dự án WF_FAST trong lệnh sen done (chỉ đóng P6 khi markP6Completed=true để tránh deadlock khi CI fail).
+func CompleteFastDonePhases(st *storage.Store, projectRoot string, markP6Completed bool) error {
+	proj, err := st.GetSSDSProject()
+	if err != nil || proj == nil || !strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+		return err
+	}
+	// Đánh giá P5 (bảo đảm mọi task hoạt động đều VERIFIED và có bằng chứng PASS).
+	g5, err := EvaluatePhaseGate(st, projectRoot, "P5")
+	if err != nil {
+		return err
+	}
+	if !g5.Passed {
+		return fmt.Errorf("WF_FAST P5 gate failed: %s", strings.Join(g5.Violations, "; "))
+	}
+	p5, err := st.GetSSDSPhase("P5")
+	if err != nil {
+		return err
+	}
+	p5.GatePassed = true
+	p5.Status = "COMPLETED"
+	if err := st.UpsertSSDSPhase(*p5); err != nil {
+		return err
+	}
+	if !markP6Completed {
+		// Giữ CurrentPhase ở P5 cho đến khi bước push/CI kết thúc thành công để Agent sửa lỗi CI ngay lập tức.
+		return st.UpdateCurrentPhase("P5")
+	}
+	g6, err := EvaluatePhaseGate(st, projectRoot, "P6")
+	if err != nil {
+		return err
+	}
+	if !g6.Passed {
+		return fmt.Errorf("WF_FAST P6 gate failed: %s", strings.Join(g6.Violations, "; "))
+	}
+	p6, err := st.GetSSDSPhase("P6")
+	if err != nil {
+		return err
+	}
+	p6.GatePassed = true
+	p6.Status = "COMPLETED"
+	if err := st.UpsertSSDSPhase(*p6); err != nil {
+		return err
+	}
+	return st.UpdateCurrentPhase("P6")
+}
+
+// ReopenFastPhase5IfCompleted mở lại pha P5 khi người dùng bắt đầu chu kỳ lập trình mới trên dự án WF_FAST đã hoàn thành trước đó.
+func ReopenFastPhase5IfCompleted(st *storage.Store) error {
+	proj, err := st.GetSSDSProject()
+	if err != nil || proj == nil || !strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+		return err
+	}
+	if strings.EqualFold(proj.CurrentPhase, "P5") {
+		return nil
+	}
+	if p5, pErr := st.GetSSDSPhase("P5"); pErr == nil && p5 != nil {
+		p5.Status = "IN_PROGRESS"
+		_ = st.UpsertSSDSPhase(*p5)
+	}
+	return st.UpdateCurrentPhase("P5")
 }

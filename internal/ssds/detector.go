@@ -2,6 +2,9 @@
 package ssds
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -32,6 +35,104 @@ var viRuneFoldMap = map[rune]rune{
 	'ù': 'u', 'ú': 'u', 'ủ': 'u', 'ũ': 'u', 'ụ': 'u',
 	'ư': 'u', 'ừ': 'u', 'ứ': 'u', 'ử': 'u', 'ữ': 'u', 'ự': 'u',
 	'ỳ': 'y', 'ý': 'y', 'ỷ': 'y', 'ỹ': 'y', 'ỵ': 'y',
+}
+
+// DetectSoftwareIntentWithMode phân tích ngữ cảnh thư mục, câu nhắc và chế độ quản trị (auto|personal|enterprise) để chọn Dual-Mode (WF_FAST vs WF_STANDARD/WF_CRITICAL).
+func DetectSoftwareIntentWithMode(projectRoot, userPrompt, governanceMode string) DetectionResult {
+	res := DetectSoftwareIntent(projectRoot, userPrompt)
+	if !res.IsSoftwareRequest {
+		return res
+	}
+	mode := strings.ToLower(strings.TrimSpace(governanceMode))
+	if mode == "" {
+		mode = "auto"
+	}
+	folded := normalizeFoldedTokens(userPrompt)
+	isCritical := res.SuggestedWorkflow == "WF_CRITICAL"
+
+	switch mode {
+	case "personal":
+		res.SuggestedWorkflow = "WF_FAST"
+		res.Reason = "Dual-Mode personal governance selected WF_FAST (" + res.Category + ")"
+		return res
+	case "enterprise":
+		if isCritical {
+			res.SuggestedWorkflow = "WF_CRITICAL"
+		} else {
+			res.SuggestedWorkflow = "WF_STANDARD"
+		}
+		res.Reason = "Dual-Mode enterprise governance selected " + res.SuggestedWorkflow + " (" + res.Category + ")"
+		return res
+	default:
+		// 1. Miền rủi ro cao luôn nâng lên WF_CRITICAL ở chế độ auto.
+		if isCritical {
+			return res
+		}
+		// 2. Từ khóa chuẩn công nghiệp/cộng đồng tường minh -> WF_STANDARD.
+		if hasAnyPhrase(folded, []string{
+			"chuan cong nghiep", "cong nghiep", "full sdlc", "enterprise", "production system",
+			"multi service", "microservice platform", "open source standard", "quy trinh day du",
+		}) {
+			res.SuggestedWorkflow = "WF_STANDARD"
+			res.Reason = "explicit enterprise/industrial prompt selected WF_STANDARD"
+			return res
+		}
+		// 3. Từ khóa nhanh/cá nhân/MVP/prototype -> WF_FAST.
+		if res.Category == "PROTOTYPE" || hasAnyPhrase(folded, []string{
+			"lam nhanh", "ca nhan", "solo", "quick build", "fast mode", "mvp", "prototype", "poc",
+		}) {
+			res.SuggestedWorkflow = "WF_FAST"
+			res.Reason = "personal/fast/prototype prompt selected WF_FAST"
+			return res
+		}
+		// 4. Dấu hiệu kho mã đội nhóm/doanh nghiệp (CODEOWNERS, multi-service infra, >=5 tác giả git) -> WF_STANDARD.
+		if hasEnterpriseRepoMarkers(projectRoot) {
+			res.SuggestedWorkflow = "WF_STANDARD"
+			res.Reason = "enterprise repository markers detected -> WF_STANDARD"
+			return res
+		}
+		// 5. Mặc định cho bài toán cá nhân/trung tính -> WF_FAST (Nhanh-Chắc-Chuẩn).
+		res.SuggestedWorkflow = "WF_FAST"
+		res.Reason = "Dual-Mode auto default for solo/standard request -> WF_FAST"
+		return res
+	}
+}
+
+// hasEnterpriseRepoMarkers kiểm tra các dấu hiệu kho mã quy mô nhóm/doanh nghiệp (CODEOWNERS, cấu trúc services+infra hoặc >=5 git author).
+func hasEnterpriseRepoMarkers(root string) bool {
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	for _, rel := range []string{"CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"} {
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	if stSvc, err := os.Stat(filepath.Join(root, "services")); err == nil && stSvc.IsDir() {
+		for _, infra := range []string{"infra", "k8s", "terraform", "deploy"} {
+			if stInf, iErr := os.Stat(filepath.Join(root, infra)); iErr == nil && stInf.IsDir() {
+				return true
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		if gitBin, gErr := exec.LookPath("git"); gErr == nil {
+			cmd := exec.Command(gitBin, "shortlog", "-sn", "--all")
+			cmd.Dir = root
+			if out, rErr := cmd.Output(); rErr == nil {
+				authors := 0
+				for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+					if strings.TrimSpace(line) != "" {
+						authors++
+					}
+				}
+				if authors >= 5 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // DetectSoftwareIntent phân tích ngữ cảnh thư mục và câu nhắc song ngữ Việt-Anh cho toàn bộ 15 trường hợp SSDS §1.3.

@@ -27,8 +27,9 @@ var validSSDSCategories = map[string]bool{
 	"RESEARCH":    true,
 }
 
-// validSSDSWorkflows liệt kê 3 bậc quy trình thích ứng của SSDS trong Sen-VN.
+// validSSDSWorkflows liệt kê 4 bậc quy trình thích ứng của SSDS trong Sen-VN v1.4.0 (bao gồm WF_FAST Dual-Mode).
 var validSSDSWorkflows = map[string]bool{
+	"WF_FAST":     true,
 	"WF_MICRO":    true,
 	"WF_STANDARD": true,
 	"WF_CRITICAL": true,
@@ -79,7 +80,7 @@ func sdlcClassify(cwd string, args []string, stdout io.Writer) error {
 	promptFlag := fs.String("prompt", "", "user software request prompt")
 	nameFlag := fs.String("name", "", "project name")
 	catFlag := fs.String("category", "", "explicit SSDS category override")
-	wfFlag := fs.String("workflow", "", "explicit workflow tier override (WF_MICRO|WF_STANDARD|WF_CRITICAL)")
+	wfFlag := fs.String("workflow", "", "explicit workflow tier override (WF_FAST|WF_MICRO|WF_STANDARD|WF_CRITICAL)")
 	verFlag := fs.String("ssds-version", "", "SSDS rulepack version to pin (default bundled latest)")
 	if err := fs.Parse(reordered); err != nil {
 		return err
@@ -99,7 +100,7 @@ func sdlcClassify(cwd string, args []string, stdout io.Writer) error {
 		}
 	}
 
-	det, err := buildClassificationResult(root, promptText, *catFlag, *wfFlag)
+	det, err := buildClassificationResult(root, promptText, cfg.GovernanceMode, *catFlag, *wfFlag)
 	if err != nil {
 		return err
 	}
@@ -167,16 +168,20 @@ func openOrBootstrapSDLCStore(root string) (*storage.Store, Config, error) {
 	return st, cfg, nil
 }
 
-// buildClassificationResult chạy bộ dò tự động và áp dụng ghi đè tường minh cho Category hoặc SuggestedWorkflow nếu người dùng truyền cờ.
-func buildClassificationResult(root, promptText, catOverride, wfOverride string) (ssds.DetectionResult, error) {
-	det := ssds.DetectSoftwareIntent(root, promptText)
+// buildClassificationResult chạy bộ dò tự động theo chế độ Dual-Mode và áp dụng ghi đè tường minh cho Category hoặc SuggestedWorkflow.
+func buildClassificationResult(root, promptText, governanceMode, catOverride, wfOverride string) (ssds.DetectionResult, error) {
+	det := ssds.DetectSoftwareIntentWithMode(root, promptText, governanceMode)
 	if !det.IsSoftwareRequest {
 		det.IsSoftwareRequest = true
 		if det.Category == "" {
 			det.Category = "GREENFIELD"
 		}
 		if det.SuggestedWorkflow == "" {
-			det.SuggestedWorkflow = "WF_STANDARD"
+			if strings.EqualFold(governanceMode, "enterprise") {
+				det.SuggestedWorkflow = "WF_STANDARD"
+			} else {
+				det.SuggestedWorkflow = "WF_FAST"
+			}
 		}
 	}
 	if strings.TrimSpace(catOverride) != "" {
@@ -189,7 +194,7 @@ func buildClassificationResult(root, promptText, catOverride, wfOverride string)
 	if strings.TrimSpace(wfOverride) != "" {
 		w := strings.ToUpper(strings.TrimSpace(wfOverride))
 		if !validSSDSWorkflows[w] {
-			return det, fmt.Errorf("invalid --workflow %q (expected WF_MICRO|WF_STANDARD|WF_CRITICAL)", wfOverride)
+			return det, fmt.Errorf("invalid --workflow %q (expected WF_FAST|WF_MICRO|WF_STANDARD|WF_CRITICAL)", wfOverride)
 		}
 		det.SuggestedWorkflow = w
 	}

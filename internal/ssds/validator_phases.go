@@ -135,9 +135,12 @@ func validatePhase6QAAndSecurity(st *storage.Store, root string, res *GateResult
 		}
 	}
 
-	_, traceViolations := ValidateTraceabilityMatrix(st, root, false)
-	res.Violations = append(res.Violations, traceViolations...)
-	res.Violations = append(res.Violations, VerifyApprovedBaselineIntegrity(st, root)...)
+	proj, _ := st.GetSSDSProject()
+	if proj == nil || !strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+		_, traceViolations := ValidateTraceabilityMatrix(st, root, false)
+		res.Violations = append(res.Violations, traceViolations...)
+		res.Violations = append(res.Violations, VerifyApprovedBaselineIntegrity(st, root)...)
+	}
 }
 
 // validatePhase7Release đối soát ma trận truy vết gắn nhãn Release cụ thể và bằng chứng đóng gói/triển khai thành công.

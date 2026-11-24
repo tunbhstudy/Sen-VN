@@ -171,8 +171,9 @@ func validatePreCodeBaselineIntegrity(st *storage.Store, proj *storage.SSDSProje
 // validateGovernanceReviewGate kiểm tra biên bản REVIEW trong ssds_governance và từ chối SELF_REVIEW khi pha bắt buộc phản biện độc lập (§4.3/§18).
 func validateGovernanceReviewGate(st *storage.Store, tier string, spec PhaseSpec, res *GateResult) {
 	pid := spec.PhaseID
+	reqIndep := spec.EffectiveRequiresIndependentReview(tier)
 	needReview := strings.EqualFold(tier, "WF_CRITICAL") ||
-		(strings.EqualFold(tier, "WF_STANDARD") && spec.RequiresIndependentReview)
+		(strings.EqualFold(tier, "WF_STANDARD") && reqIndep)
 	if !needReview {
 		return
 	}

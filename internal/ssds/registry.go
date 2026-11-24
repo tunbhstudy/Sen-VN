@@ -17,7 +17,7 @@ const (
 	// StandardID định danh mã chuẩn kỹ thuật phần mềm cấp hệ thống của Sen Core.
 	StandardID = "SEN-STD-SDLC-001"
 	// BundledLatestVersion là phiên bản ổn định mới nhất được nhúng sẵn trong binary Sen-VN.
-	BundledLatestVersion = "1.0.0"
+	BundledLatestVersion = "1.1.0"
 	// ExtraVersionsEnvVar cho phép nạp bổ sung các gói quy chuẩn SSDS thử nghiệm qua biến môi trường khi chạy E2E CLI.
 	ExtraVersionsEnvVar = "SEN_SSDS_EXTRA_VERSIONS_DIR"
 	// upgradeBackupRelPath là tệp sao lưu trạng thái trước khi nâng cấp phiên bản SSDS trong thư mục .sen/.
@@ -36,20 +36,27 @@ var (
 
 // PhaseSpec định nghĩa cấu hình máy trạng thái, vai trò, deliverables và mục tiêu đề bắt buộc của một pha SDLC.
 type PhaseSpec struct {
-	PhaseID                   string              `json:"phase_id"`
-	Title                     string              `json:"title"`
-	PrimaryRole               string              `json:"primary_role"`
-	SupportingRoles           []string            `json:"supporting_roles"`
-	RequiredDeliverables      []string            `json:"required_deliverables"`
-	RequiredHeadings          map[string][]string `json:"required_headings"`
-	MicroDeliverables         []string            `json:"micro_deliverables,omitempty"`
-	MicroHeadings             map[string][]string `json:"micro_headings,omitempty"`
-	RequiresUserApproval      bool                `json:"requires_user_approval"`
-	RequiresIndependentReview bool                `json:"requires_independent_review"`
+	PhaseID                       string              `json:"phase_id"`
+	Title                         string              `json:"title"`
+	PrimaryRole                   string              `json:"primary_role"`
+	SupportingRoles               []string            `json:"supporting_roles"`
+	RequiredDeliverables          []string            `json:"required_deliverables"`
+	RequiredHeadings              map[string][]string `json:"required_headings"`
+	MicroDeliverables             []string            `json:"micro_deliverables,omitempty"`
+	MicroHeadings                 map[string][]string `json:"micro_headings,omitempty"`
+	FastDeliverables              []string            `json:"fast_deliverables,omitempty"`
+	FastHeadings                  map[string][]string `json:"fast_headings,omitempty"`
+	RequiresUserApproval          bool                `json:"requires_user_approval"`
+	RequiresIndependentReview     bool                `json:"requires_independent_review"`
+	FastRequiresUserApproval      *bool               `json:"fast_requires_user_approval,omitempty"`
+	FastRequiresIndependentReview *bool               `json:"fast_requires_independent_review,omitempty"`
 }
 
-// EffectiveDeliverables trả về danh sách tệp bàn giao bắt buộc tương ứng với bậc quy trình (WF_MICRO hoặc chuẩn).
+// EffectiveDeliverables trả về danh sách tệp bàn giao bắt buộc tương ứng với bậc quy trình (WF_FAST, WF_MICRO hoặc chuẩn).
 func (ps PhaseSpec) EffectiveDeliverables(workflowTier string) []string {
+	if strings.EqualFold(workflowTier, "WF_FAST") && ps.FastDeliverables != nil {
+		return ps.FastDeliverables
+	}
 	if strings.EqualFold(workflowTier, "WF_MICRO") && ps.MicroDeliverables != nil {
 		return ps.MicroDeliverables
 	}
@@ -58,10 +65,29 @@ func (ps PhaseSpec) EffectiveDeliverables(workflowTier string) []string {
 
 // EffectiveHeadings trả về bản đồ tiêu đề Markdown bắt buộc theo từng tệp bàn giao tương ứng với bậc quy trình.
 func (ps PhaseSpec) EffectiveHeadings(workflowTier string) map[string][]string {
+	if strings.EqualFold(workflowTier, "WF_FAST") && ps.FastHeadings != nil {
+		return ps.FastHeadings
+	}
 	if strings.EqualFold(workflowTier, "WF_MICRO") && ps.MicroHeadings != nil {
 		return ps.MicroHeadings
 	}
 	return ps.RequiredHeadings
+}
+
+// EffectiveRequiresUserApproval trả về cờ yêu cầu phê duyệt con người theo đúng bậc quy trình (WF_FAST miễn duyệt thủ công ở P6).
+func (ps PhaseSpec) EffectiveRequiresUserApproval(workflowTier string) bool {
+	if strings.EqualFold(workflowTier, "WF_FAST") && ps.FastRequiresUserApproval != nil {
+		return *ps.FastRequiresUserApproval
+	}
+	return ps.RequiresUserApproval
+}
+
+// EffectiveRequiresIndependentReview trả về cờ yêu cầu phản biện độc lập theo đúng bậc quy trình.
+func (ps PhaseSpec) EffectiveRequiresIndependentReview(workflowTier string) bool {
+	if strings.EqualFold(workflowTier, "WF_FAST") && ps.FastRequiresIndependentReview != nil {
+		return *ps.FastRequiresIndependentReview
+	}
+	return ps.RequiresIndependentReview
 }
 
 // Rulepack lưu toàn bộ quy tắc thực thi được giải mã từ manifest.json của một phiên bản SSDS cụ thể.

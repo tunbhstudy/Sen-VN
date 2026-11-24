@@ -169,7 +169,11 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 		return writeJSON(stdout, map[string]any{})
 	}
 	if prompt != "" && root != "" && shouldAttemptAutoSSDS(st) {
-		det := ssds.DetectSoftwareIntent(root, prompt)
+		govMode := "auto"
+		if cfg, exists, cErr := workspace.VerifySignedConfig(root); cErr == nil && exists && cfg != nil && strings.TrimSpace(cfg.GovernanceMode) != "" {
+			govMode = cfg.GovernanceMode
+		}
+		det := ssds.DetectSoftwareIntentWithMode(root, prompt, govMode)
 		if det.IsSoftwareRequest {
 			return autoBootstrapAndInjectSSDS(st, root, prompt, det, stdout)
 		}
