@@ -11,18 +11,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/developerfs0110/Sen-VN/internal/storage"
 )
 
-// RuntimeConfig ánh xạ cấu hình kiểm chứng, phiên bản SSDS đã ghim, định danh dự án, chế độ tự hành và chuyên ngành tại .sen/config.json.
+// RuntimeConfig ánh xạ cấu hình kiểm chứng, phiên bản SSDS, chế độ Dual-Mode, tiêu chuẩn SEO/Comment và quyền Git/CI tại .sen/config.json.
 type RuntimeConfig struct {
-	Version          string   `json:"version"`
-	SSDSVersion      string   `json:"ssds_version,omitempty"`
-	ProjectID        string   `json:"project_id,omitempty"`
-	AllowedBinaries  []string `json:"allowed_binaries,omitempty"`
-	ProjectVerifyCmd []string `json:"project_verify_cmd,omitempty"`
-	TimeoutSeconds   int      `json:"timeout_seconds,omitempty"`
-	ExpressMode      bool     `json:"express_mode"`
-	DomainProfile    string   `json:"domain_profile,omitempty"`
+	Version                  string   `json:"version"`
+	SSDSVersion              string   `json:"ssds_version,omitempty"`
+	ProjectID                string   `json:"project_id,omitempty"`
+	AllowedBinaries          []string `json:"allowed_binaries,omitempty"`
+	ProjectVerifyCmd         []string `json:"project_verify_cmd,omitempty"`
+	TimeoutSeconds           int      `json:"timeout_seconds,omitempty"`
+	ExpressMode              bool     `json:"express_mode"`
+	DomainProfile            string   `json:"domain_profile,omitempty"`
+	GovernanceMode           string   `json:"governance_mode,omitempty"`
+	SEOStandard              string   `json:"seo_standard,omitempty"`
+	CommentStandard          string   `json:"comment_standard,omitempty"`
+	GitAutoPush              bool     `json:"git_auto_push,omitempty"`
+	GitAutoPushMain          bool     `json:"git_auto_push_main,omitempty"`
+	GitMainApprovedRemoteURL string   `json:"git_main_approved_remote_url,omitempty"`
+	GitMainApprovedBranch    string   `json:"git_main_approved_branch,omitempty"`
+	GitWatchCI               bool     `json:"git_watch_ci,omitempty"`
+	MaxCIRepairRounds        int      `json:"max_ci_repair_rounds,omitempty"`
 }
 
 // ProjectHMACKeyPath trả về đường dẫn khóa bí mật 32-byte lưu tại thư mục cấu hình cấp user của hệ điều hành (ngoài workspace .sen/).
@@ -235,6 +246,52 @@ func VerifyLedgerAnchor(root, lastEvidenceHash, lastGovernanceHash string) error
 	payload := fmt.Sprintf("ev=%s|gov=%s", strings.TrimSpace(lastEvidenceHash), strings.TrimSpace(lastGovernanceHash))
 	if !VerifyHMAC([]byte(payload), key, string(sigBytes)) {
 		return fmt.Errorf("ledger HMAC anchor mismatch (state.db hash chain was rewritten outside Sen)")
+	}
+	return nil
+}
+
+// RekeyLegacyHMAC ký lại .sen/config.hmac và .sen/ledger.hmac cho dự án nâng cấp từ v1.2 hoặc đổi thư mục khi SHA-256 và chuỗi SQLite còn nguyên vẹn.
+func RekeyLegacyHMAC(root string, st *storage.Store) error {
+	cfgPath := filepath.Join(root, ".sen", "config.json")
+	sumPath := filepath.Join(root, ".sen", "config.sha256")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil || len(raw) == 0 {
+		return fmt.Errorf(".sen/config.json missing or empty; run `sen init` first")
+	}
+	sumBytes, sErr := os.ReadFile(sumPath)
+	if sErr != nil {
+		return fmt.Errorf(".sen/config.sha256 missing (cannot verify legacy config integrity)")
+	}
+	// Xác thực tệp cấu hình gốc khớp hoàn toàn SHA-256 để chống chỉnh sửa lén trước khi ký lại HMAC.
+	if strings.TrimSpace(string(sumBytes)) != sha256HexBytes(raw) {
+		return fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected; rekey refused)")
+	}
+	if st != nil {
+		if err := st.VerifyEvidenceChain(); err != nil {
+			return fmt.Errorf("evidence hash-chain violation (rekey refused): %w", err)
+		}
+		if err := st.VerifyGovernanceChain(); err != nil {
+			return fmt.Errorf("governance hash-chain violation (rekey refused): %w", err)
+		}
+	}
+	var cfg RuntimeConfig
+	if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
+		return fmt.Errorf("invalid .sen/config.json: %w", jErr)
+	}
+	if cfg.Version == "" || cfg.Version == "1.0" || cfg.Version == "1.1" || cfg.Version == "1.2" || cfg.Version == "1.3" {
+		cfg.Version = "1.4"
+	}
+	if err := SaveSignedConfig(root, cfg); err != nil {
+		return err
+	}
+	if st != nil {
+		if lastEv, e1 := st.LastEvidenceHash(); e1 == nil {
+			if lastGov, e2 := st.LastGovernanceHash(); e2 == nil {
+				if err := WriteLedgerAnchor(root, lastEv, lastGov); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }

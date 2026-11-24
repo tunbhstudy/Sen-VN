@@ -93,6 +93,21 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 				if clean == "--sync-baseline" || clean == "-sync-baseline" {
 					return true, "Workspace Integrity Gate: Human confirmation required before resetting `__BASELINE__` via `--sync-baseline`."
 				}
+				if clean == "--rekey-hmac" || clean == "-rekey-hmac" {
+					return true, "Security Gate: Human confirmation required before re-signing `.sen/config.hmac` via `--rekey-hmac`."
+				}
+				if clean == "--skip-seo" || clean == "-skip-seo" ||
+					strings.HasPrefix(clean, "--skip-seo=") || strings.HasPrefix(clean, "-skip-seo=") {
+					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before bypassing Web SEO checks via `--skip-seo`."
+				}
+				if clean == "--skip-comments" || clean == "-skip-comments" ||
+					strings.HasPrefix(clean, "--skip-comments=") || strings.HasPrefix(clean, "-skip-comments=") {
+					return true, "SEN-STD-CODE-001 Gate: Human confirmation required before bypassing Code Comment checks via `--skip-comments`."
+				}
+				if clean == "--approve-auto-push-main" || clean == "-approve-auto-push-main" ||
+					clean == "--allow-main" || clean == "-allow-main" {
+					return true, "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."
+				}
 				if clean == "--install-toolchain" || clean == "-install-toolchain" {
 					nextVal := ""
 					if j+1 < len(rest) {

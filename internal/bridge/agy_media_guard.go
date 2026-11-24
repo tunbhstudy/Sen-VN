@@ -4,7 +4,9 @@ package bridge
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
@@ -65,10 +67,50 @@ func ContainsExpressPhrase(input string) bool {
 	return false
 }
 
+// isAllowedHarnessArtifactPath kiểm tra đường dẫn đích có nằm hoàn toàn bên trong thư mục artifact nội bộ của Antigravity (~/.gemini/antigravity/brain/) và không chạm .sen/.
+func isAllowedHarnessArtifactPath(rawPath string) bool {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return false
+	}
+	cleanTarget := filepath.Clean(trimmed)
+	slashLower := strings.ToLower(filepath.ToSlash(cleanTarget))
+	if strings.Contains(slashLower, "/.sen/") || strings.HasSuffix(slashLower, "/.sen") {
+		return false
+	}
+	allowedRoots := []string{
+		filepath.Clean(filepath.Join(home, ".gemini", "antigravity", "brain")),
+		filepath.Clean(filepath.Join(home, ".gemini", "antigravity-cli", "brain")),
+	}
+	for _, base := range allowedRoots {
+		rel, rErr := filepath.Rel(base, cleanTarget)
+		if rErr != nil {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			if !strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(cleanTarget)) {
+				continue
+			}
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash != "." && relSlash != ".." && !strings.HasPrefix(relSlash, "../") {
+			return true
+		}
+	}
+	return false
+}
+
 // evaluateWriteToolDecision áp dụng tường lửa pha SSDS, chống vượt ranh giới dự án con, khóa .sen/, khóa test/raw và kiểm soát --express.
 func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args map[string]any, stdout io.Writer) error {
 	rawPath := extractStringArg(args, "Path", "TargetFile", "file_path", "path")
 	if rawPath == "" {
+		return writeJSON(stdout, map[string]any{"decision": "allow"})
+	}
+	if isAllowedHarnessArtifactPath(rawPath) {
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 	rel, err := workspace.NormalizeRelPath(root, rawPath)

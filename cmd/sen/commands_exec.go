@@ -134,8 +134,15 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	express := fs.Bool("express", false, "toggle autonomous express mode")
 	gcFlag := fs.Bool("gc", false, "garbage-collect closed task snapshots and orphaned .sen/objects")
 	syncBaseline := fs.Bool("sync-baseline", false, "re-capture __BASELINE__ after external git pull/rebase (requires 0 OPEN tasks)")
+	rekeyHMAC := fs.Bool("rekey-hmac", false, "re-sign .sen/config.hmac and .sen/ledger.hmac after verifying SHA-256 and SQLite chain integrity")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *rekeyHMAC {
+		if err := workspace.RekeyLegacyHMAC(root, st); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "Re-signed .sen/config.hmac and .sen/ledger.hmac cleanly.")
 	}
 	if err := applyExpressFlagIfVisited(root, fs, *express); err != nil {
 		return err

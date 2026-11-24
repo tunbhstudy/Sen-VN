@@ -20,9 +20,12 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// cmdInit khởi tạo sổ cái .sen/state.db, cấu hình v1.2 (bảo toàn ssds_version đã ghim), cài đặt gói đồng hành và chụp __BASELINE__.
+// cmdInit khởi tạo sổ cái .sen/state.db, cấu hình v1.4 (bảo toàn ssds_version đã ghim), cài đặt gói đồng hành và chụp __BASELINE__.
 func cmdInit(cwd string, args []string, stdout io.Writer) error {
-	reordered := reorderFlagsFirst(args, map[string]bool{"packs": true, "profile": true, "install-toolchain": true})
+	reordered := reorderFlagsFirst(args, map[string]bool{
+		"packs": true, "profile": true, "install-toolchain": true,
+		"mode": true, "seo": true, "comments": true,
+	})
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	withCompanions := fs.Bool("with-companions", false, "report companion discovery")
@@ -30,6 +33,9 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	packsFlag := fs.String("packs", "", "list | all | comma-separated pack names")
 	toolchainFlag := fs.String("install-toolchain", "", "list | auto | comma-separated toolchains (go,node,python,ffmpeg)")
 	profileFlag := fs.String("profile", "auto", "auto|code|web|video|media|docs")
+	modeFlag := fs.String("mode", "auto", "governance mode: auto|personal|enterprise")
+	seoFlag := fs.String("seo", "auto", "web SEO standard: auto|on|off")
+	commentsFlag := fs.String("comments", "auto", "code comment standard: auto|on|off")
 	expressFlag := fs.Bool("express", false, "enable autonomous express mode")
 	updateFlag := fs.Bool("update", false, "check Sen-VN updates and sync installed packages")
 	agyHooks := fs.Bool("agy-hooks", false, "write .agents/hooks.json")
@@ -51,7 +57,20 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		return bridge.RunWorkspaceUpdate(context.Background(), root, stdout)
 	}
 
-	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, *expressFlag, *overwriteAgents)
+	modeVal, err := validateGovernanceMode(*modeFlag)
+	if err != nil {
+		return err
+	}
+	seoVal, err := validateTriStateFlag("seo", *seoFlag)
+	if err != nil {
+		return err
+	}
+	cmtVal, err := validateTriStateFlag("comments", *commentsFlag)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, modeVal, seoVal, cmtVal, *expressFlag, *overwriteAgents)
 	if err != nil {
 		return err
 	}
@@ -88,8 +107,36 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	return nil
 }
 
+// validateGovernanceMode chuẩn hóa và kiểm tra giá trị --mode thuộc tập auto, personal hoặc enterprise.
+func validateGovernanceMode(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "auto", nil
+	}
+	switch v {
+	case "auto", "personal", "enterprise":
+		return v, nil
+	default:
+		return "", fmt.Errorf("invalid --mode %q: must be auto, personal, or enterprise", raw)
+	}
+}
+
+// validateTriStateFlag chuẩn hóa và kiểm tra giá trị cờ tiêu chuẩn thuộc tập auto, on hoặc off.
+func validateTriStateFlag(name, raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "auto", nil
+	}
+	switch v {
+	case "auto", "on", "off":
+		return v, nil
+	default:
+		return "", fmt.Errorf("invalid --%s %q: must be auto, on, or off", name, raw)
+	}
+}
+
 // ensureInitWorkspace tạo thư mục .sen, mở SQLite state.db, lưu cấu hình có chữ ký, ghi AGENTS.md và chụp __BASELINE__ một lần duy nhất.
-func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal string, expressVal, overwriteAgents bool) (Config, error) {
+func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoVal, cmtVal string, expressVal, overwriteAgents bool) (Config, error) {
 	prof, err := workspace.ValidateDomainProfile(profileVal)
 	if err != nil {
 		return Config{}, err
@@ -103,7 +150,7 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal string, expres
 	}
 	defer st.Close()
 
-	cfg, err := upsertInitConfig(cwd, st, prof, flagVisited(fs, "profile"), expressVal, flagVisited(fs, "express"))
+	cfg, err := upsertInitConfigV14(cwd, st, prof, flagVisited(fs, "profile"), modeVal, flagVisited(fs, "mode"), seoVal, flagVisited(fs, "seo"), cmtVal, flagVisited(fs, "comments"), expressVal, flagVisited(fs, "express"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -134,8 +181,13 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal string, expres
 	return cfg, nil
 }
 
-// upsertInitConfig khởi tạo mới hoặc cập nhật .sen/config.json và tuyệt đối bảo toàn ssds_version / project_id đã ghim (Phần II).
+// upsertInitConfig giữ chữ ký tương thích ngược cho các lệnh nội bộ và ủy quyền sang upsertInitConfigV14.
 func upsertInitConfig(cwd string, st *storage.Store, prof string, profVisited, expressVal, expressVisited bool) (Config, error) {
+	return upsertInitConfigV14(cwd, st, prof, profVisited, "auto", false, "auto", false, "auto", false, expressVal, expressVisited)
+}
+
+// upsertInitConfigV14 khởi tạo mới hoặc cập nhật .sen/config.json kèm cấu hình Dual-Mode/SEO/Comment và bảo toàn ssds_version đã ghim.
+func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited bool, modeVal string, modeVisited bool, seoVal string, seoVisited bool, cmtVal string, cmtVisited bool, expressVal, expressVisited bool) (Config, error) {
 	cfgPath := filepath.Join(cwd, ".sen", "config.json")
 	sumPath := filepath.Join(cwd, ".sen", "config.sha256")
 	if fileExists(cfgPath) || fileExists(sumPath) {
@@ -146,6 +198,15 @@ func upsertInitConfig(cwd string, st *storage.Store, prof string, profVisited, e
 		if profVisited {
 			cfg.DomainProfile = prof
 			cfg.ProjectVerifyCmd = detectDefaultVerifyCmd(cwd, workspace.ResolveDomainProfile(cwd, prof))
+		}
+		if modeVisited {
+			cfg.GovernanceMode = modeVal
+		}
+		if seoVisited {
+			cfg.SEOStandard = seoVal
+		}
+		if cmtVisited {
+			cfg.CommentStandard = cmtVal
 		}
 		if expressVisited {
 			cfg.ExpressMode = expressVal
@@ -161,7 +222,16 @@ func upsertInitConfig(cwd string, st *storage.Store, prof string, profVisited, e
 		if strings.TrimSpace(cfg.SSDSVersion) == "" {
 			cfg.SSDSVersion = ssds.BundledLatestVersion
 		}
-		cfg.Version = "1.2"
+		if strings.TrimSpace(cfg.GovernanceMode) == "" {
+			cfg.GovernanceMode = "auto"
+		}
+		if strings.TrimSpace(cfg.SEOStandard) == "" {
+			cfg.SEOStandard = "auto"
+		}
+		if strings.TrimSpace(cfg.CommentStandard) == "" {
+			cfg.CommentStandard = "auto"
+		}
+		cfg.Version = "1.4"
 		return cfg, saveConfig(cwd, cfg)
 	}
 	resolved := workspace.ResolveDomainProfile(cwd, prof)
@@ -174,14 +244,18 @@ func upsertInitConfig(cwd string, st *storage.Store, prof string, profVisited, e
 		projID = proj.ProjectID
 	}
 	cfg := Config{
-		Version:          "1.2",
-		SSDSVersion:      pinnedVer,
-		ProjectID:        projID,
-		AllowedBinaries:  verify.DefaultAllowedBinaries(),
-		ProjectVerifyCmd: detectDefaultVerifyCmd(cwd, resolved),
-		TimeoutSeconds:   120,
-		ExpressMode:      expressVal,
-		DomainProfile:    prof,
+		Version:           "1.4",
+		SSDSVersion:       pinnedVer,
+		ProjectID:         projID,
+		AllowedBinaries:   verify.DefaultAllowedBinaries(),
+		ProjectVerifyCmd:  detectDefaultVerifyCmd(cwd, resolved),
+		TimeoutSeconds:    120,
+		ExpressMode:       expressVal,
+		DomainProfile:     prof,
+		GovernanceMode:    modeVal,
+		SEOStandard:       seoVal,
+		CommentStandard:   cmtVal,
+		MaxCIRepairRounds: 3,
 	}
 	return cfg, saveConfig(cwd, cfg)
 }
