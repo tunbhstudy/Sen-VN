@@ -18,3 +18,8 @@
 - Executes `gh run list`, `gh run watch`, and `gh run view --log-failed` directly via `exec.CommandContext` (passing through `GH_TOKEN`/`GITHUB_TOKEN`/`GH_HOST` solely to `gh` while scrubbing 100% of output via `redact.ScrubText`).
 - Records `CI_PASS` / `CI_FAIL` into the hash-chained `evidence` ledger (`task_id="SEN-CI"`).
 - Caps consecutive CI repair attempts at `3` (`[CI AUTO-FIX ROUND X/3]`); round `3/3` enters `[CI QUARANTINE 3/3]` until unlocked by human via `sen status --approve`.
+
+## 4. Repository Hygiene Gate (`CI-CLEAN-01`)
+- `sen init` automatically appends missing Sen/AI/cache ignore patterns (`.sen/`, `.agents/`, `.claude/`, `.cursor/`, `.windsurf/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `*.tsbuildinfo`, `.DS_Store`, `Thumbs.db`, plus personal tracking docs in `WF_FAST`) to `.gitignore` without altering existing user rules.
+- `sen done --push` fails closed if any tracked or staged file matches forbidden junk categories (`SEN_INTERNAL`, `AI_HARNESS`, `BUILD_CACHE`), and never auto-stages `PROJECT_STATUS.md`/`ROADMAP.md`/`TASKS.md` in `WF_FAST`.
+- `sen status --clean-repo` (gated by `PreToolUse` `force_ask`) safely untracks junk via `git rm --cached`, removes pure cache directories (`.pytest_cache/`, `__pycache__/`), and hardens `.gitignore` without deleting source code.

@@ -121,12 +121,14 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 			break
 		}
 	}
+	// Lưu ngôn ngữ người dùng và nối chỉ thị khóa ngôn ngữ + giải thích vào cuối thông điệp kích hoạt.
+	lang := ResolveAndPersistLanguage(root, prompt, ReadConfiguredLanguage(root))
 	decl := ssds.FormatActivationDeclaration(proj, phases, ssds.BundledLatestVersion)
 	directive := fmt.Sprintf(
 		"MANDATORY USER NOTIFICATION: Display the above [SSDS v%s — Đã kích hoạt tự động] Workflow Declaration banner to the user at the start of your reply, and execute Phase %s as %s (production code edits are physically locked until upstream gates/approvals pass).",
 		proj.AppliedSSDSVersion, proj.CurrentPhase, primaryRole,
 	)
-	msg := decl + "\n" + directive + "\n\n" + FormatBrief(effSt, root, "")
+	msg := decl + "\n" + directive + "\n\n" + FormatBrief(effSt, root, "") + "\n" + BuildNarrationLanguageDirective(lang)
 	return writeJSON(stdout, map[string]any{
 		"injectSteps": []map[string]any{
 			{"systemMessage": map[string]any{"systemMessage": msg}},

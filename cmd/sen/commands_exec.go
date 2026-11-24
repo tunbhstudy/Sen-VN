@@ -117,6 +117,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	skipSEO := fs.Bool("skip-seo", false, "bypass SEN-STD-SEO-001 gate (requires human force_ask)")
 	skipComments := fs.Bool("skip-comments", false, "bypass SEN-STD-CODE-001 gate (requires human force_ask)")
+	skipHygiene := fs.Bool("skip-hygiene", false, "bypass SEN-STD-CI-001 CI-CLEAN-01 repo hygiene gate (requires human force_ask)")
 	pushFlag := fs.Bool("push", false, "stage verified scope files, commit, and push to origin")
 	allowMain := fs.Bool("allow-main", false, "grant Trust-Once auto-push approval for main/master on this project (requires human force_ask)")
 	watchCI := fs.Bool("watch-ci", false, "watch GitHub Actions CI run after push with <= 3 bounded repair rounds")
@@ -176,6 +177,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 			AllowMain:    *allowMain,
 			CommitMsg:    *commitMsg,
 			WorkflowTier: wfTier,
+			SkipHygiene:  *skipHygiene,
 		})
 		if pErr != nil {
 			return pErr
@@ -217,9 +219,11 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	rekeyHMAC := fs.Bool("rekey-hmac", false, "re-sign .sen/config.hmac and .sen/ledger.hmac after verifying SHA-256 and SQLite chain integrity")
 	approveAutoPushMain := fs.Bool("approve-auto-push-main", false, "grant Trust-Once auto-push approval for main/master on this project (requires human force_ask)")
 	revokeAutoPushMain := fs.Bool("revoke-auto-push-main", false, "revoke Trust-Once auto-push approval for main/master on this project")
+	cleanRepo := fs.Bool("clean-repo", false, "untrack CI-CLEAN-01 junk files from git index, remove cache dirs, and harden .gitignore (requires human force_ask)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	// Xử lý các tác vụ bảo mật/quản trị kho mã trước khi nạp và in trạng thái tổng quan.
 	if *rekeyHMAC {
 		if err := workspace.RekeyLegacyHMAC(root, st); err != nil {
 			return err
@@ -239,6 +243,28 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintln(stdout, "Revoked Trust-Once auto-push permission for main/master.")
 	}
+	if *cleanRepo {
+		wfTier := ""
+		if proj, _ := st.GetSSDSProject(); proj != nil {
+			wfTier = proj.WorkflowTier
+		}
+		cRes, cErr := verify.CleanRepoHygiene(context.Background(), root, wfTier)
+		if cErr != nil {
+			return cErr
+		}
+		if len(cRes.AddedGitignore) > 0 {
+			_ = workspace.AdvanceBaseline(st, root, []string{".gitignore"})
+		}
+		fmt.Fprintf(stdout, "Repo hygiene clean (CI-CLEAN-01): untracked=%d cache_dirs=%d gitignore_added=%d\n",
+			len(cRes.UntrackedFromIndex), len(cRes.RemovedCacheDirs), len(cRes.AddedGitignore))
+		if len(cRes.UntrackedFromIndex) > 0 {
+			fmt.Fprintf(stdout, "  Untracked from Git index: %s\n", strings.Join(cRes.UntrackedFromIndex, ", "))
+		}
+		if len(cRes.RemovedCacheDirs) > 0 {
+			fmt.Fprintf(stdout, "  Removed cache dirs: %s\n", strings.Join(cRes.RemovedCacheDirs, ", "))
+		}
+	}
+	// Nạp cấu hình đã xác thực và xử lý mở khóa Quarantine/phê duyệt yêu cầu khi có cờ --approve.
 	if err := applyExpressFlagIfVisited(root, fs, *express); err != nil {
 		return err
 	}
@@ -251,6 +277,7 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 			return err
 		}
 	}
+	// Dọn rác snapshot đóng (--gc) hoặc đồng bộ lại mốc __BASELINE__ (--sync-baseline) rồi kết xuất bảng trạng thái.
 	if *gcFlag {
 		rmDirs, rmObjs, gErr := workspace.GarbageCollectSnapshots(st, root)
 		if gErr != nil {

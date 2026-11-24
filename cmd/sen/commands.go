@@ -24,7 +24,7 @@ import (
 func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"packs": true, "profile": true, "install-toolchain": true,
-		"mode": true, "seo": true, "comments": true,
+		"mode": true, "seo": true, "comments": true, "lang": true,
 	})
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -36,6 +36,7 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	modeFlag := fs.String("mode", "auto", "governance mode: auto|personal|enterprise")
 	seoFlag := fs.String("seo", "auto", "web SEO standard: auto|on|off")
 	commentsFlag := fs.String("comments", "auto", "code comment standard: auto|on|off")
+	langFlag := fs.String("lang", "auto", "response language lock: auto|vi|en")
 	expressFlag := fs.Bool("express", false, "enable autonomous express mode")
 	updateFlag := fs.Bool("update", false, "check Sen-VN updates and sync installed packages")
 	agyHooks := fs.Bool("agy-hooks", false, "write .agents/hooks.json")
@@ -44,6 +45,7 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	// Hỗ trợ tra cứu nhanh danh mục gói kỹ năng hoặc toolchain mà không cần tạo sổ cái .sen.
 	if strings.EqualFold(strings.TrimSpace(*packsFlag), "list") {
 		fmt.Fprint(stdout, bridge.FormatPacksCatalog())
 		return nil
@@ -57,6 +59,7 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		return bridge.RunWorkspaceUpdate(context.Background(), root, stdout)
 	}
 
+	// Xác thực các cờ cấu hình v1.4 (--mode, --seo, --comments, --lang) trước khi khởi tạo sổ cái.
 	modeVal, err := validateGovernanceMode(*modeFlag)
 	if err != nil {
 		return err
@@ -69,11 +72,16 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-
-	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, modeVal, seoVal, cmtVal, *expressFlag, *overwriteAgents)
+	langVal, err := workspace.NormalizeResponseLanguage(*langFlag)
 	if err != nil {
 		return err
 	}
+
+	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, modeVal, seoVal, cmtVal, langVal, *expressFlag, *overwriteAgents)
+	if err != nil {
+		return err
+	}
+	// Cài đặt toolchain, gói kỹ năng đồng hành, cập nhật bản mới và đồng bộ tệp hook Antigravity nếu được yêu cầu.
 	if strings.TrimSpace(*toolchainFlag) != "" {
 		if _, err := bridge.InstallToolchains(context.Background(), root, *toolchainFlag, stdout); err != nil {
 			return err
@@ -135,8 +143,8 @@ func validateTriStateFlag(name, raw string) (string, error) {
 	}
 }
 
-// ensureInitWorkspace tạo thư mục .sen, mở SQLite state.db, lưu cấu hình có chữ ký, ghi AGENTS.md và chụp __BASELINE__ một lần duy nhất.
-func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoVal, cmtVal string, expressVal, overwriteAgents bool) (Config, error) {
+// ensureInitWorkspace tạo thư mục .sen, mở SQLite state.db, lưu cấu hình có chữ ký, tự gia cố .gitignore trên kho Git, ghi AGENTS.md và chụp __BASELINE__.
+func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoVal, cmtVal, langVal string, expressVal, overwriteAgents bool) (Config, error) {
 	prof, err := workspace.ValidateDomainProfile(profileVal)
 	if err != nil {
 		return Config{}, err
@@ -150,7 +158,8 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoV
 	}
 	defer st.Close()
 
-	cfg, err := upsertInitConfigV14(cwd, st, prof, flagVisited(fs, "profile"), modeVal, flagVisited(fs, "mode"), seoVal, flagVisited(fs, "seo"), cmtVal, flagVisited(fs, "comments"), expressVal, flagVisited(fs, "express"))
+	// Lưu cấu hình đã ký HMAC kèm response_language và bảo toàn ssds_version đã ghim.
+	cfg, err := upsertInitConfigV14(cwd, st, prof, flagVisited(fs, "profile"), modeVal, flagVisited(fs, "mode"), seoVal, flagVisited(fs, "seo"), cmtVal, flagVisited(fs, "comments"), langVal, flagVisited(fs, "lang"), expressVal, flagVisited(fs, "express"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -162,6 +171,7 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoV
 		}
 		wroteAgents = true
 	}
+	// Trên kho Git không có task OPEN, tự bổ sung các quy tắc bỏ qua rác Sen/AI/cache vào .gitignore (CI-CLEAN-01).
 	tasks, _ := st.ListTasks()
 	hasOpen := false
 	for _, t := range tasks {
@@ -170,26 +180,48 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoV
 			break
 		}
 	}
+	wroteGitignore := false
+	if !hasOpen {
+		wfTier := ""
+		if proj, _ := st.GetSSDSProject(); proj != nil {
+			wfTier = proj.WorkflowTier
+		} else if strings.EqualFold(cfg.GovernanceMode, "personal") {
+			wfTier = "WF_FAST"
+		}
+		if added, giErr := verify.EnsureGitignoreHygiene(cwd, wfTier); giErr == nil && len(added) > 0 {
+			wroteGitignore = true
+		}
+	}
 	existingBase, _ := st.GetSnapshots(workspace.BaselineTaskID)
 	if !hasOpen && len(existingBase) == 0 {
 		if err := workspace.CaptureBaseline(st, cwd); err != nil {
 			return Config{}, err
 		}
-	} else if !hasOpen && len(existingBase) > 0 && wroteAgents {
-		_ = workspace.AdvanceBaseline(st, cwd, []string{"AGENTS.md"})
+	} else if !hasOpen && len(existingBase) > 0 {
+		var advance []string
+		if wroteAgents {
+			advance = append(advance, "AGENTS.md")
+		}
+		if wroteGitignore {
+			advance = append(advance, ".gitignore")
+		}
+		if len(advance) > 0 {
+			_ = workspace.AdvanceBaseline(st, cwd, advance)
+		}
 	}
 	return cfg, nil
 }
 
 // upsertInitConfig giữ chữ ký tương thích ngược cho các lệnh nội bộ và ủy quyền sang upsertInitConfigV14.
 func upsertInitConfig(cwd string, st *storage.Store, prof string, profVisited, expressVal, expressVisited bool) (Config, error) {
-	return upsertInitConfigV14(cwd, st, prof, profVisited, "auto", false, "auto", false, "auto", false, expressVal, expressVisited)
+	return upsertInitConfigV14(cwd, st, prof, profVisited, "auto", false, "auto", false, "auto", false, "auto", false, expressVal, expressVisited)
 }
 
-// upsertInitConfigV14 khởi tạo mới hoặc cập nhật .sen/config.json kèm cấu hình Dual-Mode/SEO/Comment và bảo toàn ssds_version đã ghim.
-func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited bool, modeVal string, modeVisited bool, seoVal string, seoVisited bool, cmtVal string, cmtVisited bool, expressVal, expressVisited bool) (Config, error) {
+// upsertInitConfigV14 khởi tạo mới hoặc cập nhật .sen/config.json kèm cấu hình Dual-Mode/SEO/Comment/Language và bảo toàn ssds_version đã ghim.
+func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited bool, modeVal string, modeVisited bool, seoVal string, seoVisited bool, cmtVal string, cmtVisited bool, langVal string, langVisited bool, expressVal, expressVisited bool) (Config, error) {
 	cfgPath := filepath.Join(cwd, ".sen", "config.json")
 	sumPath := filepath.Join(cwd, ".sen", "config.sha256")
+	// Nếu dự án đã có cấu hình ký sẵn: nạp lại và chỉ cập nhật các cờ người dùng truyền tường minh.
 	if fileExists(cfgPath) || fileExists(sumPath) {
 		cfg, err := loadConfig(cwd)
 		if err != nil {
@@ -208,9 +240,13 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		if cmtVisited {
 			cfg.CommentStandard = cmtVal
 		}
+		if langVisited {
+			cfg.ResponseLanguage = langVal
+		}
 		if expressVisited {
 			cfg.ExpressMode = expressVal
 		}
+		// Bảo toàn phiên bản SSDS đã ghim và điền bù giá trị mặc định cho các trường mới của v1.4.
 		if proj, _ := st.GetSSDSProject(); proj != nil {
 			if strings.TrimSpace(cfg.SSDSVersion) == "" {
 				cfg.SSDSVersion = proj.AppliedSSDSVersion
@@ -231,9 +267,13 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		if strings.TrimSpace(cfg.CommentStandard) == "" {
 			cfg.CommentStandard = "auto"
 		}
+		if strings.TrimSpace(cfg.ResponseLanguage) == "" {
+			cfg.ResponseLanguage = "auto"
+		}
 		cfg.Version = "1.4"
 		return cfg, saveConfig(cwd, cfg)
 	}
+	// Khởi tạo mới hoàn toàn cấu hình v1.4 với phiên bản SSDS mới nhất và ký SHA-256 + HMAC-SHA256.
 	resolved := workspace.ResolveDomainProfile(cwd, prof)
 	pinnedVer := ssds.BundledLatestVersion
 	projID := ""
@@ -248,6 +288,7 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		SSDSVersion:       pinnedVer,
 		ProjectID:         projID,
 		AllowedBinaries:   verify.DefaultAllowedBinaries(),
+		ResponseLanguage:  langVal,
 		ProjectVerifyCmd:  detectDefaultVerifyCmd(cwd, resolved),
 		TimeoutSeconds:    120,
 		ExpressMode:       expressVal,

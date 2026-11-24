@@ -23,6 +23,7 @@ type GitPushOptions struct {
 	Force        bool
 	CommitMsg    string
 	WorkflowTier string
+	SkipHygiene  bool
 }
 
 // isProtectedGitBranch kiểm tra nhánh đích có thuộc danh sách nhánh bảo vệ (main/master) hay không.
@@ -179,14 +180,25 @@ func StageCommitAndPush(
 		}
 	}
 
-	// 3. Gom chính xác danh sách tệp thuộc scope_files đã VERIFIED + state docs quản trị (cấm git add -A và chặn tuyệt đối tệp bí mật).
-	stagePaths, err := collectVerifiedStagePaths(ctx, st, root)
+	// 3. Gom chính xác danh sách tệp thuộc scope_files đã VERIFIED + state docs quản trị (cấm git add -A và chặn tuyệt đối tệp bí mật/rác).
+	stagePaths, err := collectVerifiedStagePaths(ctx, st, root, opts.WorkflowTier)
 	if err != nil {
 		return "", "", err
 	}
 	if len(stagePaths) > 0 {
 		addArgs := append([]string{"add", "--"}, stagePaths...)
 		if _, err := runDirectGit(ctx, root, 30*time.Second, addArgs...); err != nil {
+			return "", "", err
+		}
+	}
+
+	// Kiểm tra cổng vệ sinh kho mã CI-CLEAN-01 (chặn rác .sen/, .agents/, .claude/, __pycache__/, *.pyc và tệp trạng thái cá nhân ở WF_FAST).
+	if !opts.SkipHygiene {
+		hRep, hErr := ScanRepoHygiene(ctx, root, opts.WorkflowTier)
+		if hErr != nil {
+			return "", "", hErr
+		}
+		if err := formatHygieneBlockError(hRep); err != nil {
 			return "", "", err
 		}
 	}
@@ -234,8 +246,8 @@ func StageCommitAndPush(
 	return headSHA, branch, nil
 }
 
-// collectVerifiedStagePaths thu thập các tệp thuộc scope_files của các task VERIFIED (gồm cả tệp đã xóa hợp lệ) và state docs, từ chối mọi tệp bí mật.
-func collectVerifiedStagePaths(ctx context.Context, st *storage.Store, root string) ([]string, error) {
+// collectVerifiedStagePaths thu thập các tệp thuộc scope_files của các task VERIFIED (gồm cả tệp đã xóa hợp lệ) và state docs phù hợp theo quy trình, từ chối mọi tệp bí mật.
+func collectVerifiedStagePaths(ctx context.Context, st *storage.Store, root, workflowTier string) ([]string, error) {
 	seen := make(map[string]bool)
 	var out []string
 	addPath := func(rel string, includeDeleted bool) error {
@@ -278,7 +290,12 @@ func collectVerifiedStagePaths(ctx context.Context, st *storage.Store, root stri
 			}
 		}
 	}
-	for _, stateDoc := range []string{"PROJECT_STATUS.md", "ROADMAP.md", "TASKS.md", "CHANGELOG.md", "docs/traceability-matrix.md"} {
+	// Ở chế độ WF_FAST cá nhân chỉ tự stage CHANGELOG.md (không đẩy PROJECT_STATUS/ROADMAP/TASKS nội bộ); các quy trình nhóm giữ đủ hồ sơ SSDS.
+	stateDocs := []string{"PROJECT_STATUS.md", "ROADMAP.md", "TASKS.md", "CHANGELOG.md", "docs/traceability-matrix.md"}
+	if strings.EqualFold(strings.TrimSpace(workflowTier), "WF_FAST") {
+		stateDocs = []string{"CHANGELOG.md"}
+	}
+	for _, stateDoc := range stateDocs {
 		_ = addPath(stateDoc, false)
 	}
 	return out, nil

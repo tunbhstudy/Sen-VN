@@ -34,6 +34,19 @@ type RuntimeConfig struct {
 	GitMainApprovedBranch    string   `json:"git_main_approved_branch,omitempty"`
 	GitWatchCI               bool     `json:"git_watch_ci,omitempty"`
 	MaxCIRepairRounds        int      `json:"max_ci_repair_rounds,omitempty"`
+	ResponseLanguage         string   `json:"response_language,omitempty"`
+}
+
+// NormalizeResponseLanguage chuẩn hóa tùy chọn ngôn ngữ phản hồi (auto|vi|en) dùng cho chỉ thị chống lãng quên tại hook.
+func NormalizeResponseLanguage(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" || v == "auto" {
+		return "auto", nil
+	}
+	if v == "vi" || v == "en" {
+		return v, nil
+	}
+	return "", fmt.Errorf("invalid --lang %q: must be auto, vi, or en", raw)
 }
 
 // ProjectHMACKeyPath trả về đường dẫn khóa bí mật 32-byte lưu tại thư mục cấu hình cấp user của hệ điều hành (ngoài workspace .sen/).

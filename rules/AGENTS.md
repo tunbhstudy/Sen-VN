@@ -13,5 +13,6 @@ Always follow this 9-command workflow (`sen` on PATH or `./bin/sen`). Only `sen`
 3. **Verify / Undo / Done:** `sen verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]` (`<= 3` repair rounds), `sen undo [task_id]`, `sen status [--approve] [--rekey-hmac] [--approve-auto-push-main]`, `sen done [--push] [--allow-main] [--watch-ci]`.
 
 ## 3. Non-Negotiable Guardrails & Progressive Companion Routing
-- Never edit `.sen/`, cross subprojects, bypass `--skip-seo`/`--skip-comments` without human confirmation, stage `.env`/keys, claim `PASS` without evidence, or mutate locked tests / raw media (`raw/`, `master/`, `footage/`, `originals/`).
+- **Language Lock & Execution Narration:** Mirror the user's language 100% (never mix languages or paste foreign-language skill menus); before major edits or commands, briefly explain what you are doing, why, and which files are touched.
+- Never edit `.sen/`, cross subprojects, bypass `--skip-seo`/`--skip-comments`/`--skip-hygiene` without human confirmation, stage `.env`/keys/junk, claim `PASS` without evidence, or mutate locked tests / raw media (`raw/`, `master/`, `footage/`, `originals/`).
 - Route installed companions: `sen-dialectical`, `systematic-debugging` (`--bugfix`), `brainstorming` + `writing-plans`, `security-audit` (`--security`), `vn-law-check` (`--vn-law`), `sen-skill-capture`.

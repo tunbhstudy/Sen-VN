@@ -108,6 +108,12 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 				if matchesBoolFlag(clean, "allow-edit-tests") {
 					return true, "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."
 				}
+				if matchesBoolFlag(clean, "clean-repo") {
+					return true, "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before untracking junk files and updating `.gitignore` via `--clean-repo`."
+				}
+				if matchesBoolFlag(clean, "skip-hygiene") {
+					return true, "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before bypassing repository hygiene checks via `--skip-hygiene`."
+				}
 				if val, ok := extractFlagValue(clean, rest, j, "seo"); ok && val == "off" {
 					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before disabling Web SEO checks via `--seo off`."
 				}

@@ -138,12 +138,13 @@ func HandleAntigravityHookWithEvent(st *storage.Store, root, fallbackEvent strin
 	}
 }
 
-// handleSessionStart bơm bản tóm tắt ngữ cảnh (bao gồm pha SSDS, vai trò và task kế tiếp) vào đầu phiên làm việc.
+// handleSessionStart bơm bản tóm tắt ngữ cảnh (bao gồm pha SSDS, vai trò, task kế tiếp và chỉ thị khóa ngôn ngữ/giải thích) vào đầu phiên.
 func handleSessionStart(st *storage.Store, root string, stdout io.Writer) error {
 	if st == nil {
 		return writeJSON(stdout, map[string]any{})
 	}
-	brief := FormatBrief(st, root, "")
+	lang := ResolveAndPersistLanguage(root, "", ReadConfiguredLanguage(root))
+	brief := FormatBrief(st, root, "") + "\n" + BuildNarrationLanguageDirective(lang)
 	return writeJSON(stdout, map[string]any{
 		"injectSteps": []map[string]any{
 			{"systemMessage": map[string]any{"systemMessage": brief}},
@@ -151,14 +152,16 @@ func handleSessionStart(st *storage.Store, root string, stdout io.Writer) error 
 	})
 }
 
-// handlePreInvocation tự động nhận diện yêu cầu phần mềm để kích hoạt SSDS không cần nhắc lại (bảo vệ thư mục mẹ đa dự án).
+// handlePreInvocation tự động nhận diện yêu cầu phần mềm, khóa ngôn ngữ người dùng và bơm nhắc định kỳ chống lãng quên trong lượt dài.
 func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout io.Writer) error {
 	prompt := redact.ScrubText(strings.TrimSpace(p.LastUserInput))
+	lang := ResolveAndPersistLanguage(root, prompt, ReadConfiguredLanguage(root))
+	// 1. Bảo vệ thư mục mẹ đa dự án (umbrella workspace): không tự tạo .sen tại gốc mẹ nhưng vẫn giữ chỉ thị ngôn ngữ/giải thích.
 	if st == nil && root != "" && workspace.IsUmbrellaMultiProjectDir(root) {
 		if prompt != "" && ssds.DetectSoftwareIntent(root, prompt).IsSoftwareRequest {
 			guide := fmt.Sprintf(
-				"[SSDS Multi-Project Isolation] %q is an umbrella workspace containing independent child projects. Do NOT initialize `.sen/state.db` at the umbrella root; target the specific child project directory (`sen --project <subdir> sdlc classify` or edit files inside `<subdir>/`).",
-				root,
+				"[SSDS Multi-Project Isolation] %q is an umbrella workspace containing independent child projects. Do NOT initialize `.sen/state.db` at the umbrella root; target the specific child project directory (`sen --project <subdir> sdlc classify` or edit files inside `<subdir>/`).\n%s",
+				root, BuildNarrationLanguageDirective(lang),
 			)
 			return writeJSON(stdout, map[string]any{
 				"injectSteps": []map[string]any{
@@ -166,8 +169,16 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 				},
 			})
 		}
+		if prompt != "" || (p.InvocationNum > 1 && p.InvocationNum%narrationRefreshInterval == 0) {
+			return writeJSON(stdout, map[string]any{
+				"injectSteps": []map[string]any{
+					{"systemMessage": map[string]any{"systemMessage": BuildNarrationLanguageDirective(lang)}},
+				},
+			})
+		}
 		return writeJSON(stdout, map[string]any{})
 	}
+	// 2. Tự động kích hoạt Dual-Mode SSDS nếu dự án chưa có hồ sơ và câu nhắc thuộc nhóm phát triển phần mềm.
 	if prompt != "" && root != "" && shouldAttemptAutoSSDS(st) {
 		govMode := "auto"
 		if cfg, exists, cErr := workspace.VerifySignedConfig(root); cErr == nil && exists && cfg != nil && strings.TrimSpace(cfg.GovernanceMode) != "" {
@@ -185,12 +196,20 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 		return writeJSON(stdout, map[string]any{})
 	}
 
+	// 3. Lưu câu nhắc mới nhất, kích hoạt --express nếu có ủy quyền và bơm nhắc định kỳ mỗi 6 lượt tool-call chống lãng quên.
 	prevPrompt := savePromptIfChanged(root, prompt)
 	expressAuthorized := prompt != "" && ContainsExpressPhrase(prompt)
 	if expressAuthorized && root != "" {
 		_ = WriteSignedRuntimeConfig(root, true, "")
 	}
 	if p.InvocationNum > 1 && (prompt == "" || prompt == prevPrompt) {
+		if p.InvocationNum%narrationRefreshInterval == 0 {
+			return writeJSON(stdout, map[string]any{
+				"injectSteps": []map[string]any{
+					{"systemMessage": map[string]any{"systemMessage": BuildNarrationLanguageDirective(lang)}},
+				},
+			})
+		}
 		return writeJSON(stdout, map[string]any{})
 	}
 
@@ -201,6 +220,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 			msg += "\nExpress Authorization Detected: User delegated autonomous execution — pass `--express` on `sen intake` and `sen begin` (still brakes on file deletions or critical .env/auth/payment/schema paths)."
 		}
 	}
+	msg += "\n" + BuildNarrationLanguageDirective(lang)
 	return writeJSON(stdout, map[string]any{
 		"injectSteps": []map[string]any{
 			{"systemMessage": map[string]any{"systemMessage": msg}},
