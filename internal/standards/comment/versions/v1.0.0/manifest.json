@@ -1,0 +1,22 @@
+{
+  "standard_id": "SEN-STD-CODE-001",
+  "version": "1.0.0",
+  "title": "Sen Detailed Code Comment & Documentation Standard",
+  "applies_to_profiles": ["code", "web"],
+  "thresholds": {
+    "file_header_min_chars": 15,
+    "min_func_body_lines": 3,
+    "block_comment_line_threshold": 25,
+    "complex_block_min_lines": 12,
+    "complex_nesting_depth": 3,
+    "min_meaningful_alnum_chars": 12,
+    "min_non_echo_chars": 8
+  },
+  "rules": [
+    {"id": "CMT-FILE-01", "severity": "REQUIRED", "summary": "Source file starts with a meaningful header comment (>= 15 non-space chars) after directives"},
+    {"id": "CMT-FUNC-01", "severity": "REQUIRED", "summary": "Every newly added or modified function/method/class/component (>= 3 body lines) has an adjacent doc-comment"},
+    {"id": "CMT-SYNC-01", "severity": "REQUIRED", "summary": "When a modified function's signature changes vs pre-task snapshot, its doc-comment must be updated"},
+    {"id": "CMT-BLOCK-01", "severity": "REQUIRED", "summary": "Non-test functions > 25 non-blank lines or high complexity (nesting >= 3 / regex / SQL / crypto) require >= 1 meaningful internal section comment per 25 lines"},
+    {"id": "CMT-NOISE-01", "severity": "REQUIRED", "summary": "Reject comments with < 12 meaningful UTF-8 alphanumeric chars, placeholder-only text, or identifier echoes"}
+  ]
+}
