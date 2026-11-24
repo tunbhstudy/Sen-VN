@@ -1,4 +1,4 @@
-// Tệp templates.go cung cấp mẫu quy tắc AGENTS.md (~36 dòng) cho Sen-VN v1.2.0 + SSDS v1.0.0 và cấu hình hooks.json cho Antigravity.
+// Tệp templates.go cung cấp mẫu quy tắc AGENTS.md (~25 dòng) cho Sen-VN v1.4.0 + SSDS v1.1.0 và cấu hình hooks.json cho Antigravity.
 package bridge
 
 import (
@@ -9,27 +9,24 @@ import (
 	"strings"
 )
 
-// agentsMDTemplate định nghĩa quy trình Bookend + SSDS 9 lệnh, thông báo bắt buộc cho User và định tuyến Companion Skills.
-const agentsMDTemplate = `# Sen-VN v1.2.0 + SSDS v1.0.0 — Deterministic SDLC & Verification Protocol (9 Commands)
+// agentsMDTemplate định nghĩa quy trình Bookend + Dual-Mode SSDS 9 lệnh, chuẩn SEO/Comment/CI và định tuyến Companion Skills.
+const agentsMDTemplate = `# Sen-VN v1.4.0 + SSDS v1.1.0 — Deterministic Dual-Mode SDLC & Multi-Standard Protocol (9 Commands)
 
-Always follow this 9-command workflow (` + "`sen`" + ` on PATH or ` + "`./bin/sen`" + `). Only ` + "`sen`" + ` creates verification & SSDS gate evidence.
+Always follow this 9-command workflow (` + "`sen`" + ` on PATH or ` + "`./bin/sen`" + `). Only ` + "`sen`" + ` creates verification & governance evidence.
 
-## 1. SSDS Automatic Activation & Mandatory User Notifications (SEN-STD-SDLC-001)
-1. **Auto-Activation (§3.4):** Software creation/modification requests auto-activate SSDS via ` + "`PreInvocation`" + ` or ` + "`sen sdlc classify`" + `. Always display the ` + "`[SSDS v1.0.0 — Đã kích hoạt tự động]`" + ` Workflow Declaration banner at Turn 1.
-2. **SDLC Lifecycle & Gates:** Execute phases in order (` + "`P0..P9`" + ` per ` + "`WF_MICRO | WF_STANDARD | WF_CRITICAL`" + `):
-   ` + "`sen sdlc status [--report]`" + ` | ` + "`sen sdlc gate [P]`" + ` | ` + "`sen sdlc review --phase P --author A --reviewer B --verdict PASS`" + ` | ` + "`sen sdlc approve --phase P --quote \"...\"`" + ` | ` + "`sen sdlc impact ...`" + ` | ` + "`sen sdlc exception ...`" + ` | ` + "`sen sdlc sync`" + ` | ` + "`sen sdlc version ...`" + `.
-3. **User Notifications:** Notify user on ` + "`REVIEW_REQUIRED`" + ` gates (silence != approval, §21), emit §25 Progress Report at milestone end, and surface ` + "`ssds_notice`" + ` only as an optional upgrade hint (active projects stay pinned to ` + "`applied_ssds_version`" + `).
+## 1. Dual-Mode SSDS Activation & Linked Standards (SEN-STD-SDLC-001 v1.1.0)
+1. **Dual-Mode Auto-Activation (§3.3):** Solo/personal tasks auto-start in ` + "`WF_FAST`" + ` (` + "`P5 -> P6`" + `, zero ` + "`P0..P3`" + ` doc ceremony, full technical guardrails). Team/enterprise repos or critical domains auto-escalate to ` + "`WF_STANDARD | WF_CRITICAL`" + ` (` + "`P0..P9`" + `). Override via ` + "`sen init --mode personal|enterprise`" + ` or ` + "`sen sdlc classify --workflow ...`" + `.
+2. **SDLC Lifecycle & Gates:** ` + "`sen sdlc status [--report]`" + ` | ` + "`sen sdlc gate [P]`" + ` | ` + "`sen sdlc review ...`" + ` | ` + "`sen sdlc approve --phase P --quote \"...\"`" + ` | ` + "`sen sdlc impact|exception|sync|version`" + `.
+3. **Linked Standards:** ` + "`SEN-STD-CODE-001`" + ` (diff-aware file header, function doc, signature sync, complex block comments) + ` + "`SEN-STD-SEO-001`" + ` (auto-active on ` + "`web`" + ` profile) + ` + "`SEN-STD-CI-001`" + ` (Trust-Once ` + "`main`/`master`" + ` auto-push & ` + "`<= 3`" + ` CI repair rounds).
 
-## 2. Bookend Implementation & Verification Commands
-1. **Orient & Intake:** Run ` + "`sen brief`" + ` at session start; capture user quotes/rules via ` + "`sen intake --quote \"<exact request>\" --req \"<summary>\" [--bugfix] [--security] [--vn-law] [--express]`" + ` (` + "`--rule`" + ` max 20).
-2. **Begin (P4/P5):** Declare requirement/component links & exact file scope:
-   ` + "`sen begin <task_id> --reqs REQ-F-001 --phase P5 --components COMP-01 --files path/a.go,path/a_test.go [--kind feature|bugfix|ui] [--allow-delete] [--express]`" + `
-3. **Verify / Undo / Done:** Verify via direct binaries (` + "`go`" + `, ` + "`pytest`" + `, ` + "`vitest`" + `, ` + "`ffprobe`" + ` — never ` + "`sh -c`" + `/` + "`cmd /C`" + `, ` + "`<= 3`" + ` repair rounds):
-   ` + "`sen verify <task_id> -- <bin> [args...]`" + `, rollback via ` + "`sen undo [task_id]`" + `, inspect via ` + "`sen status [--approve]`" + `, and close via ` + "`sen done`" + `.
+## 2. Bookend Implementation, Verification & Delivery Commands
+1. **Orient & Intake:** Run ` + "`sen brief`" + ` at session start; capture intent via ` + "`sen intake --quote \"<exact>\" --req \"<summary>\" [--bugfix] [--security] [--vn-law] [--express]`" + `.
+2. **Begin:** Declare requirement links & exact file scope: ` + "`sen begin <task_id> --reqs R1 --files path/a.go,path/a_test.go [--phase P5] [--kind feature|bugfix|ui]`" + `.
+3. **Verify / Undo / Done:** ` + "`sen verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]`" + ` (` + "`<= 3`" + ` repair rounds), ` + "`sen undo [task_id]`" + `, ` + "`sen status [--approve] [--rekey-hmac] [--approve-auto-push-main]`" + `, ` + "`sen done [--push] [--allow-main] [--watch-ci]`" + `.
 
-## 3. Non-Negotiable Guardrails & Progressive Companion Routing (0 Idle Tokens)
-- Never edit ` + "`.sen/`" + `, cross into nested subprojects, write code in ` + "`P0..P3`" + `, mutate approved ` + "`P1/P2`" + ` baselines without ` + "`CIA-*`" + `, claim ` + "`PASS`" + ` without ` + "`evidence`" + `, or touch locked tests / raw media (` + "`raw/`" + `, ` + "`master/`" + `, ` + "`footage/`" + `, ` + "`originals/`" + `).
-- Route installed ` + "`.agents/`" + ` companions (` + "`sen init --install-companions`" + `): ` + "`sen-dialectical`" + ` (` + "`MEDIUM/LARGE`" + `), ` + "`systematic-debugging`" + ` (` + "`--bugfix`" + `), ` + "`brainstorming`" + ` + ` + "`writing-plans`" + ` (` + "`LARGE`" + `), ` + "`security-audit`" + ` (` + "`--security`" + `), ` + "`vn-law-check`" + ` (` + "`--vn-law`" + `), ` + "`sen-skill-capture`" + `.
+## 3. Non-Negotiable Guardrails & Progressive Companion Routing
+- Never edit ` + "`.sen/`" + `, cross subprojects, bypass ` + "`--skip-seo`/`--skip-comments`" + ` without human confirmation, stage ` + "`.env`" + `/keys, claim ` + "`PASS`" + ` without evidence, or mutate locked tests / raw media (` + "`raw/`" + `, ` + "`master/`" + `, ` + "`footage/`" + `, ` + "`originals/`" + `).
+- Route installed companions: ` + "`sen-dialectical`" + `, ` + "`systematic-debugging`" + ` (` + "`--bugfix`" + `), ` + "`brainstorming`" + ` + ` + "`writing-plans`" + `, ` + "`security-audit`" + ` (` + "`--security`" + `), ` + "`vn-law-check`" + ` (` + "`--vn-law`" + `), ` + "`sen-skill-capture`" + `.
 `
 
 // RenderAgentsMD trả về nội dung chuẩn của tệp AGENTS.md khi khởi tạo dự án.

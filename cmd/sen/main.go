@@ -1,4 +1,4 @@
-// Package main cung cấp điểm vào CLI của Sen-VN v1.2.0 với đúng 9 lệnh cố định (bao gồm động cơ SSDS v1.0.0).
+// Package main cung cấp điểm vào CLI của Sen-VN v1.4.0 với đúng 9 lệnh cố định (Dual-Mode SSDS v1.1.0, SEO, Comment & Git/CI).
 package main
 
 import (
@@ -27,20 +27,20 @@ func main() {
 	os.Exit(RunInDir(cwd, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// printUsage in bảng hướng dẫn sử dụng đúng 9 lệnh cốt lõi của Sen-VN v1.3.0 + SSDS v1.0.0.
+// printUsage in bảng hướng dẫn sử dụng đúng 9 lệnh cốt lõi của Sen-VN v1.4.0 + SSDS v1.1.0.
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `Sen-VN v1.3.0 — Deterministic AI Coding & SSDS Referee (9 Commands)
+	fmt.Fprintln(w, `Sen-VN v1.4.0 — Deterministic AI Coding, Dual-Mode SSDS & Multi-Standard Referee (9 Commands)
 
 Usage:
-  sen [--project <dir>] init [--with-companions] [--install-companions] [--packs <list|all|csv>] [--install-toolchain <list|auto|go,node,python,ffmpeg>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update]
+  sen [--project <dir>] init [--mode <auto|personal|enterprise>] [--seo <auto|on|off>] [--comments <auto|on|off>] [--with-companions] [--install-companions] [--packs <list|all|csv>] [--install-toolchain <list|auto|go,node,python,ffmpeg>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update]
   sen [--project <dir>] brief [--path <file>] [--hook [event]]
   sen [--project <dir>] intake --quote "<raw>" --req "<summary>" [--bugfix] [--security] [--vn-law] [--express]
   sen [--project <dir>] intake --rule "<text>" [--quote "<raw>"] [--glob "*"] [--replace <id>] [--delete <id>]
   sen [--project <dir>] begin <task_id> --reqs R1,R2 --files f1,f2 [--phase P5] [--components C1,C2] [--kind feature|bugfix|ui] [--allow-delete] [--parallel] [--express] [--title "..."]
-  sen [--project <dir>] verify <task_id> -- <bin> [args...]
+  sen [--project <dir>] verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]
   sen [--project <dir>] undo [task_id]
-  sen [--project <dir>] done [-- <suite_bin> <args...>]
-  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline]
+  sen [--project <dir>] done [--skip-seo] [--skip-comments] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]
+  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--approve-auto-push-main] [--revoke-auto-push-main]
   sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]`)
 }
 

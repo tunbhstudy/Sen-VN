@@ -1,8 +1,8 @@
 {
   "name": "sen-vn",
   "displayName": "Sen VN",
-  "version": "1.3.0",
-  "description": "Deterministic zero-API-key AI coding & SEN-STD-SDLC-001 (SSDS v1.0.0) lifecycle referee: auto-activation, 10-phase write firewall, 27 engineering roles, 6-link traceability, multi-project isolation, independent SSDS versioning, express mode, and raw media guard.",
+  "version": "1.4.0",
+  "description": "Deterministic zero-API-key AI coding & Dual-Mode SSDS v1.1.0 referee: WF_FAST personal mode & 10-phase industrial SDLC, SEN-STD-SEO-001 Web SEO gate, SEN-STD-CODE-001 diff-aware comment gate, SEN-STD-CI-001 Trust-Once Git push & bounded CI auto-fix, multi-project isolation, and raw media guard.",
   "author": {
     "name": "Mr Bòn Bon",
     "url": "https://github.com/developerfs0110"
