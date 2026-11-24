@@ -18,8 +18,9 @@ const (
 	// BaselineTaskID định danh mốc trạng thái nền chuẩn của toàn bộ workspace trong bảng snapshots.
 	BaselineTaskID = "__BASELINE__"
 	// MaxSnapshotBytes giới hạn ngưỡng 10MB để tránh sao chép tệp đa phương tiện dung lượng lớn.
-	MaxSnapshotBytes  = 10 * 1024 * 1024
-	allowDeleteMarker = ".allow_delete"
+	MaxSnapshotBytes     = 10 * 1024 * 1024
+	allowDeleteMarker    = ".allow_delete"
+	allowEditTestsMarker = ".allow_edit_tests"
 )
 
 // ignoredDirs liệt kê tập thống nhất các thư mục hệ thống/build/cache được bỏ qua trên mọi công cụ quét của Sen.
@@ -293,8 +294,13 @@ func BeginTaskSnapshot(st *storage.Store, root, taskID string, scopeFiles []stri
 	return BeginTaskSnapshotWithOpts(st, root, taskID, scopeFiles, false)
 }
 
-// BeginTaskSnapshotWithOpts thiết lập ảnh chụp trước khi sửa mã, từ chối đưa tệp test hoặc tư liệu gốc có sẵn vào --files.
+// BeginTaskSnapshotWithOpts giữ chữ ký tương thích ngược và ủy quyền cho BeginTaskSnapshotWithFlags (mặc định khóa test cũ).
 func BeginTaskSnapshotWithOpts(st *storage.Store, root, taskID string, scopeFiles []string, allowDelete bool) error {
+	return BeginTaskSnapshotWithFlags(st, root, taskID, scopeFiles, allowDelete, false)
+}
+
+// BeginTaskSnapshotWithFlags thiết lập ảnh chụp trước khi sửa mã, luôn khóa raw media và chỉ cho phép sửa test cũ khi người dùng duyệt --allow-edit-tests.
+func BeginTaskSnapshotWithFlags(st *storage.Store, root, taskID string, scopeFiles []string, allowDelete, allowEditTests bool) error {
 	if err := ValidateTaskID(taskID); err != nil {
 		return err
 	}
@@ -311,7 +317,9 @@ func BeginTaskSnapshotWithOpts(st *storage.Store, root, taskID string, scopeFile
 			if IsLockedRawMedia(rel) {
 				return fmt.Errorf("pre-existing raw/master media file %q is locked (immutable) and cannot be modified", rel)
 			}
-			return fmt.Errorf("pre-existing test file %q is locked and cannot be listed in --files", rel)
+			if !allowEditTests {
+				return fmt.Errorf("pre-existing test file %q is locked and cannot be listed in --files (pass --allow-edit-tests with human confirmation)", rel)
+			}
 		}
 	}
 	if baseSnaps, bErr := st.GetSnapshots(BaselineTaskID); bErr == nil && len(baseSnaps) > 0 {
@@ -326,6 +334,11 @@ func BeginTaskSnapshotWithOpts(st *storage.Store, root, taskID string, scopeFile
 	}
 	if allowDelete {
 		if err := os.WriteFile(filepath.Join(snapBaseDir, allowDeleteMarker), []byte("1\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if allowEditTests {
+		if err := os.WriteFile(filepath.Join(snapBaseDir, allowEditTestsMarker), []byte("1\n"), 0o644); err != nil {
 			return err
 		}
 	}
@@ -388,9 +401,13 @@ func collectTaskSnapshots(
 	currentList []storage.Snapshot,
 ) ([]storage.Snapshot, error) {
 	_ = snapBaseDir
+	scopeKeys := make(map[string]bool, len(normScope))
+	for _, rel := range normScope {
+		scopeKeys[PathKey(rel)] = true
+	}
 	var snaps []storage.Snapshot
 	for _, item := range currentList {
-		if !item.IsLockedTest {
+		if !item.IsLockedTest || scopeKeys[PathKey(item.RelPath)] {
 			continue
 		}
 		item.TaskID = taskID

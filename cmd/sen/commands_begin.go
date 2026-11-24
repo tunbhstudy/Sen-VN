@@ -15,14 +15,15 @@ import (
 
 // beginOptions gom nhóm toàn bộ tham số mở task của lệnh sen begin để giữ chữ ký hàm tinh gọn.
 type beginOptions struct {
-	taskID      string
-	reqsCSV     string
-	filesCSV    string
-	kindFlag    string
-	titleFlag   string
-	phaseID     string
-	components  []string
-	allowDelete bool
+	taskID         string
+	reqsCSV        string
+	filesCSV       string
+	kindFlag       string
+	titleFlag      string
+	phaseID        string
+	components     []string
+	allowDelete    bool
+	allowEditTests bool
 }
 
 // cmdBegin mở một task mới với phạm vi tệp tường minh, kiểm tra tường lửa pha SSDS, khóa test/media gốc và sao lưu snapshot.
@@ -45,6 +46,7 @@ func cmdBegin(cwd string, args []string, stdout io.Writer) error {
 	phaseFlag := fs.String("phase", "P5", "SDLC phase ID (default P5)")
 	componentsCSV := fs.String("components", "", "comma-separated architecture component IDs (e.g. AUTH-001,DB-001)")
 	allowDelete := fs.Bool("allow-delete", false, "permit deleting declared existing scope files (LARGE risk)")
+	allowEditTests := fs.Bool("allow-edit-tests", false, "permit editing declared pre-existing test files (requires human force_ask; raw media stays locked)")
 	parallel := fs.Bool("parallel", false, "allow opening alongside other OPEN tasks if scope_files are disjoint")
 	express := fs.Bool("express", false, "toggle autonomous express mode")
 	titleFlag := fs.String("title", "", "task title")
@@ -86,14 +88,15 @@ func cmdBegin(cwd string, args []string, stdout io.Writer) error {
 		phaseID = "P5"
 	}
 	opts := beginOptions{
-		taskID:      taskID,
-		reqsCSV:     *reqsCSV,
-		filesCSV:    *filesCSV,
-		kindFlag:    *kindFlag,
-		titleFlag:   *titleFlag,
-		phaseID:     phaseID,
-		components:  splitCSV(*componentsCSV),
-		allowDelete: *allowDelete,
+		taskID:         taskID,
+		reqsCSV:        *reqsCSV,
+		filesCSV:       *filesCSV,
+		kindFlag:       *kindFlag,
+		titleFlag:      *titleFlag,
+		phaseID:        phaseID,
+		components:     splitCSV(*componentsCSV),
+		allowDelete:    *allowDelete,
+		allowEditTests: *allowEditTests,
 	}
 	return createAndSnapshotTask(st, root, opts, stdout)
 }
@@ -120,10 +123,14 @@ func createAndSnapshotTask(st *storage.Store, root string, opts beginOptions, st
 	} else if kind == "" {
 		kind = "FEATURE"
 	}
-	if err := workspace.BeginTaskSnapshotWithOpts(st, root, opts.taskID, normFiles, opts.allowDelete); err != nil {
+	if err := workspace.BeginTaskSnapshotWithFlags(st, root, opts.taskID, normFiles, opts.allowDelete, opts.allowEditTests); err != nil {
 		return err
 	}
 	risk, reasons := workspace.ComputeRiskWithOpts(normFiles, kind, opts.allowDelete, root)
+	if opts.allowEditTests && risk != "LARGE" {
+		risk = "LARGE"
+		reasons = append(reasons, "human-approved pre-existing test migration (--allow-edit-tests)")
+	}
 	title := strings.TrimSpace(opts.titleFlag)
 	if title == "" {
 		title = fmt.Sprintf("%s (%s)", opts.taskID, strings.Join(reqIDs, ","))

@@ -30,6 +30,15 @@ func TaskAllowsDelete(root, taskID string) bool {
 	return err == nil
 }
 
+// TaskAllowsEditTests kiểm tra xem task hiện tại có được người dùng phê duyệt mở khóa sửa tệp test cũ (--allow-edit-tests) hay không.
+func TaskAllowsEditTests(root, taskID string) bool {
+	if taskID == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, ".sen", "snapshots", taskID, allowEditTestsMarker))
+	return err == nil
+}
+
 // CheckIntegrity đảm bảo không có tệp test/raw bị khóa nào bị sửa đổi và không có tệp ngoài phạm vi bị thêm/sửa/xóa lén.
 func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string) error {
 	if taskID != "" {
@@ -63,7 +72,7 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 		return err
 	}
 
-	if err := verifyLockedTestsUntouched(st, taskID, currentByKey); err != nil {
+	if err := verifyLockedTestsUntouched(st, root, taskID, allowedKeys, currentByKey); err != nil {
 		return err
 	}
 
@@ -93,8 +102,9 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 	return nil
 }
 
-// verifyLockedTestsUntouched kiểm tra toàn bộ tệp kiểm thử và tư liệu gốc bị khóa trong cả __BASELINE__ và snapshot của task.
-func verifyLockedTestsUntouched(st *storage.Store, taskID string, currentByKey map[string]storage.Snapshot) error {
+// verifyLockedTestsUntouched kiểm tra toàn bộ tệp kiểm thử và tư liệu gốc bị khóa (chỉ miễn các tệp test nằm trong phạm vi khi task có --allow-edit-tests).
+func verifyLockedTestsUntouched(st *storage.Store, root, taskID string, allowedKeys map[string]bool, currentByKey map[string]storage.Snapshot) error {
+	allowEditTests := TaskAllowsEditTests(root, taskID)
 	checkIDs := []string{BaselineTaskID}
 	if taskID != "" {
 		checkIDs = append(checkIDs, taskID)
@@ -108,7 +118,11 @@ func verifyLockedTestsUntouched(st *storage.Store, taskID string, currentByKey m
 			if !sn.IsLockedTest || !sn.ExistedBefore {
 				continue
 			}
-			cur, exists := currentByKey[PathKey(sn.RelPath)]
+			key := PathKey(sn.RelPath)
+			if allowEditTests && !IsLockedRawMedia(sn.RelPath) && allowedKeys[key] {
+				continue
+			}
+			cur, exists := currentByKey[key]
 			if !exists {
 				if IsLockedRawMedia(sn.RelPath) {
 					return fmt.Errorf("locked raw/master media file deleted: %s", sn.RelPath)

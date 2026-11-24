@@ -36,7 +36,7 @@ Usage:
   sen [--project <dir>] brief [--path <file>] [--hook [event]]
   sen [--project <dir>] intake --quote "<raw>" --req "<summary>" [--bugfix] [--security] [--vn-law] [--express]
   sen [--project <dir>] intake --rule "<text>" [--quote "<raw>"] [--glob "*"] [--replace <id>] [--delete <id>]
-  sen [--project <dir>] begin <task_id> --reqs R1,R2 --files f1,f2 [--phase P5] [--components C1,C2] [--kind feature|bugfix|ui] [--allow-delete] [--parallel] [--express] [--title "..."]
+  sen [--project <dir>] begin <task_id> --reqs R1,R2 --files f1,f2 [--phase P5] [--components C1,C2] [--kind feature|bugfix|ui] [--allow-delete] [--allow-edit-tests] [--parallel] [--express] [--title "..."]
   sen [--project <dir>] verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]
   sen [--project <dir>] undo [task_id]
   sen [--project <dir>] done [--skip-seo] [--skip-comments] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]

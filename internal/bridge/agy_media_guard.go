@@ -146,11 +146,10 @@ func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args ma
 			"reason":   ".sen/config.json integrity hash mismatch (tampering detected); restore valid config via `sen init`.",
 		})
 	}
-	if lockedReason := checkLockedAssetReason(st, rel); lockedReason != "" {
+	openTask := findOpenTask(st)
+	if lockedReason := checkLockedAssetReason(st, root, rel, openTask); lockedReason != "" {
 		return writeJSON(stdout, map[string]any{"decision": "deny", "reason": lockedReason})
 	}
-
-	openTask := findOpenTask(st)
 	proj, _ := st.GetSSDSProject()
 	workflowTier := ""
 	if proj != nil {
@@ -218,6 +217,9 @@ func decideRiskOrExpressApproval(root, rel, toolName string, openTask *storage.T
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 
+	if workspace.TaskAllowsEditTests(root, openTask.ID) && workspace.IsTestFile(rel) && !hasDelete && !isCrit {
+		return writeJSON(stdout, map[string]any{"decision": "allow"})
+	}
 	if strings.EqualFold(openTask.RiskAuto, "LARGE") || strings.EqualFold(openTask.RiskAuto, "HIGH") {
 		return writeJSON(stdout, map[string]any{
 			"decision": "force_ask",
@@ -233,9 +235,13 @@ func decideRiskOrExpressApproval(root, rel, toolName string, openTask *storage.T
 	return writeJSON(stdout, map[string]any{"decision": "allow"})
 }
 
-// checkLockedAssetReason trả về thông báo chặn nếu tệp là bài kiểm thử hoặc tư liệu gốc đã khóa trong sổ cái.
-func checkLockedAssetReason(st *storage.Store, rel string) string {
+// checkLockedAssetReason trả về thông báo chặn nếu tệp là bài kiểm thử hoặc tư liệu gốc đã khóa (trừ tệp test đã được người dùng mở bằng --allow-edit-tests).
+func checkLockedAssetReason(st *storage.Store, root, rel string, openTask *storage.Task) string {
 	if !workspace.IsLockedAsset(rel) {
+		return ""
+	}
+	if !workspace.IsLockedRawMedia(rel) && openTask != nil &&
+		workspace.TaskAllowsEditTests(root, openTask.ID) && isFileInTaskScope(root, rel, openTask.ScopeFiles) {
 		return ""
 	}
 	targetKey := workspace.PathKey(rel)

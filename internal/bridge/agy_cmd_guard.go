@@ -108,6 +108,10 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 					clean == "--allow-main" || clean == "-allow-main" {
 					return true, "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."
 				}
+				if clean == "--allow-edit-tests" || clean == "-allow-edit-tests" ||
+					strings.HasPrefix(clean, "--allow-edit-tests=") || strings.HasPrefix(clean, "-allow-edit-tests=") {
+					return true, "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."
+				}
 				if clean == "--install-toolchain" || clean == "-install-toolchain" {
 					nextVal := ""
 					if j+1 < len(rest) {
