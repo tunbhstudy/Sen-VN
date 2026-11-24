@@ -1,0 +1,14 @@
+{
+  "standard_id": "SEN-STD-CI-001",
+  "version": "1.0.0",
+  "title": "Sen Trust-Once Git Push & Bounded Auto-Fix CI Standard",
+  "max_ci_repair_rounds": 3,
+  "protected_branches": ["main", "master"],
+  "forbidden_stage_patterns": [".env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ed25519"],
+  "rules": [
+    {"id": "CI-GIT-01", "severity": "REQUIRED", "summary": "Only stage verified task scope_files and Sen state docs; never run blanket git add -A or stage secrets"},
+    {"id": "CI-GIT-02", "severity": "REQUIRED", "summary": "Main/master auto-push requires one-time human Trust-Once approval pinned by OS-level HMAC + remote URL + branch"},
+    {"id": "CI-GIT-03", "severity": "REQUIRED", "summary": "Force pushes are forbidden in automated flows; remote URL drift or WF_CRITICAL revokes auto-push"},
+    {"id": "CI-WATCH-01", "severity": "REQUIRED", "summary": "Watch GitHub Actions via direct gh binary with redacted logs and bounded <= 3 CI auto-fix quarantine rounds"}
+  ]
+}

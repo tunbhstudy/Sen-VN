@@ -22,12 +22,12 @@ var (
 	reGenericPass  = regexp.MustCompile(`(?i)(\d+)\s+passed`)
 )
 
-// DefaultAllowedBinaries trả về danh sách trắng các trình kiểm thử, kiểm định media, tài liệu và biên dịch an toàn mặc định.
+// DefaultAllowedBinaries trả về danh sách trắng các trình kiểm thử, kiểm định media, tài liệu, biên dịch và Git/CI an toàn mặc định.
 func DefaultAllowedBinaries() []string {
 	return []string{
 		"go", "pytest", "jest", "vitest", "npm", "npx",
 		"pnpm", "tsc", "cargo", "dotnet", "ffprobe", "magick",
-		"markdownlint", "pandoc",
+		"markdownlint", "pandoc", "git", "gh",
 	}
 }
 

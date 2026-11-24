@@ -12,9 +12,20 @@ import (
 	"time"
 
 	"github.com/developerfs0110/Sen-VN/internal/redact"
+	"github.com/developerfs0110/Sen-VN/internal/standards/comment"
+	"github.com/developerfs0110/Sen-VN/internal/standards/seo"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
+
+// VerifyOptions cấu hình các tiêu chuẩn kiểm định tự động (SEO Web và Comment mã nguồn) chạy kèm trong sen verify.
+type VerifyOptions struct {
+	DomainProfile   string
+	SEOStandard     string
+	CommentStandard string
+	SkipSEO         bool
+	SkipComments    bool
+}
 
 // maxStoredOutputBytes giới hạn dung lượng đầu ra lưu trong SQLite ở mức 64KB để giữ tệp state.db gọn nhẹ.
 const maxStoredOutputBytes = 64 * 1024
@@ -89,7 +100,7 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 	}, nil
 }
 
-// RunTaskVerification kiểm tra ngưỡng Quarantine <= 3 vòng, tính toàn vẹn trước & sau khi chạy lệnh và ghi chuỗi evidence.
+// RunTaskVerification giữ chữ ký tương thích ngược và ủy quyền cho RunTaskVerificationWithOpts (tắt cổng SEO/Comment nếu gọi trực tiếp không truyền opts).
 func RunTaskVerification(
 	ctx context.Context,
 	st *storage.Store,
@@ -97,6 +108,21 @@ func RunTaskVerification(
 	allowedBins []string,
 	cmdArgs []string,
 	timeout time.Duration,
+) (*storage.Evidence, error) {
+	return RunTaskVerificationWithOpts(ctx, st, root, taskID, allowedBins, cmdArgs, timeout, VerifyOptions{
+		SEOStandard: "off", CommentStandard: "off",
+	})
+}
+
+// RunTaskVerificationWithOpts kiểm tra Quarantine <= 3 vòng, tính toàn vẹn, chạy binary kiểm thử, kiểm định Comment/SEO và ghi chuỗi evidence.
+func RunTaskVerificationWithOpts(
+	ctx context.Context,
+	st *storage.Store,
+	root, taskID string,
+	allowedBins []string,
+	cmdArgs []string,
+	timeout time.Duration,
+	opts VerifyOptions,
 ) (*storage.Evidence, error) {
 	if err := workspace.ValidateTaskID(taskID); err != nil {
 		return nil, err
@@ -132,16 +158,48 @@ func RunTaskVerification(
 	if err := workspace.CheckIntegrity(st, root, taskID, task.ScopeFiles); err != nil {
 		return nil, err
 	}
-	return finalizeTaskVerification(st, root, task, failedBefore, res)
+	return finalizeTaskVerification(st, root, task, failedBefore, res, opts)
 }
 
-// finalizeTaskVerification áp dụng chính sách BUGFIX, gắn nhãn [QUARANTINE 3/3] ở lần lỗi thứ 3 hoặc nâng mốc __BASELINE__ khi đạt.
+// shouldRunCommentStandard quyết định có kích hoạt kiểm định SEN-STD-CODE-001 hay không theo cấu hình và chuyên ngành dự án.
+func shouldRunCommentStandard(profile, setting string, skip bool) bool {
+	if skip {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(setting)) {
+	case "off":
+		return false
+	case "on":
+		return true
+	default:
+		p := strings.ToLower(strings.TrimSpace(profile))
+		return p == "" || p == "code" || p == "web"
+	}
+}
+
+// shouldRunSEOStandard quyết định có kích hoạt kiểm định SEN-STD-SEO-001 hay không theo cấu hình và chuyên ngành dự án.
+func shouldRunSEOStandard(profile, setting string, skip bool) bool {
+	if skip {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(setting)) {
+	case "off":
+		return false
+	case "on":
+		return true
+	default:
+		return strings.EqualFold(strings.TrimSpace(profile), "web")
+	}
+}
+
+// finalizeTaskVerification áp dụng chính sách BUGFIX, kiểm định SEN-STD-CODE-001/SEN-STD-SEO-001, gắn nhãn [QUARANTINE 3/3] hoặc nâng __BASELINE__.
 func finalizeTaskVerification(
 	st *storage.Store,
 	root string,
 	task *storage.Task,
 	failedBefore int,
 	res *execResult,
+	opts VerifyOptions,
 ) (*storage.Evidence, error) {
 	policyErr := res.zeroTestErr
 	if policyErr == nil && taskRequiresTestStrength(st, task) && (res.strength != "TEST" || res.testsRan <= 0) {
@@ -149,8 +207,50 @@ func finalizeTaskVerification(
 			task.ID, res.strength, res.testsRan)
 	}
 
+	// Chạy kiểm định Comment (diff-aware) và SEO Web ngay sau khi lệnh kiểm thử thoát mã 0 để cộng vào trần Quarantine 3/3 nếu vi phạm.
+	var auditMarkers []string
+	if policyErr == nil && res.rawExitCode == 0 && res.execErr == nil {
+		resolvedProf := workspace.ResolveDomainProfile(root, opts.DomainProfile)
+		if shouldRunCommentStandard(resolvedProf, opts.CommentStandard, opts.SkipComments) {
+			cmtRep, cErr := comment.AuditScopeFiles(st, root, task.ID, task.ScopeFiles)
+			if cErr != nil {
+				policyErr = fmt.Errorf("SEN-STD-CODE-001 audit error: %w", cErr)
+			} else if !cmtRep.Passed {
+				var lines []string
+				for _, f := range cmtRep.Findings {
+					lines = append(lines, fmt.Sprintf("[%s] %s:%d (%s) — %s", f.RuleID, f.File, f.Line, f.Symbol, f.Message))
+				}
+				policyErr = fmt.Errorf("SEN-STD-CODE-001 comment violation (%d): %s", len(cmtRep.Findings), strings.Join(lines, "; "))
+			} else {
+				auditMarkers = append(auditMarkers, "[comment_audit=PASS]")
+			}
+		} else if opts.SkipComments {
+			auditMarkers = append(auditMarkers, "[comment_audit=SKIPPED]")
+		}
+
+		if policyErr == nil && shouldRunSEOStandard(resolvedProf, opts.SEOStandard, opts.SkipSEO) {
+			seoRep, sErr := seo.AuditProject(root, task.ScopeFiles, false)
+			if sErr != nil {
+				policyErr = fmt.Errorf("SEN-STD-SEO-001 audit error: %w", sErr)
+			} else if !seoRep.Passed {
+				var lines []string
+				for _, f := range seoRep.RequiredFails {
+					lines = append(lines, fmt.Sprintf("[%s] %s:%d — %s", f.RuleID, f.File, f.Line, f.Message))
+				}
+				policyErr = fmt.Errorf("SEN-STD-SEO-001 SEO violation (%d): %s", len(seoRep.RequiredFails), strings.Join(lines, "; "))
+			} else {
+				auditMarkers = append(auditMarkers, "[seo_audit=PASS]")
+			}
+		} else if opts.SkipSEO {
+			auditMarkers = append(auditMarkers, "[seo_audit=SKIPPED]")
+		}
+	}
+
 	storedExit := res.rawExitCode
 	storedOut := res.redactedOutput
+	if len(auditMarkers) > 0 {
+		storedOut = storedOut + "\n" + strings.Join(auditMarkers, " ")
+	}
 	if storedExit == 0 && policyErr != nil {
 		storedExit = 1
 		tag := policyErr.Error()
