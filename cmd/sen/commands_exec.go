@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"github.com/developerfs0110/Sen-VN/internal/bridge"
+	"github.com/developerfs0110/Sen-VN/internal/ssds"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/verify"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// cmdVerify kiểm tra tính toàn vẹn phạm vi tệp, giới hạn <= 3 vòng sửa lỗi, chạy binary kiểm thử và ghi bằng chứng băm nối chuỗi.
+// cmdVerify kiểm tra tính toàn vẹn phạm vi tệp, giới hạn <= 3 vòng sửa lỗi, chạy binary kiểm thử, kiểm định Comment/SEO và ghi bằng chứng.
 func cmdVerify(cwd string, args []string, stdout io.Writer) error {
 	root := resolveProjectRoot(cwd)
 	st, err := openExistingStore(root)
@@ -26,10 +27,18 @@ func cmdVerify(cwd string, args []string, stdout io.Writer) error {
 	defer st.Close()
 
 	before, cmdArgs := splitDoubleDash(args)
-	if len(before) == 0 || strings.TrimSpace(before[0]) == "" {
-		return errors.New("usage: sen verify <task_id> -- <bin> [args...]")
+	reordered := reorderFlagsFirst(before, nil)
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	skipSEO := fs.Bool("skip-seo", false, "bypass SEN-STD-SEO-001 web SEO checks for this verify run (requires human force_ask)")
+	skipComments := fs.Bool("skip-comments", false, "bypass SEN-STD-CODE-001 comment checks for this verify run (requires human force_ask)")
+	if err := fs.Parse(reordered); err != nil {
+		return err
 	}
-	taskID := strings.TrimSpace(before[0])
+	if len(fs.Args()) == 0 || strings.TrimSpace(fs.Args()[0]) == "" {
+		return errors.New("usage: sen verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]")
+	}
+	taskID := strings.TrimSpace(fs.Args()[0])
 	if err := workspace.ValidateTaskID(taskID); err != nil {
 		return err
 	}
@@ -37,8 +46,15 @@ func cmdVerify(cwd string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ev, err := verify.RunTaskVerification(
-		context.Background(), st, root, taskID, cfg.AllowedBinaries, cmdArgs, time.Duration(cfg.TimeoutSeconds)*time.Second,
+	vOpts := verify.VerifyOptions{
+		DomainProfile:   workspace.ResolveDomainProfile(root, cfg.DomainProfile),
+		SEOStandard:     cfg.SEOStandard,
+		CommentStandard: cfg.CommentStandard,
+		SkipSEO:         *skipSEO,
+		SkipComments:    *skipComments,
+	}
+	ev, err := verify.RunTaskVerificationWithOpts(
+		context.Background(), st, root, taskID, cfg.AllowedBinaries, cmdArgs, time.Duration(cfg.TimeoutSeconds)*time.Second, vOpts,
 	)
 	if err != nil {
 		return err
@@ -86,7 +102,7 @@ func cmdUndo(cwd string, args []string, stdout io.Writer) error {
 	return nil
 }
 
-// cmdDone thực thi cổng nghiệm thu 5 bước đa chuyên ngành và xuất báo cáo bàn giao .sen/delivery-report.md nâng cao.
+// cmdDone thực thi cổng nghiệm thu đa chuyên ngành, SEO/Comment, tùy chọn auto-push Git Trust-Once và vòng theo dõi CI giới hạn.
 func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	root := resolveProjectRoot(cwd)
 	st, err := openExistingStore(root)
@@ -95,7 +111,21 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	}
 	defer st.Close()
 
-	_, suiteArgs := splitDoubleDash(args)
+	before, suiteArgs := splitDoubleDash(args)
+	reordered := reorderFlagsFirst(before, map[string]bool{"commit-msg": true, "max-ci-rounds": true})
+	fs := flag.NewFlagSet("done", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	skipSEO := fs.Bool("skip-seo", false, "bypass SEN-STD-SEO-001 gate (requires human force_ask)")
+	skipComments := fs.Bool("skip-comments", false, "bypass SEN-STD-CODE-001 gate (requires human force_ask)")
+	pushFlag := fs.Bool("push", false, "stage verified scope files, commit, and push to origin")
+	allowMain := fs.Bool("allow-main", false, "grant Trust-Once auto-push approval for main/master on this project (requires human force_ask)")
+	watchCI := fs.Bool("watch-ci", false, "watch GitHub Actions CI run after push with <= 3 bounded repair rounds")
+	commitMsg := fs.String("commit-msg", "", "explicit git commit message when using --push")
+	maxCIRounds := fs.Int("max-ci-rounds", 0, "override max bounded CI repair rounds (default 3)")
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
@@ -103,11 +133,22 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	if len(suiteArgs) == 0 {
 		suiteArgs = cfg.ProjectVerifyCmd
 	}
+	doPush := *pushFlag || cfg.GitAutoPush
+	doWatchCI := *watchCI || (doPush && cfg.GitWatchCI)
+	if *maxCIRounds > 0 {
+		cfg.MaxCIRepairRounds = *maxCIRounds
+	}
+
 	opts := verify.DoneOptions{
-		Version:       workspace.CurrentVersion,
-		DomainProfile: workspace.ResolveDomainProfile(root, cfg.DomainProfile),
-		ExpressMode:   cfg.ExpressMode,
-		Companions:    bridge.DetectCompanions(root).FormatCompact(),
+		Version:         workspace.CurrentVersion,
+		DomainProfile:   workspace.ResolveDomainProfile(root, cfg.DomainProfile),
+		ExpressMode:     cfg.ExpressMode,
+		Companions:      bridge.DetectCompanions(root).FormatCompact(),
+		SEOStandard:     cfg.SEOStandard,
+		CommentStandard: cfg.CommentStandard,
+		SkipSEO:         *skipSEO,
+		SkipComments:    *skipComments,
+		DeferFastP6:     doPush && doWatchCI,
 	}
 	report, err := verify.EvaluateDoneGateWithOpts(
 		context.Background(), st, root, cfg.AllowedBinaries, suiteArgs, time.Duration(cfg.TimeoutSeconds)*time.Second, opts,
@@ -116,6 +157,36 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "SEN DONE — 100%% Requirements Verified\n\n%s", report.TableText)
+
+	if doPush {
+		wfTier := ""
+		if proj, _ := st.GetSSDSProject(); proj != nil {
+			wfTier = proj.WorkflowTier
+		}
+		headSHA, branch, pErr := verify.StageCommitAndPush(context.Background(), st, root, cfg, verify.GitPushOptions{
+			AllowMain:    *allowMain,
+			CommitMsg:    *commitMsg,
+			WorkflowTier: wfTier,
+		})
+		if pErr != nil {
+			return pErr
+		}
+		fmt.Fprintf(stdout, "\n[GIT PUSH] origin/%s @ %s\n", branch, workspace.ShortHash(headSHA))
+
+		if doWatchCI {
+			ciRes, ciErr := verify.WatchAndVerifyCI(context.Background(), st, root, cfg, headSHA)
+			if ciErr != nil {
+				return ciErr
+			}
+			fmt.Fprintf(stdout, "[CI %s] %s\n", ciRes.Status, ciRes.Summary)
+			if proj, _ := st.GetSSDSProject(); proj != nil && strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+				if err := ssds.CompleteFastDonePhases(st, root, true); err != nil {
+					return err
+				}
+				_ = ssds.SyncProjectStateFiles(st, root)
+			}
+		}
+	}
 	return nil
 }
 
@@ -135,6 +206,8 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	gcFlag := fs.Bool("gc", false, "garbage-collect closed task snapshots and orphaned .sen/objects")
 	syncBaseline := fs.Bool("sync-baseline", false, "re-capture __BASELINE__ after external git pull/rebase (requires 0 OPEN tasks)")
 	rekeyHMAC := fs.Bool("rekey-hmac", false, "re-sign .sen/config.hmac and .sen/ledger.hmac after verifying SHA-256 and SQLite chain integrity")
+	approveAutoPushMain := fs.Bool("approve-auto-push-main", false, "grant Trust-Once auto-push approval for main/master on this project (requires human force_ask)")
+	revokeAutoPushMain := fs.Bool("revoke-auto-push-main", false, "revoke Trust-Once auto-push approval for main/master on this project")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -143,6 +216,19 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(stdout, "Re-signed .sen/config.hmac and .sen/ledger.hmac cleanly.")
+	}
+	if *approveAutoPushMain {
+		remoteURL, branch, aErr := verify.ApproveAutoPushMain(context.Background(), root)
+		if aErr != nil {
+			return aErr
+		}
+		fmt.Fprintf(stdout, "Approved Trust-Once auto-push to %s on remote %s (HMAC signed).\n", branch, remoteURL)
+	}
+	if *revokeAutoPushMain {
+		if rErr := verify.RevokeAutoPushMain(root); rErr != nil {
+			return rErr
+		}
+		fmt.Fprintln(stdout, "Revoked Trust-Once auto-push permission for main/master.")
 	}
 	if err := applyExpressFlagIfVisited(root, fs, *express); err != nil {
 		return err
@@ -202,6 +288,12 @@ func approveAndUnlockQuarantine(st *storage.Store, root string, stdout io.Writer
 			}
 			fmt.Fprintf(stdout, "Unlocked repair loop for task %s (previous failed verifies=%d)\n", t.ID, failed)
 		}
+	}
+	if ciFailed, _ := workspace.ActiveFailedVerifyCount(st, root, verify.CIGateTaskID); ciFailed > 0 {
+		if err := workspace.WriteQuarantineReset(st, root, verify.CIGateTaskID); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Unlocked CI auto-fix loop (previous failed CI runs=%d)\n", ciFailed)
 	}
 	return nil
 }

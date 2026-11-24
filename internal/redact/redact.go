@@ -63,6 +63,17 @@ var (
 
 // FilterEnv loại bỏ các biến môi trường chứa từ khóa nhạy cảm trước khi khởi chạy tiến trình kiểm thử con.
 func FilterEnv(env []string) []string {
+	return FilterEnvWithExtraAllow(env, nil)
+}
+
+// FilterEnvWithExtraAllow lọc biến môi trường nhạy cảm nhưng cho phép giữ lại danh sách khóa chỉ định hẹp (ví dụ GH_TOKEN riêng cho gh CLI).
+func FilterEnvWithExtraAllow(env []string, extraAllowed []string) []string {
+	extraMap := make(map[string]bool, len(extraAllowed))
+	for _, k := range extraAllowed {
+		if uk := strings.ToUpper(strings.TrimSpace(k)); uk != "" {
+			extraMap[uk] = true
+		}
+	}
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
 		idx := strings.IndexByte(entry, '=')
@@ -70,7 +81,7 @@ func FilterEnv(env []string) []string {
 			continue
 		}
 		upperKey := strings.ToUpper(strings.TrimSpace(entry[:idx]))
-		if safeEnvAllowlist[upperKey] {
+		if safeEnvAllowlist[upperKey] || extraMap[upperKey] {
 			out = append(out, entry)
 			continue
 		}
