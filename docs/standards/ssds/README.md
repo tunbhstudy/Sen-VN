@@ -8,7 +8,8 @@ Thư mục lưu trữ văn bản pháp quy chính thức của tiêu chuẩn **S
 
 | Phiên bản | Tệp Văn Bản Chính Thức | Ngày Cập Nhật | Chữ Ký Toàn Vẹn SHA-256 | Trạng Thái Trong Sen Core |
 |:---:|:---|:---:|:---:|:---:|
-| **v1.0.0** | [`SEN_SOFTWARE_DEVELOPMENT_STANDARD_v1.0.0.docx`](SEN_SOFTWARE_DEVELOPMENT_STANDARD_v1.0.0.docx) | 2026-11-11 | `B728AE78A5DC3B8D39EBD833B0DA05FB044F40D605206BB38652EF929291EA03` | **Đã Tích Hợp (Active)** |
+| **v1.1.0** | [`internal/ssds/versions/v1.1.0/standard.md`](../../../internal/ssds/versions/v1.1.0/standard.md) | 2026-11-24 | `A3B5A0DA1EED808216F5280E1A8167DE11788CC3D4CC8131E0AB6FC3D3FEF7CF` | **Đã Tích Hợp (Latest Default — Dual-Mode `WF_FAST`)** |
+| **v1.0.0** | [`SEN_SOFTWARE_DEVELOPMENT_STANDARD_v1.0.0.docx`](SEN_SOFTWARE_DEVELOPMENT_STANDARD_v1.0.0.docx) | 2026-11-11 | `B728AE78A5DC3B8D39EBD833B0DA05FB044F40D605206BB38652EF929291EA03` | **Đã Tích Hợp (Immutable Legacy Baseline)** |
 
 ---
 
