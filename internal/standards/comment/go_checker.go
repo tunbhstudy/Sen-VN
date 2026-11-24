@@ -134,7 +134,7 @@ func formatNodeCompact(fset *token.FileSet, node any) string {
 	return strings.Join(strings.Fields(buf.String()), " ")
 }
 
-// computeGoBodyNesting đo độ sâu lồng khối điều khiển tối đa (if/for/range/switch/select) bên trong thân hàm Go.
+// computeGoBodyNesting đo độ sâu lồng khối điều khiển tối đa (if/for/range/switch/select) bên trong thân hàm Go (không cộng dồn chuỗi else-if ngang cấp).
 func computeGoBodyNesting(body *ast.BlockStmt) int {
 	maxDepth := 0
 	var walk func(n ast.Node, depth int)
@@ -142,9 +142,19 @@ func computeGoBodyNesting(body *ast.BlockStmt) int {
 		if n == nil {
 			return
 		}
+		// Tăng độ sâu khi bước vào khối điều khiển mới, nhưng giữ nguyên depth cho nhánh else-if ngang hàng.
 		nextDepth := depth
-		switch n.(type) {
-		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		var elseIfChild *ast.IfStmt
+		switch stmt := n.(type) {
+		case *ast.IfStmt:
+			nextDepth++
+			if nextDepth > maxDepth {
+				maxDepth = nextDepth
+			}
+			if nestedIf, ok := stmt.Else.(*ast.IfStmt); ok {
+				elseIfChild = nestedIf
+			}
+		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 			nextDepth++
 			if nextDepth > maxDepth {
 				maxDepth = nextDepth
@@ -153,6 +163,10 @@ func computeGoBodyNesting(body *ast.BlockStmt) int {
 		ast.Inspect(n, func(child ast.Node) bool {
 			if child == nil || child == n {
 				return true
+			}
+			if elseIfChild != nil && child == elseIfChild {
+				walk(child, depth)
+				return false
 			}
 			switch child.(type) {
 			case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:

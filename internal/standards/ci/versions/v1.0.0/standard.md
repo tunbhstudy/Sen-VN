@@ -16,5 +16,5 @@
 
 ## 3. Bounded Auto-Fix CI Watch (`CI-WATCH-01`)
 - Executes `gh run list`, `gh run watch`, and `gh run view --log-failed` directly via `exec.CommandContext` (passing through `GH_TOKEN`/`GITHUB_TOKEN`/`GH_HOST` solely to `gh` while scrubbing 100% of output via `redact.ScrubText`).
-- Records `CI_PASS` / `CI_FAIL` into the hash-chained `evidence` ledger (`task_id="__CI__"`).
+- Records `CI_PASS` / `CI_FAIL` into the hash-chained `evidence` ledger (`task_id="SEN-CI"`).
 - Caps consecutive CI repair attempts at `3` (`[CI AUTO-FIX ROUND X/3]`); round `3/3` enters `[CI QUARANTINE 3/3]` until unlocked by human via `sen status --approve`.

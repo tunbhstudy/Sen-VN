@@ -82,6 +82,7 @@ func isAllowedHarnessArtifactPath(rawPath string) bool {
 	if strings.Contains(slashLower, "/.sen/") || strings.HasSuffix(slashLower, "/.sen") {
 		return false
 	}
+	// Đối chiếu đường dẫn đích với từng gốc brain/ hợp lệ (cùng ổ đĩa trên Windows) và chặn mọi chặng symlink/junction.
 	allowedRoots := []string{
 		filepath.Clean(filepath.Join(home, ".gemini", "antigravity", "brain")),
 		filepath.Clean(filepath.Join(home, ".gemini", "antigravity-cli", "brain")),
@@ -98,6 +99,36 @@ func isAllowedHarnessArtifactPath(rawPath string) bool {
 		}
 		relSlash := filepath.ToSlash(rel)
 		if relSlash != "." && relSlash != ".." && !strings.HasPrefix(relSlash, "../") {
+			if hasSymlinkOrJunctionInPath(base, relSlash) {
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// hasSymlinkOrJunctionInPath kiểm tra từng chặng con bên dưới gốc artifact bằng os.Lstat để chặn thoát ra ngoài qua symlink/junction.
+func hasSymlinkOrJunctionInPath(base, relSlash string) bool {
+	if info, err := os.Lstat(base); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeIrregular != 0 {
+			return true
+		}
+	}
+	cur := base
+	for _, part := range strings.Split(relSlash, "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeIrregular != 0 {
 			return true
 		}
 	}
@@ -406,4 +437,3 @@ func inspectMagickSegment(args []string) string {
 	}
 	return ""
 }
-

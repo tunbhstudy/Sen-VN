@@ -2,10 +2,12 @@
 package ssds
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -115,9 +117,12 @@ func hasEnterpriseRepoMarkers(root string) bool {
 			}
 		}
 	}
+	// Đếm nhanh số tác giả Git với giới hạn timeout 3 giây để tránh treo hook PreInvocation trên kho lớn.
 	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 		if gitBin, gErr := exec.LookPath("git"); gErr == nil {
-			cmd := exec.Command(gitBin, "shortlog", "-sn", "--all")
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, gitBin, "shortlog", "-sn", "--all")
 			cmd.Dir = root
 			if out, rErr := cmd.Output(); rErr == nil {
 				authors := 0

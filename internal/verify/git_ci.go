@@ -70,7 +70,7 @@ func WatchAndVerifyCIWithRunner(
 	runner GHCommandRunner,
 ) (*CIResult, error) {
 	maxRounds := cfg.MaxCIRepairRounds
-	if maxRounds <= 0 {
+	if maxRounds <= 0 || maxRounds > workspace.MaxRepairRounds {
 		maxRounds = workspace.MaxRepairRounds
 	}
 	// Bỏ qua sạch nếu kho mã không có bất kỳ tệp workflow GitHub Actions nào.
@@ -88,12 +88,12 @@ func WatchAndVerifyCIWithRunner(
 	}
 	if failedBefore >= maxRounds {
 		return &CIResult{
-				Status: "FAIL", Round: failedBefore, MaxRounds: maxRounds,
-				Summary: fmt.Sprintf("[CI QUARANTINE %d/%d] blocked until human approval", failedBefore, maxRounds),
-			}, fmt.Errorf(
-				"[CI QUARANTINE %d/%d] bounded CI repair loop exceeded; inspect GitHub Actions failure and run `sen status --approve` to unlock",
-				failedBefore, maxRounds,
-			)
+			Status: "FAIL", Round: failedBefore, MaxRounds: maxRounds,
+			Summary: fmt.Sprintf("[CI QUARANTINE %d/%d] blocked until human approval", failedBefore, maxRounds),
+		}, fmt.Errorf(
+			"[CI QUARANTINE %d/%d] bounded CI repair loop exceeded; inspect GitHub Actions failure and run `sen status --approve` to unlock",
+			failedBefore, maxRounds,
+		)
 	}
 
 	// 2. Dò tìm workflow run tương ứng với commit headSHA (chờ tối đa 60 giây với runner thật).
@@ -104,26 +104,42 @@ func WatchAndVerifyCIWithRunner(
 	if len(runs) == 0 {
 		return &CIResult{Status: "SKIPPED", Summary: "no GitHub Actions workflow triggered for commit " + headSHA, MaxRounds: maxRounds}, nil
 	}
-	target := runs[0]
-	runID := strconv.FormatInt(target.DatabaseID, 10)
-
-	// 3. Theo dõi trực tiếp tiến trình chạy CI qua `gh run watch <id> --exit-status` (timeout 10 phút).
-	watchOut, watchCode, watchErr := runner(ctx, root, 10*time.Minute, "run", "watch", runID, "--exit-status")
-	if watchCode == 0 && watchErr == nil && !strings.EqualFold(target.Conclusion, "failure") {
-		scrubbed := redact.ScrubText(fmt.Sprintf("CI_PASS run=%s url=%s\n%s", runID, target.URL, watchOut))
-		appendCIEvidence(st, root, fmt.Sprintf("gh run watch %s --exit-status", runID), 0, scrubbed)
+	// 3. Theo dõi toàn bộ các workflow run gắn với commit headSHA (chỉ PASS khi tất cả đều thành công).
+	var passedIDs []string
+	var firstURL string
+	var failedRun *ghRunItem
+	var failedWatchOut string
+	for i := range runs {
+		target := runs[i]
+		if firstURL == "" {
+			firstURL = target.URL
+		}
+		runID := strconv.FormatInt(target.DatabaseID, 10)
+		watchOut, watchCode, watchErr := runner(ctx, root, 10*time.Minute, "run", "watch", runID, "--exit-status")
+		if watchCode != 0 || watchErr != nil || isFailedCIConclusion(target.Conclusion) {
+			failedRun = &target
+			failedWatchOut = watchOut
+			break
+		}
+		passedIDs = append(passedIDs, runID)
+	}
+	if failedRun == nil {
+		joinedIDs := strings.Join(passedIDs, ",")
+		scrubbed := redact.ScrubText(fmt.Sprintf("CI_PASS runs=%s url=%s", joinedIDs, firstURL))
+		appendCIEvidence(st, root, fmt.Sprintf("gh run watch %s --exit-status", joinedIDs), 0, scrubbed)
 		workspace.ClearQuarantineReset(root, CIGateTaskID)
 		return &CIResult{
-			Status: "PASS", RunID: runID, RunURL: target.URL, MaxRounds: maxRounds,
-			Summary: fmt.Sprintf("CI PASS (run %s: %s)", runID, target.URL),
+			Status: "PASS", RunID: passedIDs[0], RunURL: firstURL, MaxRounds: maxRounds,
+			Summary: fmt.Sprintf("CI PASS (%d workflow(s) [%s]: %s)", len(passedIDs), joinedIDs, firstURL),
 		}, nil
 	}
 
-	// 4. CI thất bại: kéo log lỗi, ẩn toàn bộ bí mật bằng redact.ScrubText, lưu sổ cái và tăng bộ đếm vòng sửa CI.
+	// 4. Có workflow CI thất bại: kéo log lỗi, ẩn toàn bộ bí mật bằng redact.ScrubText, lưu sổ cái và tăng bộ đếm vòng sửa CI.
+	runID := strconv.FormatInt(failedRun.DatabaseID, 10)
 	rawFailLog, _, _ := runner(ctx, root, 60*time.Second, "run", "view", runID, "--log-failed")
 	cleanLog := redact.ScrubText(strings.TrimSpace(rawFailLog))
 	if cleanLog == "" {
-		cleanLog = redact.ScrubText(strings.TrimSpace(watchOut))
+		cleanLog = redact.ScrubText(strings.TrimSpace(failedWatchOut))
 	}
 	storedLog := cleanLog
 	if len(storedLog) > maxStoredOutputBytes {
@@ -136,20 +152,30 @@ func WatchAndVerifyCIWithRunner(
 
 	round := failedBefore + 1
 	appendCIEvidence(st, root, fmt.Sprintf("gh run watch %s --exit-status", runID), 1,
-		fmt.Sprintf("CI_FAIL round=%d/%d run=%s url=%s\n%s", round, maxRounds, runID, target.URL, storedLog))
+		fmt.Sprintf("CI_FAIL round=%d/%d run=%s url=%s\n%s", round, maxRounds, runID, failedRun.URL, storedLog))
 
 	res := &CIResult{
-		Status: "FAIL", RunID: runID, RunURL: target.URL, FailedLog: displayLog,
+		Status: "FAIL", RunID: runID, RunURL: failedRun.URL, FailedLog: displayLog,
 		Round: round, MaxRounds: maxRounds,
 	}
 	if round >= maxRounds {
 		res.Summary = fmt.Sprintf("[CI QUARANTINE %d/%d] CI run %s failed", round, maxRounds, runID)
 		return res, fmt.Errorf("[CI QUARANTINE %d/%d] GitHub Actions run %s (%s) failed; unlock via `sen status --approve` after reviewing:\n%s",
-			round, maxRounds, runID, target.URL, displayLog)
+			round, maxRounds, runID, failedRun.URL, displayLog)
 	}
 	res.Summary = fmt.Sprintf("[CI AUTO-FIX ROUND %d/%d] CI run %s failed", round, maxRounds, runID)
 	return res, fmt.Errorf("[CI AUTO-FIX ROUND %d/%d] GitHub Actions run %s (%s) failed — fix locally, run `sen verify`, then retry `sen done --push --watch-ci`:\n%s",
-		round, maxRounds, runID, target.URL, displayLog)
+		round, maxRounds, runID, failedRun.URL, displayLog)
+}
+
+// isFailedCIConclusion trả về true khi trạng thái kết luận của một GitHub Actions run không đạt yêu cầu.
+func isFailedCIConclusion(conclusion string) bool {
+	switch strings.ToLower(strings.TrimSpace(conclusion)) {
+	case "failure", "cancelled", "timed_out", "action_required", "startup_failure":
+		return true
+	default:
+		return false
+	}
 }
 
 // pollWorkflowRunsForCommit truy vấn `gh run list --commit <sha>` để lấy danh sách workflow run của commit vừa đẩy.
@@ -185,7 +211,7 @@ func pollWorkflowRunsForCommit(ctx context.Context, root, headSHA string, runner
 
 // runDirectGH thực thi trực tiếp nhị phân `gh` (chỉ cho phép truyền qua GH_TOKEN/GITHUB_TOKEN/GH_HOST và không dùng shell).
 func runDirectGH(ctx context.Context, root string, timeout time.Duration, args ...string) (string, int, error) {
-	ghBin, err := ResolveSafeBinary("gh", DefaultAllowedBinaries(), root)
+	ghBin, err := ResolveSafeBinary("gh", []string{"gh"}, root)
 	if err != nil {
 		return "", -1, err
 	}
@@ -195,6 +221,7 @@ func runDirectGH(ctx context.Context, root string, timeout time.Duration, args .
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// Chạy tiến trình con gh với ngữ cảnh timeout, chỉ truyền biến xác thực GitHub tối thiểu và gom mã thoát tường minh.
 	cmd := exec.CommandContext(tctx, ghBin, args...)
 	cmd.Dir = root
 	cmd.Env = redact.FilterEnvWithExtraAllow(os.Environ(), []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_HOST"})

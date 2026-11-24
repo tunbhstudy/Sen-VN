@@ -36,7 +36,7 @@ The emergence of AI coding assistants (Claude Code, Cursor, Windsurf, Codex, Gem
 
 **Sen** is not just another code generation tool. **Sen is an AI-Native Software Engineering & Quality Governance Referee**.
 
-Sen acts as an incorruptible supervisor that enforces established software engineering disciplines on top of any AI assistant. It bridges the gap between raw LLM intelligence and enterprise-grade reliability by embedding the **SEN SOFTWARE DEVELOPMENT STANDARD (`SEN-STD-SDLC-001 v1.0.0`, 7 Parts / 28 Sections)** directly into an unforgeable local state machine.
+Sen acts as an incorruptible supervisor that enforces established software engineering disciplines on top of any AI assistant. It bridges the gap between raw LLM intelligence and enterprise-grade reliability by embedding the **SEN SOFTWARE DEVELOPMENT STANDARD (`SEN-STD-SDLC-001 v1.1.0`, 7 Parts / 28 Sections)** directly into an unforgeable local state machine.
 
 With Sen, an AI assistant is no longer an erratic solo coder, but an accountable, role-based engineering team governed by physical write firewalls, cryptographic evidence chains, and strict human approval checkpoints.
 
@@ -44,7 +44,7 @@ With Sen, an AI assistant is no longer an erratic solo coder, but an accountable
 
 ## 3. Why Choose Sen? (Best-of-the-Best Highlights)
 
-- **Zero-Prompt Automatic SDLC Activation:** Automatically detects software development requests in bilingual Vietnamese and English, runs Brownfield Repository Audits (§2.3), bootstraps adaptive workflows (`WF_MICRO | WF_STANDARD | WF_CRITICAL`), and declares phase objectives without requiring human prompts.
+- **Zero-Prompt Automatic SDLC Activation:** Automatically detects software development requests in bilingual Vietnamese and English, runs Brownfield Repository Audits (§2.3), bootstraps Dual-Mode adaptive workflows (`WF_FAST | WF_MICRO | WF_STANDARD | WF_CRITICAL`), and declares phase objectives without requiring human prompts.
 - **Pre-Execution Write Firewall:** Physically locks production source files and manifests during planning and design phases (`P0..P3`). Code cannot be touched until requirements and architecture are locked.
 - **27 Engineering Roles & Honest Review:** Enforces separation of duties (`author_role != reviewer_role`). Unverified AI claims are automatically downgraded to `SELF_REVIEW` with transparent disclosure.
 - **6-Link Traceability Matrix:** Cryptographically validates full traceability across `Requirement -> Component -> Task -> File -> Evidence -> Release` in `docs/traceability-matrix.md`.

@@ -123,11 +123,19 @@ func sdlcClassify(cwd string, args []string, stdout io.Writer) error {
 		projName = filepath.Base(root)
 	}
 
+	// Khởi tạo hồ sơ SSDS nếu chưa tồn tại; nếu dự án đã tồn tại và người dùng chỉ định --workflow tường minh thì nâng cấp quy trình.
 	proj, phases, err := ssds.BootstrapProject(st, root, projName, targetVer, det)
 	if err != nil {
 		return err
 	}
-	cfg.Version = "1.2"
+	if strings.TrimSpace(*wfFlag) != "" && !strings.EqualFold(proj.WorkflowTier, strings.TrimSpace(*wfFlag)) {
+		proj, phases, err = ssds.EscalateWorkflowTier(st, *wfFlag)
+		if err != nil {
+			return err
+		}
+	}
+	// Đồng bộ phiên bản cấu hình v1.4, mã dự án và tệp trạng thái PROJECT_STATUS.md ra đĩa.
+	cfg.Version = "1.4"
 	cfg.SSDSVersion = proj.AppliedSSDSVersion
 	cfg.ProjectID = proj.ProjectID
 	if err := saveConfig(root, cfg); err != nil {

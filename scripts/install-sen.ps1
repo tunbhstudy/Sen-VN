@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Trình cài đặt và cập nhật `sen.exe` v1.2.0 + SSDS v1.0.0 an toàn cho Windows (không cần quyền Quản trị viên / UAC).
+    Trình cài đặt và cập nhật `sen.exe` v1.4.0 + SSDS v1.1.0 an toàn cho Windows (không cần quyền Quản trị viên / UAC).
 .DESCRIPTION
     Cài đặt hoặc cập nhật (`-Update`) `sen.exe` vào `%LOCALAPPDATA%\Programs\sen\bin`, xác thực chữ ký SHA-256,
     chặn giao thức HTTP không mã hóa, cập nhật User PATH, hợp nhất Antigravity Lifecycle Hooks vào `~/.gemini/config/hooks.json`

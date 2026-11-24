@@ -4,7 +4,7 @@ Tiêu chuẩn tự động hóa giai đoạn bàn giao mã nguồn và vòng s�
 
 | Phiên bản | Văn Bản Nhúng Chính Thức | Ngày Cập Nhật | Chữ Ký SHA-256 | Trạng Thái |
 |:---:|:---|:---:|:---:|:---:|
-| **v1.0.0** | [`internal/standards/ci/versions/v1.0.0/standard.md`](../../../internal/standards/ci/versions/v1.0.0/standard.md) | 2026-11-24 | `90B6D003BEB9E962BF009C7A89D5BE08A7243A2539D4A8C1393664E7FDD39D7E` | **Đã Tích Hợp (Active)** |
+| **v1.0.0** | [`internal/standards/ci/versions/v1.0.0/standard.md`](../../../internal/standards/ci/versions/v1.0.0/standard.md) | 2026-11-24 | `861FAA5630899F39153295AEABB96C698053C8CEB247AB775D8FE9337E9A62AB` | **Đã Tích Hợp (Active)** |
 
 ## Cơ Chế Trọng Tâm
 - **Trust-Once Per-Project cho `main`/`master` (`CI-GIT-02`):** Duyệt 1 lần duy nhất qua `sen status --approve-auto-push-main` hoặc `sen done --push --allow-main` (`force_ask`). Sen ghim URL `origin` + nhánh vào `.sen/config.json` ký `.sen/config.hmac` cấp OS; mọi lần push sau tự động chạy không hỏi lại. Tự khóa lại nếu đổi remote, dùng `--force`, hoặc ở bậc `WF_CRITICAL`.

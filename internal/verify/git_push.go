@@ -48,7 +48,7 @@ func isForbiddenSecretStagePath(rel string) bool {
 
 // runDirectGit thực thi nhị phân git trực tiếp qua exec.CommandContext (không dùng shell) và trả về đầu ra đã cắt trắng.
 func runDirectGit(ctx context.Context, root string, timeout time.Duration, args ...string) (string, error) {
-	gitBin, err := ResolveSafeBinary("git", DefaultAllowedBinaries(), root)
+	gitBin, err := ResolveSafeBinary("git", []string{"git"}, root)
 	if err != nil {
 		return "", err
 	}
@@ -180,7 +180,7 @@ func StageCommitAndPush(
 	}
 
 	// 3. Gom chính xác danh sách tệp thuộc scope_files đã VERIFIED + state docs quản trị (cấm git add -A và chặn tuyệt đối tệp bí mật).
-	stagePaths, err := collectVerifiedStagePaths(st, root)
+	stagePaths, err := collectVerifiedStagePaths(ctx, st, root)
 	if err != nil {
 		return "", "", err
 	}
@@ -191,9 +191,19 @@ func StageCommitAndPush(
 		}
 	}
 
-	// Chỉ commit khi chỉ mục git thực sự có thay đổi đã stage.
+	// Chỉ commit khi chỉ mục git thực sự có thay đổi đã stage và không chứa bất kỳ tệp bí mật hoặc .sen/ nào đã stage sẵn.
 	stagedDiff, _ := runDirectGit(ctx, root, 15*time.Second, "diff", "--cached", "--name-only")
 	if strings.TrimSpace(stagedDiff) != "" {
+		for _, line := range strings.Split(stagedDiff, "\n") {
+			p := filepath.ToSlash(strings.TrimSpace(line))
+			if p == "" {
+				continue
+			}
+			lowerP := strings.ToLower(p)
+			if lowerP == ".sen" || strings.HasPrefix(lowerP, ".sen/") || isForbiddenSecretStagePath(p) {
+				return "", "", fmt.Errorf("SEN-STD-CI-001 CI-GIT-01: pre-staged forbidden file %q in git index blocks commit/push", p)
+			}
+		}
 		msg := strings.TrimSpace(opts.CommitMsg)
 		if msg == "" {
 			msg = buildAutoCommitMessage(st)
@@ -224,11 +234,11 @@ func StageCommitAndPush(
 	return headSHA, branch, nil
 }
 
-// collectVerifiedStagePaths thu thập các tệp thuộc scope_files của các task VERIFIED và tệp trạng thái SSDS, từ chối mọi tệp bí mật.
-func collectVerifiedStagePaths(st *storage.Store, root string) ([]string, error) {
+// collectVerifiedStagePaths thu thập các tệp thuộc scope_files của các task VERIFIED (gồm cả tệp đã xóa hợp lệ) và state docs, từ chối mọi tệp bí mật.
+func collectVerifiedStagePaths(ctx context.Context, st *storage.Store, root string) ([]string, error) {
 	seen := make(map[string]bool)
 	var out []string
-	addPath := func(rel string) error {
+	addPath := func(rel string, includeDeleted bool) error {
 		norm := filepath.ToSlash(filepath.Clean(rel))
 		if norm == "." || norm == "" || strings.HasPrefix(strings.ToLower(norm), ".sen/") {
 			return nil
@@ -242,10 +252,16 @@ func collectVerifiedStagePaths(st *storage.Store, root string) ([]string, error)
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(norm))); err == nil {
 			seen[strings.ToLower(norm)] = true
 			out = append(out, norm)
+		} else if includeDeleted && os.IsNotExist(err) {
+			if _, lsErr := runDirectGit(ctx, root, 10*time.Second, "ls-files", "--error-unmatch", "--", norm); lsErr == nil {
+				seen[strings.ToLower(norm)] = true
+				out = append(out, norm)
+			}
 		}
 		return nil
 	}
 
+	// Gom đường dẫn thuộc scope_files của các task đã VERIFIED (gồm cả tệp đã xóa hợp lệ trên Git) và loại trừ tệp bí mật.
 	if st != nil {
 		tasks, err := st.ListTasks()
 		if err != nil {
@@ -256,14 +272,14 @@ func collectVerifiedStagePaths(st *storage.Store, root string) ([]string, error)
 				continue
 			}
 			for _, sf := range t.ScopeFiles {
-				if err := addPath(sf); err != nil {
+				if err := addPath(sf, true); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
 	for _, stateDoc := range []string{"PROJECT_STATUS.md", "ROADMAP.md", "TASKS.md", "CHANGELOG.md", "docs/traceability-matrix.md"} {
-		_ = addPath(stateDoc)
+		_ = addPath(stateDoc, false)
 	}
 	return out, nil
 }

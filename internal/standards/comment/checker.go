@@ -97,13 +97,14 @@ func AuditVerifiedTasks(st *storage.Store, root string) (*CommentReport, error) 
 		}
 	}
 
+	// Duyệt các task đã VERIFIED từ mới nhất về cũ nhất để bản sửa mới không bao giờ bị che khuất bởi task cũ đã bị --gc.
 	checkedPath := make(map[string]bool)
-	for _, t := range tasks {
+	for i := len(tasks) - 1; i >= 0; i-- {
+		t := tasks[i]
 		if t.Status != "VERIFIED" {
 			continue
 		}
 		snapMap := loadTaskSnapshotBackups(st, t.ID)
-		hasBackups := len(snapMap) > 0
 		for _, rawRel := range t.ScopeFiles {
 			rel := filepath.ToSlash(filepath.Clean(rawRel))
 			lowerKey := strings.ToLower(rel)
@@ -118,20 +119,34 @@ func AuditVerifiedTasks(st *storage.Store, root string) (*CommentReport, error) 
 			checkedPath[lowerKey] = true
 			rep.CheckedFiles++
 
-			if hasBackups {
+			// Kiểm tra thực tế bản sao lưu trên đĩa: nếu đối tượng đã bị `sen status --gc` dọn nhưng task có bằng chứng comment_audit=PASS thì chỉ xác minh header.
+			sn, hasSnap := snapMap[lowerKey]
+			if !hasSnap {
+				if commentPassedByTask[t.ID] {
+					auditHeaderOnly(rel, string(curBytes), rp.Thresholds, rep)
+				} else {
+					auditSingleFile(rel, "", string(curBytes), rp.Thresholds, rep)
+				}
+				continue
+			}
+			if sn.ExistedBefore {
+				backupMissing := sn.BackupPath == ""
 				oldSrc := ""
-				if sn, ok := snapMap[lowerKey]; ok && sn.ExistedBefore && sn.BackupPath != "" {
+				if !backupMissing {
 					if b, bErr := os.ReadFile(sn.BackupPath); bErr == nil {
 						oldSrc = string(b)
+					} else if os.IsNotExist(bErr) {
+						backupMissing = true
 					}
 				}
+				if backupMissing && commentPassedByTask[t.ID] {
+					auditHeaderOnly(rel, string(curBytes), rp.Thresholds, rep)
+					continue
+				}
 				auditSingleFile(rel, oldSrc, string(curBytes), rp.Thresholds, rep)
-			} else if commentPassedByTask[t.ID] {
-				// Sau khi chạy sen status --gc: vẫn xác nhận file header hiện hành tồn tại và tin bằng chứng comment_audit=PASS đã ký HMAC.
-				auditHeaderOnly(rel, string(curBytes), rp.Thresholds, rep)
-			} else {
-				auditSingleFile(rel, "", string(curBytes), rp.Thresholds, rep)
+				continue
 			}
+			auditSingleFile(rel, "", string(curBytes), rp.Thresholds, rep)
 		}
 	}
 

@@ -138,6 +138,95 @@ func BootstrapProject(
 	return savedProj, savedPhases, err
 }
 
+// EscalateWorkflowTier chuyển đổi quy trình dự án hiện có (ví dụ WF_FAST -> WF_STANDARD/WF_CRITICAL), bổ sung các pha thiếu và cập nhật CurrentPhase.
+func EscalateWorkflowTier(
+	st *storage.Store,
+	targetTier string,
+) (*storage.SSDSProject, []storage.SSDSPhase, error) {
+	existing, err := st.GetSSDSProject()
+	if err != nil || existing == nil {
+		return existing, nil, err
+	}
+	tier := strings.ToUpper(strings.TrimSpace(targetTier))
+	if tier == "" || strings.EqualFold(existing.WorkflowTier, tier) {
+		phases, pErr := st.ListSSDSPhases()
+		return existing, phases, pErr
+	}
+	ver := cleanVersion(existing.AppliedSSDSVersion)
+	if ver == "" {
+		ver = BundledLatestVersion
+	}
+	rp, err := LoadRulepack(ver)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Xác thực quy trình đích tồn tại trong Rulepack và đồng bộ tập pha thiếu vào bảng ssds_phases.
+	activeIDs, ok := rp.Workflows[tier]
+	if !ok || len(activeIDs) == 0 {
+		return nil, nil, fmt.Errorf("unknown SSDS workflow tier %q for SSDS v%s", tier, rp.Version)
+	}
+	existingPhases, err := st.ListSSDSPhases()
+	if err != nil {
+		return nil, nil, err
+	}
+	byPhase := make(map[string]storage.SSDSPhase, len(existingPhases))
+	for _, ph := range existingPhases {
+		byPhase[ph.PhaseID] = ph
+	}
+	// Tìm pha chưa hoàn tất đầu tiên trong danh sách pha mới và khởi tạo các pha còn thiếu.
+	firstIncomplete := ""
+	for _, pid := range activeIDs {
+		spec, specOK := rp.PhaseByID(pid)
+		if !specOK {
+			continue
+		}
+		if cur, exists := byPhase[pid]; exists {
+			if cur.Status != "COMPLETED" && firstIncomplete == "" {
+				firstIncomplete = pid
+			}
+			continue
+		}
+		status := "NOT_STARTED"
+		if firstIncomplete == "" {
+			firstIncomplete = pid
+			status = "IN_PROGRESS"
+		}
+		ph := storage.SSDSPhase{
+			PhaseID:              spec.PhaseID,
+			Status:               status,
+			PrimaryRole:          spec.PrimaryRole,
+			SupportingRoles:      spec.SupportingRoles,
+			RequiredDeliverables: spec.EffectiveDeliverables(tier),
+			VerifiedDeliverables: map[string]string{},
+			RequiresUserApproval: spec.EffectiveRequiresUserApproval(tier),
+			GatePassed:           false,
+		}
+		if err := st.UpsertSSDSPhase(ph); err != nil {
+			return nil, nil, err
+		}
+	}
+	// Cập nhật WorkflowTier, ActivePhases và đưa CurrentPhase về pha đầu tiên chưa hoàn tất.
+	if firstIncomplete == "" {
+		firstIncomplete = activeIDs[len(activeIDs)-1]
+	}
+	if curPh, err := st.GetSSDSPhase(firstIncomplete); err == nil && curPh != nil && curPh.Status == "NOT_STARTED" {
+		curPh.Status = "IN_PROGRESS"
+		_ = st.UpsertSSDSPhase(*curPh)
+	}
+	existing.WorkflowTier = tier
+	existing.ActivePhases = append([]string(nil), activeIDs...)
+	existing.CurrentPhase = firstIncomplete
+	if err := st.SaveSSDSProject(*existing); err != nil {
+		return nil, nil, err
+	}
+	savedProj, err := st.GetSSDSProject()
+	if err != nil {
+		return nil, nil, err
+	}
+	savedPhases, err := st.ListSSDSPhases()
+	return savedProj, savedPhases, err
+}
+
 // FormatActivationDeclaration kết xuất thông báo kích hoạt tự động và bản tuyên bố Workflow Declaration chuẩn SSDS §3.4 (rút gọn 1-2 dòng cho WF_FAST).
 func FormatActivationDeclaration(proj *storage.SSDSProject, phases []storage.SSDSPhase, latestBundled string) string {
 	if proj == nil {

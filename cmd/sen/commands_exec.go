@@ -126,6 +126,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	// Đọc cấu hình đã ký HMAC và kiểm tra ràng buộc hợp lệ cho --watch-ci và trần --max-ci-rounds <= 3.
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
@@ -134,11 +135,18 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		suiteArgs = cfg.ProjectVerifyCmd
 	}
 	doPush := *pushFlag || cfg.GitAutoPush
+	if *watchCI && !doPush {
+		return errors.New("SEN-STD-CI-001: `--watch-ci` requires `--push` (or `git_auto_push: true` in `.sen/config.json`)")
+	}
 	doWatchCI := *watchCI || (doPush && cfg.GitWatchCI)
+	if *maxCIRounds > workspace.MaxRepairRounds {
+		return fmt.Errorf("SEN-STD-CI-001: `--max-ci-rounds` (%d) cannot exceed hard quarantine cap %d", *maxCIRounds, workspace.MaxRepairRounds)
+	}
 	if *maxCIRounds > 0 {
 		cfg.MaxCIRepairRounds = *maxCIRounds
 	}
 
+	// Thực thi cổng kiểm định tổng thể (evidence, requirements, SEO, comments) và hoãn đóng P6 của WF_FAST cho tới khi push/CI thành công.
 	opts := verify.DoneOptions{
 		Version:         workspace.CurrentVersion,
 		DomainProfile:   workspace.ResolveDomainProfile(root, cfg.DomainProfile),
@@ -148,7 +156,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		CommentStandard: cfg.CommentStandard,
 		SkipSEO:         *skipSEO,
 		SkipComments:    *skipComments,
-		DeferFastP6:     doPush && doWatchCI,
+		DeferFastP6:     doPush,
 	}
 	report, err := verify.EvaluateDoneGateWithOpts(
 		context.Background(), st, root, cfg.AllowedBinaries, suiteArgs, time.Duration(cfg.TimeoutSeconds)*time.Second, opts,
@@ -158,6 +166,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "SEN DONE — 100%% Requirements Verified\n\n%s", report.TableText)
 
+	// Nếu có --push: đẩy phạm vi đã VERIFIED theo cổng Trust-Once, theo dõi CI (nếu bật) rồi mới chốt P6 COMPLETED cho WF_FAST.
 	if doPush {
 		wfTier := ""
 		if proj, _ := st.GetSSDSProject(); proj != nil {
@@ -179,12 +188,12 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 				return ciErr
 			}
 			fmt.Fprintf(stdout, "[CI %s] %s\n", ciRes.Status, ciRes.Summary)
-			if proj, _ := st.GetSSDSProject(); proj != nil && strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
-				if err := ssds.CompleteFastDonePhases(st, root, true); err != nil {
-					return err
-				}
-				_ = ssds.SyncProjectStateFiles(st, root)
+		}
+		if proj, _ := st.GetSSDSProject(); proj != nil && strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
+			if err := ssds.CompleteFastDonePhases(st, root, true); err != nil {
+				return err
 			}
+			_ = ssds.SyncProjectStateFiles(st, root)
 		}
 	}
 	return nil

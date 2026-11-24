@@ -287,7 +287,7 @@ func auditProjectLevelTechnicalAndMetadata(root string, allFiles []string, isNex
 				for _, m := range matches {
 					body := strings.TrimSpace(m[1])
 					if body != "" && !strings.Contains(body, "dangerouslySetInnerHTML") && !strings.Contains(body, "JSON.stringify") {
-						var parsed map[string]any
+						var parsed any
 						if jErr := json.Unmarshal([]byte(body), &parsed); jErr != nil {
 							foundInvalidJSONLD = true
 							jsonLDFile = rel

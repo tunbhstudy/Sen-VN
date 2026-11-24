@@ -146,9 +146,10 @@ func openExistingStore(root string) (*storage.Store, error) {
 
 // loadConfig đọc .sen/config.json và bắt buộc đối chiếu chữ ký SHA-256 + HMAC-SHA256 (chống hạ cấp HMAC).
 func loadConfig(root string) (Config, error) {
+	// Khởi tạo giá trị mặc định v1.4 rồi nạp cấu hình đã ký HMAC từ đĩa và điền bù các trường còn thiếu.
 	resolvedDefault := workspace.ResolveDomainProfile(root, "auto")
 	cfg := Config{
-		Version:          "1.3",
+		Version:          "1.4",
 		AllowedBinaries:  verify.DefaultAllowedBinaries(),
 		ProjectVerifyCmd: detectDefaultVerifyCmd(root, resolvedDefault),
 		TimeoutSeconds:   120,

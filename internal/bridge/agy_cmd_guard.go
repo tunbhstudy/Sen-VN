@@ -64,6 +64,7 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 	if depth > 6 {
 		return false, ""
 	}
+	// Tách chuỗi lệnh phức hợp và đệ quy kiểm tra các lệnh bọc lồng nhau (powershell -c, sh -c, go run).
 	for _, seg := range splitShellCommandSegments(cmdLine) {
 		tokens := tokenizeShellSegment(seg)
 		for i, tok := range tokens {
@@ -76,57 +77,50 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 			if !isSenBinaryToken(tok) && !isGoRunSen {
 				continue
 			}
+			// Quét toàn bộ cờ quản trị boolean và cờ tắt chuẩn (--seo off, --comments off, --mode personal) để buộc force_ask.
 			rest := tokens[i+1:]
 			sawSDLC := false
 			sawReview := false
 			sawVersion := false
 			for j, arg := range rest {
 				clean := normalizeShellToken(arg)
-				if clean == "--approve" || clean == "-approve" ||
-					strings.HasPrefix(clean, "--approve=") || strings.HasPrefix(clean, "-approve=") {
+				if matchesBoolFlag(clean, "approve") {
 					return true, "SSDS §21 Governance Gate: Human confirmation required — AI agent cannot self-execute `--approve`."
 				}
-				if clean == "--express" || clean == "-express" ||
-					strings.HasPrefix(clean, "--express=") || strings.HasPrefix(clean, "-express=") {
+				if matchesBoolFlag(clean, "express") {
 					return true, "Autonomous Mode Gate: Human confirmation required before enabling `--express`."
 				}
-				if clean == "--sync-baseline" || clean == "-sync-baseline" {
+				if matchesBoolFlag(clean, "sync-baseline") {
 					return true, "Workspace Integrity Gate: Human confirmation required before resetting `__BASELINE__` via `--sync-baseline`."
 				}
-				if clean == "--rekey-hmac" || clean == "-rekey-hmac" {
+				if matchesBoolFlag(clean, "rekey-hmac") {
 					return true, "Security Gate: Human confirmation required before re-signing `.sen/config.hmac` via `--rekey-hmac`."
 				}
-				if clean == "--skip-seo" || clean == "-skip-seo" ||
-					strings.HasPrefix(clean, "--skip-seo=") || strings.HasPrefix(clean, "-skip-seo=") {
+				if matchesBoolFlag(clean, "skip-seo") {
 					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before bypassing Web SEO checks via `--skip-seo`."
 				}
-				if clean == "--skip-comments" || clean == "-skip-comments" ||
-					strings.HasPrefix(clean, "--skip-comments=") || strings.HasPrefix(clean, "-skip-comments=") {
+				if matchesBoolFlag(clean, "skip-comments") {
 					return true, "SEN-STD-CODE-001 Gate: Human confirmation required before bypassing Code Comment checks via `--skip-comments`."
 				}
-				if clean == "--approve-auto-push-main" || clean == "-approve-auto-push-main" ||
-					clean == "--allow-main" || clean == "-allow-main" {
+				if matchesBoolFlag(clean, "approve-auto-push-main") || matchesBoolFlag(clean, "allow-main") {
 					return true, "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."
 				}
-				if clean == "--allow-edit-tests" || clean == "-allow-edit-tests" ||
-					strings.HasPrefix(clean, "--allow-edit-tests=") || strings.HasPrefix(clean, "-allow-edit-tests=") {
+				if matchesBoolFlag(clean, "allow-edit-tests") {
 					return true, "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."
 				}
-				if clean == "--install-toolchain" || clean == "-install-toolchain" {
-					nextVal := ""
-					if j+1 < len(rest) {
-						nextVal = normalizeShellToken(rest[j+1])
-					}
-					if nextVal != "list" {
-						return true, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`."
-					}
+				if val, ok := extractFlagValue(clean, rest, j, "seo"); ok && val == "off" {
+					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before disabling Web SEO checks via `--seo off`."
 				}
-				if strings.HasPrefix(clean, "--install-toolchain=") || strings.HasPrefix(clean, "-install-toolchain=") {
-					val := clean[strings.IndexByte(clean, '=')+1:]
-					if val != "list" {
-						return true, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`."
-					}
+				if val, ok := extractFlagValue(clean, rest, j, "comments"); ok && val == "off" {
+					return true, "SEN-STD-CODE-001 Gate: Human confirmation required before disabling Code Comment checks via `--comments off`."
 				}
+				if val, ok := extractFlagValue(clean, rest, j, "mode"); ok && val == "personal" {
+					return true, "SSDS Governance Mode Gate: Human confirmation required before switching project governance to `--mode personal`."
+				}
+				if val, ok := extractFlagValue(clean, rest, j, "install-toolchain"); ok && val != "list" {
+					return true, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`."
+				}
+				// Kiểm tra các lệnh con quản trị của `sen sdlc` (approve, exception, impact, review HUMAN_APPROVAL, version --rollback).
 				if clean == "sdlc" {
 					sawSDLC = true
 					continue
@@ -145,13 +139,33 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 					sawVersion = true
 					continue
 				}
-				if sawVersion && (clean == "--rollback" || clean == "-rollback") {
+				if sawVersion && matchesBoolFlag(clean, "rollback") {
 					return true, "SSDS Part II Governance Gate: Human confirmation required for `sen sdlc version --rollback`."
 				}
 			}
 		}
 	}
 	return false, ""
+}
+
+// matchesBoolFlag kiểm tra cả 4 dạng cờ boolean của Go flag (--name, -name, --name=..., -name=...) để chặn lách luật =true/=1.
+func matchesBoolFlag(clean, name string) bool {
+	return clean == "--"+name || clean == "-"+name ||
+		strings.HasPrefix(clean, "--"+name+"=") || strings.HasPrefix(clean, "-"+name+"=")
+}
+
+// extractFlagValue trích xuất giá trị của cờ dạng `--name val`, `-name val`, `--name=val` hoặc `-name=val`.
+func extractFlagValue(clean string, rest []string, j int, name string) (string, bool) {
+	if clean == "--"+name || clean == "-"+name {
+		if j+1 < len(rest) {
+			return normalizeShellToken(rest[j+1]), true
+		}
+		return "", true
+	}
+	if strings.HasPrefix(clean, "--"+name+"=") || strings.HasPrefix(clean, "-"+name+"=") {
+		return clean[strings.IndexByte(clean, '=')+1:], true
+	}
+	return "", false
 }
 
 // normalizeShellToken chuẩn hóa đối số dòng lệnh bằng cách cắt dấu nháy và gỡ ký tự thoát ngụy trang (` hoặc ^).
@@ -247,4 +261,3 @@ func tokenizeShellSegment(seg string) []string {
 	}
 	return tokens
 }
-
