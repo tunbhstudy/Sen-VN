@@ -116,12 +116,12 @@ func TestSSDSSuite6_MultiProjectIsolationZeroContamination(t *testing.T) {
 // TestSSDSSuite7_CrossSessionContinuityAndIndependentSSDSVersioning kiểm chứng Suite 7: Khôi phục phiên mới & Quản lý đa phiên bản SSDS độc lập (v1.0.0 -> v2.0.0 -> rollback).
 func TestSSDSSuite7_CrossSessionContinuityAndIndependentSSDSVersioning(t *testing.T) {
 	defer func() {
-		ssds.UnregisterRulepackForTest("1.1.0")
+		ssds.UnregisterRulepackForTest("1.2.0")
 		ssds.UnregisterRulepackForTest("2.0.0")
 	}()
 
 	dir := t.TempDir()
-	mustSenOK(t, dir, "sdlc", "classify", "--prompt", "Tạo dịch vụ thanh toán nội bộ", "--workflow", "WF_STANDARD")
+	mustSenOK(t, dir, "sdlc", "classify", "--prompt", "Tạo dịch vụ thanh toán nội bộ", "--workflow", "WF_STANDARD", "--ssds-version", "1.0.0")
 	writeRepoFile(t, dir, "docs/00-project-charter.md", validCharterMD("PayCore"))
 	mustSenOK(t, dir, "sdlc", "gate", "P0")
 	writeRepoFile(t, dir, "docs/01-requirements.md", validRequirementsMD("Tạo giao dịch chuyển khoản", "Đối soát bút toán cuối ngày"))
@@ -157,14 +157,14 @@ func TestSSDSSuite7_CrossSessionContinuityAndIndependentSSDSVersioning(t *testin
 		t.Fatalf("expected PROJECT_STATUS.md synced on disk with v1.0.0 and P2, got:\n%s", string(projStatusBytes))
 	}
 
-	// 7B. Đăng ký thêm SSDS v1.1.0 và SSDS v2.0.0 (yêu cầu mục mới "Chaos Resilience" trong docs/01-requirements.md) cho cả in-process lẫn subprocess CLI!
+	// 7B. Đăng ký thêm SSDS v1.2.0 và SSDS v2.0.0 (yêu cầu mục mới "Chaos Resilience" trong docs/01-requirements.md) cho cả in-process lẫn subprocess CLI!
 	baseRP, err := ssds.LoadRulepack("1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rp11 := *baseRP
-	rp11.Version = "1.1.0"
-	ssds.RegisterRulepackForTest(rp11)
+	rp12 := *baseRP
+	rp12.Version = "1.2.0"
+	ssds.RegisterRulepackForTest(rp12)
 
 	rp20 := *baseRP
 	rp20.Version = "2.0.0"
@@ -191,7 +191,7 @@ func TestSSDSSuite7_CrossSessionContinuityAndIndependentSSDSVersioning(t *testin
 		dir string
 		rp  ssds.Rulepack
 	}{
-		{"v1.1.0", rp11},
+		{"v1.2.0", rp12},
 		{"v2.0.0", rp20},
 	} {
 		b, _ := json.MarshalIndent(item.rp, "", "  ")

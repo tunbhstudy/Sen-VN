@@ -1,3 +1,4 @@
+// Tệp e2e_plugin_wrapper_test.go kiểm thử đầu-cuối cấu trúc plugin.json, hooks.json và trình cài đặt đóng gói Sen-VN.
 package senmvp_test
 
 import (
@@ -55,6 +56,7 @@ func copyTreeFiltered(t *testing.T, srcRoot, dstRoot string) {
 	_ = os.Chmod(filepath.Join(dstRoot, "scripts", "install-sen.sh"), 0o755)
 }
 
+// assertPluginManifestAndFiles xác minh siêu dữ liệu plugin.json v1.4.0, hooks.json và tập tệp skill/rule bắt buộc.
 func assertPluginManifestAndFiles(t *testing.T) map[string]any {
 	t.Helper()
 	rawPlugin, err := os.ReadFile("plugin.json")
@@ -65,7 +67,7 @@ func assertPluginManifestAndFiles(t *testing.T) map[string]any {
 	if err := json.Unmarshal(rawPlugin, &manifest); err != nil {
 		t.Fatalf("invalid plugin.json: %v", err)
 	}
-	if manifest["name"] != "sen-vn" || manifest["version"] != "1.3.0" || manifest["repository"] != "https://github.com/developerfs0110/Sen-VN" {
+	if manifest["name"] != "sen-vn" || manifest["version"] != "1.4.0" || manifest["repository"] != "https://github.com/developerfs0110/Sen-VN" {
 		t.Fatalf("unexpected plugin.json metadata: %+v", manifest)
 	}
 

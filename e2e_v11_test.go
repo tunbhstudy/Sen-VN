@@ -79,12 +79,12 @@ func TestV11_ThreeTierSizingExpressModeAndTamperGuard(t *testing.T) {
 func TestV11_BoundedQuarantineThreeRoundsStopHookAndApproveUnlock(t *testing.T) {
 	dir := t.TempDir()
 	writeRepoFile(t, dir, "go.mod", "module v11quar\n\ngo 1.22\n")
-	writeRepoFile(t, dir, "calc.go", "package v11quar\n\nfunc Add(a, b int) int { return a - b }\n")
+	writeRepoFile(t, dir, "calc.go", "// Tệp calc.go cung cấp hàm tính tổng kiểm thử quarantine.\npackage v11quar\n\n// Add thực hiện phép tính mẫu ban đầu bị lỗi.\nfunc Add(a, b int) int { return a - b }\n")
 
 	mustSenOK(t, dir, "init")
 	mustSenOK(t, dir, "intake", "--quote", "Fix Add function", "--req", "Add returns a+b", "--bugfix")
 	mustSenOK(t, dir, "begin", "T-QUAR", "--reqs", "R1", "--files", "calc.go,calc_test.go")
-	writeRepoFile(t, dir, "calc_test.go", "package v11quar\n\nimport \"testing\"\nfunc TestAdd(t *testing.T) { if Add(2, 3) != 5 { t.Fatal(\"wrong\") } }\n")
+	writeRepoFile(t, dir, "calc_test.go", "// Tệp calc_test.go kiểm thử hàm Add.\npackage v11quar\n\nimport \"testing\"\n\n// TestAdd xác minh phép cộng 2+3=5.\nfunc TestAdd(t *testing.T) { if Add(2, 3) != 5 { t.Fatal(\"wrong\") } }\n")
 
 	// Chạy verify thất bại 3 vòng liên tiếp; vòng 3 phải gắn nhãn [QUARANTINE 3/3].
 	var thirdOut string
@@ -116,7 +116,7 @@ func TestV11_BoundedQuarantineThreeRoundsStopHookAndApproveUnlock(t *testing.T) 
 	if !strings.Contains(unlockOut, "Unlocked repair loop for task T-QUAR") {
 		t.Fatalf("expected status --approve to unlock T-QUAR, got:\n%s", unlockOut)
 	}
-	writeRepoFile(t, dir, "calc.go", "package v11quar\n\nfunc Add(a, b int) int { return a + b }\n")
+	writeRepoFile(t, dir, "calc.go", "// Tệp calc.go cung cấp hàm tính tổng kiểm thử quarantine.\npackage v11quar\n\n// Add trả về tổng hai số nguyên a và b.\nfunc Add(a, b int) int { return a + b }\n")
 	mustSenOK(t, dir, "verify", "T-QUAR", "--", "go", "test", "-v", "./...")
 	doneOut := mustSenOK(t, dir, "done")
 	if !strings.Contains(doneOut, "Risk Tier") || !strings.Contains(doneOut, "LARGE") || !strings.Contains(doneOut, "TEST (1)") {

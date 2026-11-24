@@ -1,3 +1,4 @@
+// Tệp e2e_anticheat_test.go kiểm thử đầu-cuối các kịch bản chống gian lận của Sen-VN (khóa test, phạm vi tệp, lọc bí mật, undo).
 package senmvp_test
 
 import (
@@ -143,7 +144,7 @@ func TestScenario3_RejectUncoveredRequirementAtDone(t *testing.T) {
 	mustSenOK(t, dir, "intake", "--quote", "Build A and B", "--req", "Implement B")
 
 	mustSenOK(t, dir, "begin", "T1", "--reqs", "R1", "--files", "feat_test.go")
-	writeRepoFile(t, dir, "feat_test.go", "package scenario3\n\nimport \"testing\"\nfunc TestA(t *testing.T) { if A() != 1 { t.Fatal() } }\n")
+	writeRepoFile(t, dir, "feat_test.go", "// Tệp feat_test.go kiểm thử hàm A.\npackage scenario3\n\nimport \"testing\"\n\n// TestA xác minh giá trị trả về của A.\nfunc TestA(t *testing.T) { if A() != 1 { t.Fatal() } }\n")
 	mustSenOK(t, dir, "verify", "T1", "--", "go", "test", "-v", "./...")
 
 	out, code := runSen(t, dir, "", nil, "done")
@@ -183,7 +184,8 @@ func TestScenario5_EnvFilterAndEvidenceSecretRedaction(t *testing.T) {
 	mustSenOK(t, dir, "intake", "--quote", "Test ping", "--req", "Ping check")
 	mustSenOK(t, dir, "begin", "T1", "--reqs", "R1", "--files", "ping_test.go")
 
-	testCode := `package scenario5
+	testCode := `// Tệp ping_test.go kiểm thử lọc biến môi trường và che giấu bí mật stdout.
+package scenario5
 
 import (
 	"fmt"
@@ -191,6 +193,7 @@ import (
 	"testing"
 )
 
+// TestEnvAndStdoutScrub xác minh SEN_API_KEY bị lọc và token trên stdout được che giấu.
 func TestEnvAndStdoutScrub(t *testing.T) {
 	if got := os.Getenv("SEN_API_KEY"); got != "" {
 		t.Fatalf("LEAK! SEN_API_KEY reached child process: %s", got)
@@ -268,7 +271,7 @@ func TestHappyPathEndToEndWithHooksAndDoneGate(t *testing.T) {
 	// Quote omitted -> auto-loaded from .sen/last_prompt.txt written by PreInvocation hook!
 	mustSenOK(t, dir, "intake", "--req", "Verify Mul(a, b)", "--security")
 	mustSenOK(t, dir, "begin", "T-MUL", "--reqs", "R1,R_sec", "--files", "mul_test.go")
-	writeRepoFile(t, dir, "mul_test.go", "package happy\n\nimport \"testing\"\nfunc TestMul(t *testing.T) { if Mul(6, 7) != 42 { t.Fatal() } }\n")
+	writeRepoFile(t, dir, "mul_test.go", "// Tệp mul_test.go kiểm thử hàm Mul.\npackage happy\n\nimport \"testing\"\n\n// TestMul xác minh phép nhân 6*7=42.\nfunc TestMul(t *testing.T) { if Mul(6, 7) != 42 { t.Fatal() } }\n")
 
 	mustSenOK(t, dir, "verify", "T-MUL", "--", "go", "test", "-v", "./...")
 	mustSenOK(t, dir, "status", "--approve")

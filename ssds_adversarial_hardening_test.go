@@ -287,8 +287,8 @@ func TestHardeningP14AndP2_ConfigTamperNestedInitPhaseMismatchAndUpgradePhases(t
 
 	mustSenOK(t, projDir, "begin", "TASK-M1", "--reqs", "REQ-F-001,REQ-F-002,REQ-NF-001", "--files", "go.mod,ping.go,ping_test.go")
 	writeRepoFile(t, projDir, "go.mod", "module microapp\n\ngo 1.22\n")
-	writeRepoFile(t, projDir, "ping.go", "package microapp\n\nfunc Ping() string { return \"pong\" }\n")
-	writeRepoFile(t, projDir, "ping_test.go", "package microapp\n\nimport \"testing\"\nfunc TestPing(t *testing.T) { if Ping() != \"pong\" { t.Fatal() } }\n")
+	writeRepoFile(t, projDir, "ping.go", "// Tệp ping.go cung cấp phản hồi ping kiểm thử WF_MICRO.\npackage microapp\n\n// Ping trả về chuỗi pong.\nfunc Ping() string { return \"pong\" }\n")
+	writeRepoFile(t, projDir, "ping_test.go", "// Tệp ping_test.go kiểm thử hàm Ping.\npackage microapp\n\nimport \"testing\"\n\n// TestPing xác minh Ping trả về pong.\nfunc TestPing(t *testing.T) { if Ping() != \"pong\" { t.Fatal() } }\n")
 	mustSenOK(t, projDir, "verify", "TASK-M1", "--", "go", "test", "-v", "./...")
 	mustSenOK(t, projDir, "sdlc", "gate", "P5")
 	writeRepoFile(t, projDir, "docs/testing/test-plan.md", "# Test Plan\n## Scope\nPing API.\n## Strategy\nUnit test.\n")

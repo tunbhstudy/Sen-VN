@@ -1,3 +1,4 @@
+// Tệp runner_test.go kiểm thử bộ chạy kiểm chứng, chống lừa exit-0, quarantine 3/3 và cổng sen done.
 package verify_test
 
 import (
@@ -300,7 +301,7 @@ func TestBoundedRepairLoopQuarantineAndUnlock(t *testing.T) {
 	if err := workspace.WriteQuarantineReset(st, root, "T-Q"); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(root, "calc.go"), []byte("package qmod\n\nfunc Val() int { return 42 }\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "calc.go"), []byte("// Tệp calc.go cung cấp hàm trả về hằng số kiểm thử.\npackage qmod\n\n// Val trả về giá trị 42 hợp lệ sau khi sửa lỗi.\nfunc Val() int { return 42 }\n"), 0o644)
 	if _, err := verify.RunTaskVerification(ctx, st, root, "T-Q", []string{"go"}, []string{"go", "test", "-v", "./..."}, 30*time.Second); err != nil {
 		t.Fatalf("expected verify after quarantine unlock to PASS, got: %v", err)
 	}

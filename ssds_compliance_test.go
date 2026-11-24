@@ -38,7 +38,7 @@ func TestSSDSSuite1_ZeroPromptAutoActivationAndMandatoryFirewall(t *testing.T) {
 		t.Fatalf("expected uninitialized software write_file(main.go) denied per §3.1, got: %s", rawDeny)
 	}
 
-	// 1C. Thư mục rỗng + yêu cầu tạo phần mềm tự nhiên -> tự động tạo .sen/state.db, ghim v1.0.0 GREENFIELD & bơm banner!
+	// 1C. Thư mục rỗng + yêu cầu tạo phần mềm tự nhiên -> tự động tạo .sen/state.db, ghim v1.1.0 GREENFIELD (WF_FAST cá nhân) & bơm banner!
 	greenDir := t.TempDir()
 	rawAct, _ := invokeHookJSON(t, greenDir, "PreInvocation", map[string]any{
 		"hookEventName": "PreInvocation",
@@ -46,8 +46,8 @@ func TestSSDSSuite1_ZeroPromptAutoActivationAndMandatoryFirewall(t *testing.T) {
 		"cwd":           greenDir,
 		"lastUserInput": "Viết cho tôi phần mềm quản lý kho hàng",
 	})
-	if !strings.Contains(rawAct, "[SSDS v1.0.0 — Đã kích hoạt tự động]") || !strings.Contains(rawAct, "GREENFIELD") {
-		t.Fatalf("expected auto-activation Workflow Declaration banner in PreInvocation output, got:\n%s", rawAct)
+	if !strings.Contains(rawAct, "[SSDS v1.1.0 | Mode: WF_FAST") {
+		t.Fatalf("expected auto-activation Dual-Mode WF_FAST banner in PreInvocation output, got:\n%s", rawAct)
 	}
 	st, err := storage.Open(filepath.Join(greenDir, ".sen", "state.db"))
 	if err != nil {
@@ -55,7 +55,7 @@ func TestSSDSSuite1_ZeroPromptAutoActivationAndMandatoryFirewall(t *testing.T) {
 	}
 	defer st.Close()
 	proj, err := st.GetSSDSProject()
-	if err != nil || proj == nil || proj.AppliedSSDSVersion != "1.0.0" || proj.Category != "GREENFIELD" {
+	if err != nil || proj == nil || proj.AppliedSSDSVersion != "1.1.0" || proj.Category != "GREENFIELD" || proj.WorkflowTier != "WF_FAST" {
 		t.Fatalf("unexpected auto-bootstrapped ssds_project: %+v (err=%v)", proj, err)
 	}
 	if _, err := os.Stat(filepath.Join(greenDir, "PROJECT_STATUS.md")); err != nil {
@@ -251,8 +251,8 @@ func TestSSDSSuite4_FullStandardLifecycleTraceabilityCIAAndAntiFakePass(t *testi
 
 	// Triển khai mã nguồn thật trong P5 và chạy `sen verify` với `go test -v ./...`.
 	mustSenOK(t, dir, "begin", "TASK-001", "--phase", "P5", "--components", "INV-001,INV-002", "--reqs", "REQ-F-001,REQ-F-002,REQ-NF-001", "--files", "stock.go,stock_test.go")
-	writeRepoFile(t, dir, "stock.go", "package stockcore\n\nimport \"errors\"\n\nfunc Adjust(cur, delta int) (int, error) {\n\tif cur+delta < 0 { return cur, errors.New(\"insufficient stock\") }\n\treturn cur + delta, nil\n}\n")
-	writeRepoFile(t, dir, "stock_test.go", "package stockcore\n\nimport \"testing\"\n\nfunc TestStockOps(t *testing.T) {\n\tv, err := Adjust(0, 15)\n\tif err != nil || v != 15 { t.Fatal(err) }\n\tif _, err := Adjust(v, -20); err == nil { t.Fatal(\"expected insufficient stock\") }\n}\n")
+	writeRepoFile(t, dir, "stock.go", "// Tệp stock.go quản lý phép điều chỉnh tồn kho không âm.\npackage stockcore\n\nimport \"errors\"\n\n// Adjust cộng hoặc trừ tồn kho và báo lỗi nếu số dư âm.\nfunc Adjust(cur, delta int) (int, error) {\n\tif cur+delta < 0 { return cur, errors.New(\"insufficient stock\") }\n\treturn cur + delta, nil\n}\n")
+	writeRepoFile(t, dir, "stock_test.go", "// Tệp stock_test.go kiểm thử phép cộng và trừ tồn kho.\npackage stockcore\n\nimport \"testing\"\n\n// TestStockOps xác minh nhập kho hợp lệ và chặn xuất quá tồn.\nfunc TestStockOps(t *testing.T) {\n\tv, err := Adjust(0, 15)\n\tif err != nil || v != 15 { t.Fatal(err) }\n\tif _, err := Adjust(v, -20); err == nil { t.Fatal(\"expected insufficient stock\") }\n}\n")
 	mustSenOK(t, dir, "verify", "TASK-001", "--", "go", "test", "-v", "./...")
 	mustSenOK(t, dir, "sdlc", "review", "--phase", "P5", "--author", "Senior Software Engineer", "--reviewer", "QA Engineer", "--ref", "rev-p5", "--verdict", "PASS")
 	mustSenOK(t, dir, "sdlc", "gate", "P5")
@@ -279,7 +279,7 @@ func TestSSDSSuite4_FullStandardLifecycleTraceabilityCIAAndAntiFakePass(t *testi
 	mustSenOK(t, dir, "sdlc", "gate", "P8")
 
 	doneOut := mustSenOK(t, dir, "done")
-	if !strings.Contains(doneOut, "Standard: SEN-STD-SDLC-001 v1.0.0") {
+	if !strings.Contains(doneOut, "Standard: SEN-STD-SDLC-001 v1.1.0") {
 		t.Fatalf("expected SSDS metadata in sen done output, got:\n%s", doneOut)
 	}
 }
@@ -288,7 +288,7 @@ func TestSSDSSuite4_FullStandardLifecycleTraceabilityCIAAndAntiFakePass(t *testi
 func TestSSDSSuite5_DecisionAuthorityExpressBrakeAndExpiredExceptions(t *testing.T) {
 	dir := t.TempDir()
 	writeRepoFile(t, dir, "go.mod", "module tradingcrit\n\ngo 1.22\n")
-	writeRepoFile(t, dir, "auth/ledger.go", "package auth\n\nfunc Verify() bool { return true }\n")
+	writeRepoFile(t, dir, "auth/ledger.go", "// Tệp ledger.go xác thực giao dịch trọng yếu.\npackage auth\n\n// Verify trả về kết quả xác thực hợp lệ.\nfunc Verify() bool { return true }\n")
 	mustSenOK(t, dir, "sdlc", "classify", "--prompt", "Xây dựng hệ thống thanh toán giao dịch chứng khoán", "--workflow", "WF_CRITICAL")
 
 	// 5A. Silence != Approval (§21): truyền --quote "" bị từ chối!
@@ -319,7 +319,7 @@ func TestSSDSSuite5_DecisionAuthorityExpressBrakeAndExpiredExceptions(t *testing
 	if brakeResp["decision"] != "force_ask" || !strings.Contains(rawBrake, "WF_CRITICAL") {
 		t.Fatalf("expected WF_CRITICAL under --express to return force_ask on auth/ledger.go, got: %s", rawBrake)
 	}
-	writeRepoFile(t, dir, "auth/ledger_test.go", "package auth\n\nimport \"testing\"\nfunc TestVerify(t *testing.T) { if !Verify() { t.Fatal() } }\n")
+	writeRepoFile(t, dir, "auth/ledger_test.go", "// Tệp ledger_test.go kiểm thử hàm Verify.\npackage auth\n\nimport \"testing\"\n\n// TestVerify xác minh Verify trả về true.\nfunc TestVerify(t *testing.T) { if !Verify() { t.Fatal() } }\n")
 	mustSenOK(t, dir, "verify", "T-CRIT", "--", "go", "test", "-v", "./...")
 
 	// 5C. Ngoại lệ EXC-001 đã hết hạn (2020-01-01T00:00:00Z) bắt buộc làm trượt cả `sen sdlc gate` lẫn `sen done`!
