@@ -161,8 +161,19 @@ try {
         }
     }
 
-    # Kiểm chứng mã băm SHA-256 trước khi sao chép tệp vào thư mục đích.
-    $actualHash = (Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Kiểm chứng mã băm SHA-256 trước khi sao chép tệp vào thư mục đích (dùng .NET SHA256 trực tiếp để không phụ thuộc module Get-FileHash).
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $fs = [System.IO.File]::OpenRead($sourceFile)
+        try {
+            $hashBytes = $sha.ComputeHash($fs)
+        } finally {
+            $fs.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    $actualHash = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
     if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
         $wantHash = $ExpectedSha256.Trim().ToLowerInvariant()
         if ($actualHash -ne $wantHash) {
