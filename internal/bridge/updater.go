@@ -25,12 +25,19 @@ type githubReleaseInfo struct {
 	HTMLURL string `json:"html_url"`
 }
 
-// RunWorkspaceUpdate kiểm tra bản phát hành mới nhất của Sen-VN và cập nhật an toàn các gói trong .agents/sen.lock.json.
+// RunWorkspaceUpdate kiểm tra bản phát hành mới của Sen-VN, đồng bộ gói đã cài và dò commit mới từ kho gốc thượng nguồn.
 func RunWorkspaceUpdate(ctx context.Context, root string, stdout io.Writer) error {
 	if err := checkLatestReleaseVersion(ctx, stdout); err != nil {
 		return err
 	}
-	return syncInstalledWorkspacePackages(ctx, root, stdout)
+	if err := syncInstalledWorkspacePackages(ctx, root, stdout); err != nil {
+		return err
+	}
+	if stdout != nil {
+		fmt.Fprintln(stdout, "Checking upstream companion & reference repositories:")
+	}
+	_, _ = CheckCompanionAndReferenceUpdates(ctx, root, stdout)
+	return nil
 }
 
 // checkLatestReleaseVersion truy vấn GitHub Releases API (hoặc SEN_UPDATE_API_URL trong sentest) và so sánh với CurrentVersion.
@@ -219,4 +226,3 @@ func parseSemverParts(v string) [3]int {
 	}
 	return out
 }
-

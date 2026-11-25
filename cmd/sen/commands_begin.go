@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
@@ -101,8 +102,9 @@ func cmdBegin(cwd string, args []string, stdout io.Writer) error {
 	return createAndSnapshotTask(st, root, opts, stdout)
 }
 
-// createAndSnapshotTask thực thi kiểm tra tường lửa pha SSDS, đối chiếu yêu cầu, chụp snapshot và lưu task mới vào SQLite.
+// createAndSnapshotTask thực thi kiểm tra tường lửa pha SSDS, đối chiếu yêu cầu, chụp snapshot, cảnh báo bề mặt an ninh và lưu task mới.
 func createAndSnapshotTask(st *storage.Store, root string, opts beginOptions, stdout io.Writer) error {
+	// Bước 1: Chuẩn hóa danh sách tệp phạm vi, kiểm tra tường lửa pha SSDS và đối chiếu mã yêu cầu R_i.
 	normFiles, err := resolveBeginFiles(root, opts.filesCSV)
 	if err != nil {
 		return err
@@ -123,6 +125,7 @@ func createAndSnapshotTask(st *storage.Store, root string, opts beginOptions, st
 	} else if kind == "" {
 		kind = "FEATURE"
 	}
+	// Bước 2: Chụp bản sao lưu snapshot từng byte trước chỉnh sửa và tính bậc rủi ro tự động.
 	if err := workspace.BeginTaskSnapshotWithFlags(st, root, opts.taskID, normFiles, opts.allowDelete, opts.allowEditTests); err != nil {
 		return err
 	}
@@ -135,6 +138,7 @@ func createAndSnapshotTask(st *storage.Store, root string, opts beginOptions, st
 	if title == "" {
 		title = fmt.Sprintf("%s (%s)", opts.taskID, strings.Join(reqIDs, ","))
 	}
+	// Bước 3: Lưu bản ghi task vào SQLite, đồng bộ trạng thái SSDS và phát chỉ thị đối kháng SEN-STD-SEC-001 nếu chạm bề mặt nhạy cảm.
 	if err := st.CreateTask(storage.Task{
 		ID:             opts.taskID,
 		ReqIDs:         reqIDs,
@@ -157,6 +161,9 @@ func createAndSnapshotTask(st *storage.Store, root string, opts beginOptions, st
 		opts.taskID, opts.phaseID, kind, risk, reqIDs, normFiles)
 	if len(reasons) > 0 {
 		fmt.Fprintf(stdout, "Risk factors: %s\n", strings.Join(reasons, "; "))
+	}
+	if secFiles := security.DetectSecuritySurfaceFiles(normFiles); len(secFiles) > 0 {
+		fmt.Fprintf(stdout, "[SEN-STD-SEC-001 ADVERSARIAL MANDATE] Security surface in scope (%v): happy-path unit tests are INSUFFICIENT — enforce Fail-Fast env secrets, zero runtime auto-seed shortcuts, proxy tail-IP, maxRedirects:0 allowlists, and adversarial boundary tests.\n", secFiles)
 	}
 	return nil
 }
@@ -285,4 +292,3 @@ func splitCSV(s string) []string {
 	}
 	return out
 }
-

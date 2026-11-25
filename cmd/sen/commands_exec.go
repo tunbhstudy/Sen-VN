@@ -17,8 +17,9 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// cmdVerify kiểm tra tính toàn vẹn phạm vi tệp, giới hạn <= 3 vòng sửa lỗi, chạy binary kiểm thử, kiểm định Comment/SEO và ghi bằng chứng.
+// cmdVerify kiểm tra tính toàn vẹn phạm vi tệp, giới hạn <= 3 vòng sửa lỗi, chạy binary kiểm thử, kiểm định Comment/SEO/Security và nhắc đóng pha.
 func cmdVerify(cwd string, args []string, stdout io.Writer) error {
+	// Bước 1: Mở sổ cái dự án, phân tích tham số dòng lệnh và kiểm tra khuôn dạng mã task hợp lệ.
 	root := resolveProjectRoot(cwd)
 	st, err := openExistingStore(root)
 	if err != nil {
@@ -32,26 +33,30 @@ func cmdVerify(cwd string, args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	skipSEO := fs.Bool("skip-seo", false, "bypass SEN-STD-SEO-001 web SEO checks for this verify run (requires human force_ask)")
 	skipComments := fs.Bool("skip-comments", false, "bypass SEN-STD-CODE-001 comment checks for this verify run (requires human force_ask)")
+	skipSecurity := fs.Bool("skip-security", false, "bypass SEN-STD-SEC-001 security & adversarial checks for this verify run (requires human force_ask)")
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
 	if len(fs.Args()) == 0 || strings.TrimSpace(fs.Args()[0]) == "" {
-		return errors.New("usage: sen verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]")
+		return errors.New("usage: sen verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]")
 	}
 	taskID := strings.TrimSpace(fs.Args()[0])
 	if err := workspace.ValidateTaskID(taskID); err != nil {
 		return err
 	}
+	// Bước 2: Chạy kiểm thử kèm bộ chuẩn Comment/SEO/Security và phát chỉ thị thúc đóng pha SDLC nếu đã đủ 100% yêu cầu.
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
 	}
 	vOpts := verify.VerifyOptions{
-		DomainProfile:   workspace.ResolveDomainProfile(root, cfg.DomainProfile),
-		SEOStandard:     cfg.SEOStandard,
-		CommentStandard: cfg.CommentStandard,
-		SkipSEO:         *skipSEO,
-		SkipComments:    *skipComments,
+		DomainProfile:    workspace.ResolveDomainProfile(root, cfg.DomainProfile),
+		SEOStandard:      cfg.SEOStandard,
+		CommentStandard:  cfg.CommentStandard,
+		SecurityStandard: "auto",
+		SkipSEO:          *skipSEO,
+		SkipComments:     *skipComments,
+		SkipSecurity:     *skipSecurity,
 	}
 	ev, err := verify.RunTaskVerificationWithOpts(
 		context.Background(), st, root, taskID, cfg.AllowedBinaries, cmdArgs, time.Duration(cfg.TimeoutSeconds)*time.Second, vOpts,
@@ -61,6 +66,9 @@ func cmdVerify(cwd string, args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "VERIFIED %s: strength=%s tests_ran=%d hash=%s\n",
 		taskID, ev.Strength, ev.TestsRan, workspace.ShortHash(ev.EntryHash))
+	if closureHint := bridge.RecordAndFormatPostVerifyClosure(st, root); closureHint != "" {
+		fmt.Fprint(stdout, closureHint)
+	}
 	return nil
 }
 
@@ -102,8 +110,9 @@ func cmdUndo(cwd string, args []string, stdout io.Writer) error {
 	return nil
 }
 
-// cmdDone thực thi cổng nghiệm thu đa chuyên ngành, SEO/Comment, tùy chọn auto-push Git Trust-Once và vòng theo dõi CI giới hạn.
+// cmdDone thực thi cổng nghiệm thu đa chuyên ngành, SEO/Comment/Security, tùy chọn auto-push Git Trust-Once và vòng theo dõi CI giới hạn.
 func cmdDone(cwd string, args []string, stdout io.Writer) error {
+	// Bước 1: Mở sổ cái dự án và phân tích đầy đủ các cờ điều khiển nghiệm thu, vệ sinh kho mã và Git/CI.
 	root := resolveProjectRoot(cwd)
 	st, err := openExistingStore(root)
 	if err != nil {
@@ -117,6 +126,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	skipSEO := fs.Bool("skip-seo", false, "bypass SEN-STD-SEO-001 gate (requires human force_ask)")
 	skipComments := fs.Bool("skip-comments", false, "bypass SEN-STD-CODE-001 gate (requires human force_ask)")
+	skipSecurity := fs.Bool("skip-security", false, "bypass SEN-STD-SEC-001 gate (requires human force_ask)")
 	skipHygiene := fs.Bool("skip-hygiene", false, "bypass SEN-STD-CI-001 CI-CLEAN-01 repo hygiene gate (requires human force_ask)")
 	pushFlag := fs.Bool("push", false, "stage verified scope files, commit, and push to origin")
 	allowMain := fs.Bool("allow-main", false, "grant Trust-Once auto-push approval for main/master on this project (requires human force_ask)")
@@ -147,17 +157,19 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		cfg.MaxCIRepairRounds = *maxCIRounds
 	}
 
-	// Thực thi cổng kiểm định tổng thể (evidence, requirements, SEO, comments) và hoãn đóng P6 của WF_FAST cho tới khi push/CI thành công.
+	// Thực thi cổng kiểm định tổng thể (evidence, requirements, SEO, comments, security) và hoãn đóng P6 của WF_FAST cho tới khi push/CI thành công.
 	opts := verify.DoneOptions{
-		Version:         workspace.CurrentVersion,
-		DomainProfile:   workspace.ResolveDomainProfile(root, cfg.DomainProfile),
-		ExpressMode:     cfg.ExpressMode,
-		Companions:      bridge.DetectCompanions(root).FormatCompact(),
-		SEOStandard:     cfg.SEOStandard,
-		CommentStandard: cfg.CommentStandard,
-		SkipSEO:         *skipSEO,
-		SkipComments:    *skipComments,
-		DeferFastP6:     doPush,
+		Version:          workspace.CurrentVersion,
+		DomainProfile:    workspace.ResolveDomainProfile(root, cfg.DomainProfile),
+		ExpressMode:      cfg.ExpressMode,
+		Companions:       bridge.DetectCompanions(root).FormatCompact(),
+		SEOStandard:      cfg.SEOStandard,
+		CommentStandard:  cfg.CommentStandard,
+		SecurityStandard: "auto",
+		SkipSEO:          *skipSEO,
+		SkipComments:     *skipComments,
+		SkipSecurity:     *skipSecurity,
+		DeferFastP6:      doPush,
 	}
 	report, err := verify.EvaluateDoneGateWithOpts(
 		context.Background(), st, root, cfg.AllowedBinaries, suiteArgs, time.Duration(cfg.TimeoutSeconds)*time.Second, opts,
@@ -165,6 +177,7 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	bridge.ClearClosurePending(root)
 	fmt.Fprintf(stdout, "SEN DONE — 100%% Requirements Verified\n\n%s", report.TableText)
 
 	// Nếu có --push: đẩy phạm vi đã VERIFIED theo cổng Trust-Once, theo dõi CI (nếu bật) rồi mới chốt P6 COMPLETED cho WF_FAST.

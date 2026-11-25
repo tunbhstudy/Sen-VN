@@ -268,8 +268,12 @@ func hasStandaloneManifest(dirAbs string) bool {
 	return false
 }
 
-// IsUmbrellaMultiProjectDir nhận diện thư mục mẹ đa dự án (chứa các dự án con có .git hoặc .sen riêng ở tầng 1–2).
+// UmbrellaMarkerFile đánh dấu tường minh thư mục gốc của không gian làm việc đa dự án được dựng qua `sen init --workspace-layout`.
+const UmbrellaMarkerFile = ".sen-workspace.json"
+
+// IsUmbrellaMultiProjectDir nhận diện thư mục mẹ đa dự án (có dấu .sen-workspace.json hoặc chứa dự án con có .git/.sen ở tầng 1–2).
 func IsUmbrellaMultiProjectDir(dir string) bool {
+	// Bước 1: Kiểm tra đường dẫn hợp lệ, không phải dự án đơn lẻ có .sen/state.db và ưu tiên nhận diện dấu .sen-workspace.json.
 	trimmed := strings.TrimSpace(dir)
 	if trimmed == "" {
 		return false
@@ -281,6 +285,10 @@ func IsUmbrellaMultiProjectDir(dir string) bool {
 	if pathExists(filepath.Join(absDir, ".sen", "state.db")) {
 		return false
 	}
+	if pathExists(filepath.Join(absDir, UmbrellaMarkerFile)) {
+		return true
+	}
+	// Bước 2: Dò tối đa 2 tầng con trực tiếp để phát hiện kho mã độc lập (.git, .sen/state.db hoặc tệp manifest).
 	lvl1, err := os.ReadDir(absDir)
 	if err != nil {
 		return false
@@ -308,6 +316,31 @@ func IsUmbrellaMultiProjectDir(dir string) bool {
 		}
 	}
 	return false
+}
+
+// FindUmbrellaWorkspaceRoot dò ngược tối đa 4 cấp cha từ startDir để tìm thư mục gốc Workspace có .sen-workspace.json hoặc References/Companions.
+func FindUmbrellaWorkspaceRoot(startDir string) string {
+	trimmed := strings.TrimSpace(startDir)
+	if trimmed == "" {
+		return ""
+	}
+	cur, err := filepath.Abs(trimmed)
+	if err != nil {
+		cur = filepath.Clean(trimmed)
+	}
+	// Dò ngược từng cấp thư mục cha để định vị gốc không gian làm việc chung.
+	for depth := 0; depth <= 4 && cur != ""; depth++ {
+		if pathExists(filepath.Join(cur, UmbrellaMarkerFile)) ||
+			pathExists(filepath.Join(cur, "References", "Companions")) {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return ""
 }
 
 // isUmbrellaIgnoredChild bỏ qua các thư mục hệ thống/cấu hình dùng chung khi quét dự án con trong Workspace mẹ.

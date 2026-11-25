@@ -32,14 +32,14 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `Sen-VN v1.4.0 — Deterministic AI Coding, Dual-Mode SSDS & Multi-Standard Referee (9 Commands)
 
 Usage:
-  sen [--project <dir>] init [--mode <auto|personal|enterprise>] [--seo <auto|on|off>] [--comments <auto|on|off>] [--lang <auto|vi|en>] [--with-companions] [--install-companions] [--packs <list|all|csv>] [--install-toolchain <list|auto|go,node,python,ffmpeg>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update]
+  sen [--project <dir>] init [--workspace-layout] [--mode <auto|personal|enterprise>] [--seo <auto|on|off>] [--comments <auto|on|off>] [--lang <auto|vi|en>] [--with-companions] [--install-companions] [--packs <list|all|csv>] [--install-toolchain <list|auto|go,node,python,ffmpeg>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update] [--sync-upstream]
   sen [--project <dir>] brief [--path <file>] [--hook [event]]
   sen [--project <dir>] intake --quote "<raw>" --req "<summary>" [--bugfix] [--security] [--vn-law] [--express]
   sen [--project <dir>] intake --rule "<text>" [--quote "<raw>"] [--glob "*"] [--replace <id>] [--delete <id>]
   sen [--project <dir>] begin <task_id> --reqs R1,R2 --files f1,f2 [--phase P5] [--components C1,C2] [--kind feature|bugfix|ui] [--allow-delete] [--allow-edit-tests] [--parallel] [--express] [--title "..."]
-  sen [--project <dir>] verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]
+  sen [--project <dir>] verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]
   sen [--project <dir>] undo [task_id]
-  sen [--project <dir>] done [--skip-seo] [--skip-comments] [--skip-hygiene] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]
+  sen [--project <dir>] done [--skip-seo] [--skip-comments] [--skip-security] [--skip-hygiene] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]
   sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--approve-auto-push-main] [--revoke-auto-push-main] [--clean-repo]
   sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]`)
 }

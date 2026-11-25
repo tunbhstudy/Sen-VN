@@ -2,17 +2,18 @@
 
 Always follow this 9-command workflow (`sen` on PATH or `./bin/sen`). Only `sen` creates verification & governance evidence.
 
-## 1. Dual-Mode SSDS Activation & Linked Standards (SEN-STD-SDLC-001 v1.1.0)
+## 1. Dual-Mode SSDS, Proactive Closure & Linked Standards (SEN-STD-SDLC-001 v1.1.0)
 1. **Dual-Mode Auto-Activation (§3.3):** Solo/personal tasks auto-start in `WF_FAST` (`P5 -> P6`, zero `P0..P3` doc ceremony, full technical guardrails). Team/enterprise repos or critical domains auto-escalate to `WF_STANDARD | WF_CRITICAL` (`P0..P9`). Override via `sen init --mode personal|enterprise` or `sen sdlc classify --workflow ...`.
-2. **SDLC Lifecycle & Gates:** `sen sdlc status [--report]` | `sen sdlc gate [P]` | `sen sdlc review ...` | `sen sdlc approve --phase P --quote "..."` | `sen sdlc impact|exception|sync|version`.
-3. **Linked Standards:** `SEN-STD-CODE-001` (diff-aware file header, function doc, signature sync, complex block comments) + `SEN-STD-SEO-001` (auto-active on `web` profile) + `SEN-STD-CI-001` (Trust-Once `main`/`master` auto-push & `<= 3` CI repair rounds).
+2. **Proactive SDLC Closure (No Stranded P5):** Never stop at `P5 IN_PROGRESS` once active requirements verify — immediately run `sen done` (`WF_FAST`) or independent review + `sen sdlc gate P5` to enter `P6` (QA & Adversarial Security Audit), or explicitly propose closing `P5 -> P6` to the user.
+3. **Linked Standards:** `SEN-STD-CODE-001` (diff-aware comments) + `SEN-STD-SEO-001` (`web` SEO) + `SEN-STD-SEC-001` (Fail-Fast env secrets, zero hardcoded passwords/runtime auto-seed shortcuts, proxy tail-IP, `maxRedirects: 0` allowlists, adversarial boundary tests over happy-path unit tests) + `SEN-STD-CI-001` (Trust-Once push & `<= 3` CI repair rounds).
 
 ## 2. Bookend Implementation, Verification & Delivery Commands
 1. **Orient & Intake:** Run `sen brief` at session start; capture intent via `sen intake --quote "<exact>" --req "<summary>" [--bugfix] [--security] [--vn-law] [--express]`.
 2. **Begin:** Declare requirement links & exact file scope: `sen begin <task_id> --reqs R1 --files path/a.go,path/a_test.go [--phase P5] [--kind feature|bugfix|ui]`.
-3. **Verify / Undo / Done:** `sen verify <task_id> [--skip-seo] [--skip-comments] -- <bin> [args...]` (`<= 3` repair rounds), `sen undo [task_id]`, `sen status [--approve] [--rekey-hmac] [--approve-auto-push-main]`, `sen done [--push] [--allow-main] [--watch-ci]`.
+3. **Verify / Undo / Done:** `sen verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]` (`<= 3` repair rounds), `sen undo [task_id]`, `sen status [--approve] [--rekey-hmac] [--approve-auto-push-main]`, `sen done [--skip-security] [--push] [--allow-main] [--watch-ci]`.
 
 ## 3. Non-Negotiable Guardrails & Progressive Companion Routing
 - **Language Lock & Execution Narration:** Mirror the user's language 100% (never mix languages or paste foreign-language skill menus); before major edits or commands, briefly explain what you are doing, why, and which files are touched.
-- Never edit `.sen/`, cross subprojects, bypass `--skip-seo`/`--skip-comments`/`--skip-hygiene` without human confirmation, stage `.env`/keys/junk, claim `PASS` without evidence, or mutate locked tests / raw media (`raw/`, `master/`, `footage/`, `originals/`).
-- Route installed companions: `sen-dialectical`, `systematic-debugging` (`--bugfix`), `brainstorming` + `writing-plans`, `security-audit` (`--security`), `vn-law-check` (`--vn-law`), `sen-skill-capture`.
+- **Anti-Unit-Test-Illusion & Zero Convenience Shortcuts:** Passing unit tests only prove happy-path logic — for auth/proxy/crawler/API surfaces, write adversarial tests (spoofed `X-Forwarded-For` chains, DNS rebinding/302 redirects) and fail fast on missing env vars instead of shipping default credentials or runtime seed backdoors.
+- Never edit `.sen/`, cross subprojects, bypass `--skip-seo`/`--skip-comments`/`--skip-security`/`--skip-hygiene` without human confirmation, stage `.env`/keys/junk, claim `PASS` without evidence, or mutate locked tests / raw media (`raw/`, `master/`, `footage/`, `originals/`).
+- Route installed companions: `sen-dialectical`, `systematic-debugging` (`--bugfix`), `brainstorming` + `writing-plans`, `security-audit` (`--security` / `P6`), `vn-law-check` (`--vn-law`), `sen-skill-capture`.

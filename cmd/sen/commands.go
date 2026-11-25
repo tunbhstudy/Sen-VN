@@ -38,7 +38,9 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	commentsFlag := fs.String("comments", "auto", "code comment standard: auto|on|off")
 	langFlag := fs.String("lang", "auto", "response language lock: auto|vi|en")
 	expressFlag := fs.Bool("express", false, "enable autonomous express mode")
-	updateFlag := fs.Bool("update", false, "check Sen-VN updates and sync installed packages")
+	updateFlag := fs.Bool("update", false, "check Sen-VN & upstream reference updates and sync pinned packages")
+	workspaceLayout := fs.Bool("workspace-layout", false, "scaffold canonical multi-project Workspace (Platform, Projects, References, Scratch, .agents)")
+	syncUpstream := fs.Bool("sync-upstream", false, "fast-forward References/* Git repos and sync verified companions (requires human force_ask)")
 	agyHooks := fs.Bool("agy-hooks", false, "write .agents/hooks.json")
 	overwriteAgents := fs.Bool("overwrite-agents", false, "overwrite AGENTS.md")
 	if err := fs.Parse(reordered); err != nil {
@@ -54,7 +56,18 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		fmt.Fprint(stdout, bridge.FormatToolchainsCatalog())
 		return nil
 	}
+	// Xử lý dựng khung Workspace đa dự án (--workspace-layout) và đồng bộ kho tham chiếu (--sync-upstream) mà không tạo .sen/state.db ở gốc mẹ.
+	if *workspaceLayout {
+		absTarget, aErr := filepath.Abs(cwd)
+		if aErr != nil {
+			absTarget = cwd
+		}
+		return runScaffoldWorkspaceLayout(absTarget, *installCompanions, *packsFlag, stdout)
+	}
 	root := resolveProjectRoot(cwd)
+	if *syncUpstream {
+		return bridge.SyncUpstreamRepositories(context.Background(), root, stdout)
+	}
 	if *updateFlag && !*installCompanions && strings.TrimSpace(*packsFlag) == "" && strings.TrimSpace(*toolchainFlag) == "" {
 		return bridge.RunWorkspaceUpdate(context.Background(), root, stdout)
 	}
@@ -112,6 +125,30 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	if *withCompanions || *installCompanions || comp.AntigravityEnv {
 		fmt.Fprintf(stdout, "Companions: %s\n", comp.FormatCompact())
 	}
+	return nil
+}
+
+// runScaffoldWorkspaceLayout tạo cấu trúc 5 phân khu chuẩn cho Workspace đa dự án và đồng bộ gói đồng hành vào .agents/ gốc.
+func runScaffoldWorkspaceLayout(targetRoot string, installRemoteCompanions bool, packsCSV string, stdout io.Writer) error {
+	// Bước 1: Tạo các thư mục phân khu chuẩn (Platform, Projects, References, Scratch, .agents) và tệp .sen-workspace.json.
+	created, err := workspace.ScaffoldWorkspaceLayout(targetRoot)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Scaffolded Sen-VN Umbrella Workspace in %s (created=%d)\n", targetRoot, len(created))
+	for _, c := range created {
+		fmt.Fprintf(stdout, "  [+] %s\n", c)
+	}
+	// Bước 2: Ưu tiên đồng bộ gói đồng hành sẵn có từ References/Companions sang .agents/ gốc, sau đó cài bổ sung nếu yêu cầu.
+	if _, sErr := bridge.SyncCompanionsFromReferences(targetRoot, false, stdout); sErr != nil {
+		return sErr
+	}
+	if installRemoteCompanions || strings.TrimSpace(packsCSV) != "" {
+		if _, iErr := bridge.InstallCompanionsAndPacks(context.Background(), targetRoot, installRemoteCompanions, packsCSV, stdout); iErr != nil {
+			return iErr
+		}
+	}
+	fmt.Fprintf(stdout, "Companions: %s\n", bridge.DetectCompanions(targetRoot).FormatCompact())
 	return nil
 }
 

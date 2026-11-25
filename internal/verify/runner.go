@@ -13,18 +13,21 @@ import (
 
 	"github.com/developerfs0110/Sen-VN/internal/redact"
 	"github.com/developerfs0110/Sen-VN/internal/standards/comment"
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/standards/seo"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// VerifyOptions cấu hình các tiêu chuẩn kiểm định tự động (SEO Web và Comment mã nguồn) chạy kèm trong sen verify.
+// VerifyOptions cấu hình các tiêu chuẩn kiểm định tự động (SEO Web, Comment mã nguồn và An ninh SEN-STD-SEC-001) chạy kèm trong sen verify.
 type VerifyOptions struct {
-	DomainProfile   string
-	SEOStandard     string
-	CommentStandard string
-	SkipSEO         bool
-	SkipComments    bool
+	DomainProfile    string
+	SEOStandard      string
+	CommentStandard  string
+	SecurityStandard string
+	SkipSEO          bool
+	SkipComments     bool
+	SkipSecurity     bool
 }
 
 // maxStoredOutputBytes giới hạn dung lượng đầu ra lưu trong SQLite ở mức 64KB để giữ tệp state.db gọn nhẹ.
@@ -110,7 +113,7 @@ func RunTaskVerification(
 	timeout time.Duration,
 ) (*storage.Evidence, error) {
 	return RunTaskVerificationWithOpts(ctx, st, root, taskID, allowedBins, cmdArgs, timeout, VerifyOptions{
-		SEOStandard: "off", CommentStandard: "off",
+		SEOStandard: "off", CommentStandard: "off", SecurityStandard: "off",
 	})
 }
 
@@ -192,7 +195,23 @@ func shouldRunSEOStandard(profile, setting string, skip bool) bool {
 	}
 }
 
-// finalizeTaskVerification áp dụng chính sách BUGFIX, kiểm định SEN-STD-CODE-001/SEN-STD-SEO-001, gắn nhãn [QUARANTINE 3/3] hoặc nâng __BASELINE__.
+// shouldRunSecurityStandard quyết định có kích hoạt kiểm định an ninh đối kháng SEN-STD-SEC-001 hay không theo cấu hình dự án.
+func shouldRunSecurityStandard(profile, setting string, skip bool) bool {
+	if skip {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(setting)) {
+	case "off":
+		return false
+	case "on":
+		return true
+	default:
+		p := strings.ToLower(strings.TrimSpace(profile))
+		return p == "" || p == "code" || p == "web"
+	}
+}
+
+// finalizeTaskVerification áp dụng chính sách BUGFIX, kiểm định Comment/SEO/Security, gắn nhãn [QUARANTINE 3/3] hoặc nâng __BASELINE__.
 func finalizeTaskVerification(
 	st *storage.Store,
 	root string,
@@ -201,13 +220,14 @@ func finalizeTaskVerification(
 	res *execResult,
 	opts VerifyOptions,
 ) (*storage.Evidence, error) {
+	// Bước 1: Kiểm tra kết quả chạy test rỗng và ràng buộc độ mạnh TEST bắt buộc cho task sửa lỗi (BUGFIX).
 	policyErr := res.zeroTestErr
 	if policyErr == nil && taskRequiresTestStrength(st, task) && (res.strength != "TEST" || res.testsRan <= 0) {
 		policyErr = fmt.Errorf("BUGFIX task %q requires TEST verification strength with tests_ran > 0 (got %s, tests_ran=%d)",
 			task.ID, res.strength, res.testsRan)
 	}
 
-	// Chạy kiểm định Comment (diff-aware) và SEO Web ngay sau khi lệnh kiểm thử thoát mã 0 để cộng vào trần Quarantine 3/3 nếu vi phạm.
+	// Bước 2: Chạy kiểm định Comment (SEN-STD-CODE-001), SEO Web (SEN-STD-SEO-001) và An ninh (SEN-STD-SEC-001) ngay sau khi test thoát mã 0.
 	var auditMarkers []string
 	if policyErr == nil && res.rawExitCode == 0 && res.execErr == nil {
 		resolvedProf := workspace.ResolveDomainProfile(root, opts.DomainProfile)
@@ -228,6 +248,7 @@ func finalizeTaskVerification(
 			auditMarkers = append(auditMarkers, "[comment_audit=SKIPPED]")
 		}
 
+		// Bước 3: Kiểm định chuẩn SEO Web và chuẩn an ninh đối kháng SEN-STD-SEC-001 (chặn mã đi tắt & ngộ nhận Unit Test).
 		if policyErr == nil && shouldRunSEOStandard(resolvedProf, opts.SEOStandard, opts.SkipSEO) {
 			seoRep, sErr := seo.AuditProject(root, task.ScopeFiles, false)
 			if sErr != nil {
@@ -244,8 +265,26 @@ func finalizeTaskVerification(
 		} else if opts.SkipSEO {
 			auditMarkers = append(auditMarkers, "[seo_audit=SKIPPED]")
 		}
+
+		if policyErr == nil && shouldRunSecurityStandard(resolvedProf, opts.SecurityStandard, opts.SkipSecurity) {
+			secRep, secErr := security.AuditScopeFiles(st, root, task.ID, task.ScopeFiles)
+			if secErr != nil {
+				policyErr = fmt.Errorf("SEN-STD-SEC-001 audit error: %w", secErr)
+			} else if !secRep.Passed {
+				var lines []string
+				for _, f := range secRep.Findings {
+					lines = append(lines, fmt.Sprintf("[%s] %s:%d — %s", f.RuleID, f.File, f.Line, f.Message))
+				}
+				policyErr = fmt.Errorf("SEN-STD-SEC-001 security violation (%d): %s", len(secRep.Findings), strings.Join(lines, "; "))
+			} else {
+				auditMarkers = append(auditMarkers, "[security_audit=PASS]")
+			}
+		} else if opts.SkipSecurity {
+			auditMarkers = append(auditMarkers, "[security_audit=SKIPPED]")
+		}
 	}
 
+	// Bước 4: Lưu bản ghi bằng chứng đã ký neo HMAC và xử lý tăng đếm Quarantine 3/3 nếu bất kỳ cổng nào thất bại.
 	storedExit := res.rawExitCode
 	storedOut := res.redactedOutput
 	if len(auditMarkers) > 0 {
@@ -283,6 +322,7 @@ func finalizeTaskVerification(
 		return ev, retErr
 	}
 
+	// Bước 5: Nâng ảnh chụp __BASELINE__, chuyển task sang VERIFIED và xóa cờ đặt lại Quarantine khi toàn bộ kiểm định đạt PASS.
 	if err := workspace.AdvanceBaseline(st, root, task.ScopeFiles); err != nil {
 		return ev, fmt.Errorf("advance baseline: %w", err)
 	}

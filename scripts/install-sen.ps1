@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Trình cài đặt và cập nhật `sen.exe` v1.4.0 + SSDS v1.1.0 an toàn cho Windows (không cần quyền Quản trị viên / UAC).
 .DESCRIPTION
@@ -23,6 +23,9 @@ param(
 
     [Parameter(Mandatory = $false)]
     [string]$Workspace = "",
+
+    [Parameter(Mandatory = $false)]
+    [switch]$InitWorkspaceLayout,
 
     [Parameter(Mandatory = $false)]
     [string]$Packs = "",
@@ -236,7 +239,12 @@ try {
         }
         $wsPath = (Resolve-Path -LiteralPath $Workspace).Path
         $initArgs = @("init")
-        if ($Update -and (Test-Path -LiteralPath (Join-Path $wsPath ".sen\state.db")) -and [string]::IsNullOrWhiteSpace($Packs)) {
+        if ($InitWorkspaceLayout) {
+            $initArgs += "--workspace-layout"
+            if (-not $SkipCompanions) { $initArgs += "--install-companions" }
+            if (-not [string]::IsNullOrWhiteSpace($Packs)) { $initArgs += @("--packs", $Packs) }
+        }
+        elseif ($Update -and (Test-Path -LiteralPath (Join-Path $wsPath ".sen\state.db")) -and [string]::IsNullOrWhiteSpace($Packs)) {
             $initArgs += "--update"
         }
         else {

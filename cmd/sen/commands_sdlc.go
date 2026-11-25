@@ -268,8 +268,9 @@ func sdlcStatus(cwd string, args []string, stdout io.Writer) error {
 	return nil
 }
 
-// sdlcGate thực thi cổng kiểm định chất lượng của một pha SDLC, đồng bộ tệp trạng thái và thông báo rõ nếu chờ User phê duyệt.
+// sdlcGate thực thi cổng kiểm định chất lượng của một pha SDLC, xóa cờ nhắc đóng pha, đồng bộ tệp trạng thái và báo rõ nếu chờ User duyệt.
 func sdlcGate(cwd string, args []string, stdout io.Writer) error {
+	// Bước 1: Phân tích tham số --phase và nạp thông tin dự án SSDS đang hoạt động từ SQLite.
 	reordered := reorderFlagsFirst(args, map[string]bool{"phase": true})
 	fs := flag.NewFlagSet("sdlc gate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -300,6 +301,7 @@ func sdlcGate(cwd string, args []string, stdout io.Writer) error {
 		phaseID = proj.CurrentPhase
 	}
 
+	// Bước 2: Chạy bộ kiểm định cổng chất lượng pha, đồng bộ tệp trạng thái và kết xuất chi tiết lỗi nếu FAIL.
 	gate, ph, err := ssds.RunPhaseGate(st, root, phaseID)
 	if err != nil {
 		return err
@@ -324,6 +326,8 @@ func sdlcGate(cwd string, args []string, stdout io.Writer) error {
 			gate.PhaseID, len(gate.Violations), strings.Join(gate.Violations, "; "))
 	}
 
+	// Bước 3: Xóa cờ nhắc đóng pha treo và in hướng dẫn phê duyệt của người dùng (nếu ở trạng thái REVIEW_REQUIRED) hoặc pha kế tiếp.
+	bridge.ClearClosurePending(root)
 	updatedProj, _ := st.GetSSDSProject()
 	if ph != nil && ph.Status == "REVIEW_REQUIRED" {
 		fmt.Fprintf(stdout, "\n[USER NOTIFICATION — HUMAN APPROVAL REQUIRED (SSDS §21/§22)]\n")

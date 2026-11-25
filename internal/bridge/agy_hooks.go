@@ -138,13 +138,17 @@ func HandleAntigravityHookWithEvent(st *storage.Store, root, fallbackEvent strin
 	}
 }
 
-// handleSessionStart bơm bản tóm tắt ngữ cảnh (bao gồm pha SSDS, vai trò, task kế tiếp và chỉ thị khóa ngôn ngữ/giải thích) vào đầu phiên.
+// handleSessionStart bơm bản tóm tắt ngữ cảnh, thông báo cập nhật kho tham chiếu 24h (nếu có) và chỉ thị khóa ngôn ngữ vào đầu phiên.
 func handleSessionStart(st *storage.Store, root string, stdout io.Writer) error {
 	if st == nil {
 		return writeJSON(stdout, map[string]any{})
 	}
 	lang := ResolveAndPersistLanguage(root, "", ReadConfiguredLanguage(root))
-	brief := FormatBrief(st, root, "") + "\n" + BuildNarrationLanguageDirective(lang)
+	brief := FormatBrief(st, root, "")
+	if upNotice := MaybeBuildPeriodicUpstreamNotice(root); upNotice != "" {
+		brief += upNotice + "\n"
+	}
+	brief += BuildNarrationLanguageDirective(lang)
 	return writeJSON(stdout, map[string]any{
 		"injectSteps": []map[string]any{
 			{"systemMessage": map[string]any{"systemMessage": brief}},
@@ -271,6 +275,13 @@ func handleStopHook(st *storage.Store, root string, p hookPayload, stdout io.Wri
 	}
 	if proj, _ := st.GetSSDSProject(); proj != nil {
 		_ = ssds.SyncProjectStateFiles(st, root)
+	}
+	// Nhắc đóng pha một lần duy nhất nếu vừa verify xong 100% yêu cầu mà AI định dừng sớm tại P5 IN_PROGRESS.
+	if closureReason := ConsumeClosurePending(st, root); closureReason != "" {
+		return writeJSON(stdout, map[string]any{
+			"decision": "continue",
+			"reason":   closureReason,
+		})
 	}
 	return writeJSON(stdout, map[string]any{"decision": "allow"})
 }

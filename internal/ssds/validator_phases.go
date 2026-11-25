@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 )
 
@@ -103,7 +104,7 @@ func validatePhase5Implementation(st *storage.Store, res *GateResult) {
 	}
 }
 
-// validatePhase6QAAndSecurity chặn tuyệt đối báo cáo láo PASS (§11), kiểm tra lỗi P0/P1 tồn đọng và đối soát truy vết 6 mắt xích.
+// validatePhase6QAAndSecurity chặn tuyệt đối báo cáo láo PASS (§11), quét an ninh đối kháng SEN-STD-SEC-001, lỗi P0/P1 và đối soát 6 mắt xích.
 func validatePhase6QAAndSecurity(st *storage.Store, root string, res *GateResult) {
 	if err := st.VerifyEvidenceChain(); err != nil {
 		res.Violations = append(res.Violations, fmt.Sprintf("SSDS §20 evidence chain tampered: %v", err))
@@ -120,6 +121,17 @@ func validatePhase6QAAndSecurity(st *storage.Store, root string, res *GateResult
 	if rawRes, err := os.ReadFile(resPath); err == nil {
 		if reClaimedPass.Match(rawRes) && passingTestRuns == 0 {
 			res.Violations = append(res.Violations, "SSDS §11 violation: unexecuted tests reported as PASS (0 passing TEST runs in evidence ledger)")
+		}
+	}
+
+	// Cổng an ninh đối kháng P6 (SEN-STD-SEC-001): quét toàn diện kho mã để chặn mã đi tắt tiện lợi và ngộ nhận Unit Test.
+	if strings.TrimSpace(root) != "" {
+		if secRep, sErr := security.AuditProjectFiles(root); sErr != nil {
+			res.Violations = append(res.Violations, fmt.Sprintf("SEN-STD-SEC-001 security audit error: %v", sErr))
+		} else if secRep != nil && !secRep.Passed {
+			for _, f := range secRep.Findings {
+				res.Violations = append(res.Violations, fmt.Sprintf("SEN-STD-SEC-001 [%s] %s:%d — %s", f.RuleID, f.File, f.Line, f.Message))
+			}
 		}
 	}
 
@@ -149,4 +161,3 @@ func validatePhase7Release(st *storage.Store, root string, res *GateResult) {
 	res.Violations = append(res.Violations, traceViolations...)
 	validatePhase4Foundation(st, res)
 }
-

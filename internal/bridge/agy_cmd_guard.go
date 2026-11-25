@@ -10,8 +10,8 @@ import (
 var (
 	// reDotSenRef phát hiện tham chiếu trực tiếp tới thư mục sổ cái nội bộ .sen.
 	reDotSenRef = regexp.MustCompile(`(?i)(^|[\s"'/\\=])\.sen($|[\s"'/\\])`)
-	// reSenProtectedFiles phát hiện thao tác trực tiếp lên tệp cơ sở dữ liệu, chữ ký cấu hình hoặc bản sao lưu nâng cấp SSDS.
-	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|ledger\.hmac|\.secret_key|quarantine_reset_|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
+	// reSenProtectedFiles phát hiện thao tác trực tiếp lên tệp cơ sở dữ liệu, chữ ký cấu hình, cờ đóng pha hoặc bản sao lưu nâng cấp SSDS.
+	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|ledger\.hmac|\.secret_key|quarantine_reset_|closure_pending|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
 	// reSqliteAgainstSen phát hiện công cụ sqlite3 nhắm vào cơ sở dữ liệu nội bộ của Sen.
 	reSqliteAgainstSen = regexp.MustCompile(`(?i)\bsqlite3(?:\.exe)?\b[^\r\n]*\b(state\.db|ssds_|governance|evidence)\b`)
 	// reObfuscatedDotSen phát hiện hành vi nối chuỗi, globbing hoặc mã hóa PowerShell (-e/-ec/-en/-enc/-encodedcommand) nhắm tới .sen.
@@ -102,17 +102,24 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 				if matchesBoolFlag(clean, "skip-comments") {
 					return true, "SEN-STD-CODE-001 Gate: Human confirmation required before bypassing Code Comment checks via `--skip-comments`."
 				}
+				if matchesBoolFlag(clean, "skip-security") {
+					return true, "SEN-STD-SEC-001 Gate: Human confirmation required before bypassing Security & Adversarial checks via `--skip-security`."
+				}
 				if matchesBoolFlag(clean, "approve-auto-push-main") || matchesBoolFlag(clean, "allow-main") {
 					return true, "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."
 				}
 				if matchesBoolFlag(clean, "allow-edit-tests") {
 					return true, "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."
 				}
+				// Chặn tự ý bỏ qua vệ sinh kho mã hoặc tự động kéo mã bên thứ ba từ thượng nguồn mà chưa có lệnh người dùng.
 				if matchesBoolFlag(clean, "clean-repo") {
 					return true, "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before untracking junk files and updating `.gitignore` via `--clean-repo`."
 				}
 				if matchesBoolFlag(clean, "skip-hygiene") {
 					return true, "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before bypassing repository hygiene checks via `--skip-hygiene`."
+				}
+				if matchesBoolFlag(clean, "sync-upstream") {
+					return true, "Supply-Chain Security Gate: Human confirmation required before pulling and syncing upstream companion/reference repositories via `--sync-upstream`."
 				}
 				if val, ok := extractFlagValue(clean, rest, j, "seo"); ok && val == "off" {
 					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before disabling Web SEO checks via `--seo off`."

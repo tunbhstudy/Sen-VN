@@ -49,13 +49,71 @@ func NormalizeResponseLanguage(raw string) (string, error) {
 	return "", fmt.Errorf("invalid --lang %q: must be auto, vi, or en", raw)
 }
 
-// ProjectHMACKeyPath trả về đường dẫn khóa bí mật 32-byte lưu tại thư mục cấu hình cấp user của hệ điều hành (ngoài workspace .sen/).
-func ProjectHMACKeyPath(root string) (string, error) {
-	absRoot, err := filepath.Abs(root)
+// canonicalProjectPath phân giải cả Symlink lẫn NTFS Junction từng chặng (gọt tiền tố \??\ và \\?\) để luôn sinh duy nhất một khóa HMAC.
+func canonicalProjectPath(root string) string {
+	// Bước 1: Chuẩn hóa đường dẫn tuyệt đối và lặp tối đa 8 vòng phân giải os.Readlink trên từng chặng cho NTFS Junction.
+	cur, err := filepath.Abs(root)
 	if err != nil {
-		absRoot = filepath.Clean(root)
+		cur = filepath.Clean(root)
 	}
-	rootHash := sha256HexBytes([]byte(PathKey(absRoot)))
+	for hop := 0; hop < 8; hop++ {
+		next, changed := resolveOneReadlinkSegment(cur)
+		if !changed {
+			break
+		}
+		cur = next
+	}
+	// Bước 2: Chạy thêm EvalSymlinks chuẩn và cắt sạch các tiền tố thiết bị Windows (\??\, \\?\) trước khi băm khóa.
+	if realRoot, lErr := filepath.EvalSymlinks(cur); lErr == nil && strings.TrimSpace(realRoot) != "" {
+		cur = realRoot
+	}
+	return stripWindowsDevicePrefix(cur)
+}
+
+// resolveOneReadlinkSegment dò từ gốc xuống lá và thay thế chặng đầu tiên trả về đích hợp lệ qua os.Readlink (kể cả mklink /J).
+func resolveOneReadlinkSegment(absPath string) (string, bool) {
+	cleaned := stripWindowsDevicePrefix(absPath)
+	vol := filepath.VolumeName(cleaned)
+	rest := strings.TrimPrefix(cleaned[len(vol):], string(filepath.Separator))
+	if rest == "" {
+		return cleaned, false
+	}
+	parts := strings.Split(rest, string(filepath.Separator))
+	prefix := vol + string(filepath.Separator)
+	// Duyệt từng thành phần thư mục từ cha xuống con để bắt cả Junction nằm ở thư mục trung gian.
+	for i, part := range parts {
+		candidate := filepath.Join(prefix, part)
+		if target, err := os.Readlink(candidate); err == nil && strings.TrimSpace(target) != "" {
+			normTarget := stripWindowsDevicePrefix(target)
+			if !filepath.IsAbs(normTarget) {
+				normTarget = filepath.Join(filepath.Dir(candidate), normTarget)
+			}
+			if i+1 < len(parts) {
+				normTarget = filepath.Join(append([]string{normTarget}, parts[i+1:]...)...)
+			}
+			return filepath.Clean(normTarget), normTarget != cleaned
+		}
+		prefix = candidate
+	}
+	return cleaned, false
+}
+
+// stripWindowsDevicePrefix loại bỏ tiền tố đường dẫn thiết bị NT (\??\, \\?\UNC\, \\?\) để đồng nhất chuỗi đường dẫn ổ đĩa.
+func stripWindowsDevicePrefix(p string) string {
+	s := strings.TrimSpace(p)
+	s = strings.TrimPrefix(s, `\??\`)
+	if strings.HasPrefix(strings.ToUpper(s), `\\?\UNC\`) {
+		s = `\\` + s[8:]
+	} else if strings.HasPrefix(s, `\\?\`) {
+		s = s[4:]
+	}
+	return filepath.Clean(s)
+}
+
+// ProjectHMACKeyPath trả về đường dẫn khóa bí mật 32-byte (đã chuẩn hóa EvalSymlinks) lưu tại thư mục cấu hình cấp user ngoài workspace.
+func ProjectHMACKeyPath(root string) (string, error) {
+	canonRoot := canonicalProjectPath(root)
+	rootHash := sha256HexBytes([]byte(PathKey(canonRoot)))
 	keyName := rootHash[:24] + ".key"
 
 	cfgDir, err := os.UserConfigDir()
@@ -63,6 +121,20 @@ func ProjectHMACKeyPath(root string) (string, error) {
 		return filepath.Join(root, ".sen", ".secret_key"), nil
 	}
 	return filepath.Join(cfgDir, "sen-vn", "keys", keyName), nil
+}
+
+// rawProjectHMACKeyPath tính đường dẫn khóa theo chuỗi đường dẫn chưa phân giải Junction để tự động di trú khóa cũ không gây đứt gãy.
+func rawProjectHMACKeyPath(root string) (string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		absRoot = filepath.Clean(root)
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(cfgDir) == "" {
+		return "", err
+	}
+	rootHash := sha256HexBytes([]byte(PathKey(absRoot)))
+	return filepath.Join(cfgDir, "sen-vn", "keys", rootHash[:24]+".key"), nil
 }
 
 // EnsureProjectHMACKey đọc hoặc sinh mới khóa bí mật HMAC 32-byte tại thư mục user của OS (tự động di chuyển khóa cũ từ .sen/.secret_key).
@@ -191,11 +263,22 @@ func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 	return os.WriteFile(filepath.Join(senDir, "config.hmac"), []byte(mac+"\n"), 0o600)
 }
 
-// readExistingProjectHMACKey đọc khóa HMAC hiện có (ưu tiên khóa OS-level, dự phòng đọc khóa cũ .sen/.secret_key khi migrate).
+// readExistingProjectHMACKey đọc khóa HMAC hiện có (ưu tiên khóa chuẩn EvalSymlinks, tự đồng bộ từ đường dẫn Junction cũ hoặc .secret_key).
 func readExistingProjectHMACKey(root string) ([]byte, error) {
+	// Bước 1: Kiểm tra khóa tại đường dẫn vật lý đã phân giải EvalSymlinks.
 	osKeyPath, err := ProjectHMACKeyPath(root)
 	if err == nil {
 		if key, rErr := os.ReadFile(osKeyPath); rErr == nil && len(key) >= 32 {
+			return key, nil
+		}
+	}
+	// Bước 2: Hỗ trợ tự động sao chép khóa cũ sinh từ đường dẫn qua Junction trước khi có EvalSymlinks.
+	if rawKeyPath, rawErr := rawProjectHMACKeyPath(root); rawErr == nil && rawKeyPath != "" && rawKeyPath != osKeyPath {
+		if key, rErr := os.ReadFile(rawKeyPath); rErr == nil && len(key) >= 32 {
+			if osKeyPath != "" {
+				_ = os.MkdirAll(filepath.Dir(osKeyPath), 0o700)
+				_ = os.WriteFile(osKeyPath, key, 0o600)
+			}
 			return key, nil
 		}
 	}

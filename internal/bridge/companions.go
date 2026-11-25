@@ -44,14 +44,14 @@ func dirExists(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-// DetectCompanions dò ngược tối đa 3 cấp thư mục cha từ root để phát hiện superpowers, security-audit, vn-law-check và kỹ năng nội bộ.
+// DetectCompanions dò ngược tối đa 4 cấp thư mục cha từ root để phát hiện superpowers, security-audit, vn-law-check và kỹ năng nội bộ.
 func DetectCompanions(root string) CompanionStatus {
 	var st CompanionStatus
 	cur, err := filepath.Abs(root)
 	if err != nil {
 		cur = root
 	}
-	for depth := 0; depth <= 3 && cur != ""; depth++ {
+	for depth := 0; depth <= 4 && cur != ""; depth++ {
 		scanAgentsDirAtLevel(filepath.Join(cur, ".agents"), &st)
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -60,6 +60,19 @@ func DetectCompanions(root string) CompanionStatus {
 		cur = parent
 	}
 	return st
+}
+
+// GlobalAntigravityPluginsDir trả về đường dẫn thư mục plugin toàn cục (~/.gemini/config/plugins) nếu tồn tại trên máy.
+func GlobalAntigravityPluginsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	p := filepath.Join(home, ".gemini", "config", "plugins")
+	if dirExists(p) {
+		return p
+	}
+	return ""
 }
 
 // scanAgentsDirAtLevel kiểm tra sự tồn tại của từng gói kỹ năng trong một thư mục .agents cụ thể.
@@ -201,6 +214,7 @@ func FormatBrief(st *storage.Store, root, activePath string) string {
 		return b.String()
 	}
 
+	// Bước 1: Kết xuất thông tin phiên bản, phân loại và pha hiện hành của dự án SSDS (nếu đã kích hoạt).
 	if proj, _ := st.GetSSDSProject(); proj != nil {
 		phStatus := "IN_PROGRESS"
 		primaryRole := "Technical Lead"
@@ -217,6 +231,7 @@ func FormatBrief(st *storage.Store, root, activePath string) string {
 		}
 	}
 
+	// Bước 2: Tổng hợp cảnh báo task OPEN/QUARANTINE, danh sách luật dự án và chỉ thị đóng pha cho tập yêu cầu R_i.
 	verifiedTasks := appendTaskBriefWarnings(&b, st, root)
 	rules, _ := st.ListRules()
 	if len(rules) > 0 {
@@ -228,6 +243,7 @@ func FormatBrief(st *storage.Store, root, activePath string) string {
 		}
 	}
 
+	// Bước 3: Đối chiếu độ phủ yêu cầu để nhắc nhở tiếp tục lập trình hoặc buộc đóng pha SDLC ngay lập tức.
 	reqs, _ := st.ListRequirements()
 	var pending []string
 	for _, r := range reqs {
@@ -238,7 +254,7 @@ func FormatBrief(st *storage.Store, root, activePath string) string {
 	if len(pending) > 0 {
 		b.WriteString("pending_reqs: " + strings.Join(pending, " | ") + "\n")
 	} else if len(reqs) > 0 {
-		b.WriteString(fmt.Sprintf("reqs: %d/%d verified (ready for `sen done`)\n", len(reqs), len(reqs)))
+		b.WriteString(BuildClosureStatusLine(st, len(reqs)))
 	} else {
 		b.WriteString("reqs: none (capture user intent via `sen intake --quote ... --req ...`)\n")
 	}

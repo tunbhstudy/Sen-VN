@@ -14,6 +14,7 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/redact"
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
 	"github.com/developerfs0110/Sen-VN/internal/standards/comment"
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/standards/seo"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
@@ -22,17 +23,19 @@ import (
 // FinalGateTaskID định danh bản ghi bằng chứng cho lần chạy bộ kiểm thử tổng thể cuối cùng tại cổng sen done.
 const FinalGateTaskID = "__DONE__"
 
-// DoneOptions truyền siêu dữ liệu phiên bản, chuyên ngành, chế độ tự hành, tiêu chuẩn SEO/Comment và tùy chọn trì hoãn đóng P6 cho CI.
+// DoneOptions truyền siêu dữ liệu phiên bản, chuyên ngành, chế độ tự hành, tiêu chuẩn SEO/Comment/Security và tùy chọn trì hoãn đóng P6 cho CI.
 type DoneOptions struct {
-	Version         string
-	DomainProfile   string
-	ExpressMode     bool
-	Companions      string
-	SEOStandard     string
-	CommentStandard string
-	SkipSEO         bool
-	SkipComments    bool
-	DeferFastP6     bool
+	Version          string
+	DomainProfile    string
+	ExpressMode      bool
+	Companions       string
+	SEOStandard      string
+	CommentStandard  string
+	SecurityStandard string
+	SkipSEO          bool
+	SkipComments     bool
+	SkipSecurity     bool
+	DeferFastP6      bool
 }
 
 // DoneRow biểu diễn một dòng đối soát truy vết từ mã yêu cầu R_i tới bậc rủi ro và bằng chứng kiểm chứng đã pass.
@@ -65,11 +68,11 @@ func EvaluateDoneGate(
 	timeout time.Duration,
 ) (*DoneReport, error) {
 	return EvaluateDoneGateWithOpts(ctx, st, root, allowedBins, finalSuite, timeout, DoneOptions{
-		SEOStandard: "off", CommentStandard: "off",
+		SEOStandard: "off", CommentStandard: "off", SecurityStandard: "off",
 	})
 }
 
-// EvaluateDoneGateWithOpts kiểm chứng chuỗi băm, toàn vẹn thư mục, độ phủ 100% R_i, chuẩn SEO/Comment và xuất báo cáo bàn giao.
+// EvaluateDoneGateWithOpts kiểm chứng chuỗi băm, toàn vẹn thư mục, độ phủ 100% R_i, chuẩn SEO/Comment/Security và xuất báo cáo bàn giao.
 func EvaluateDoneGateWithOpts(
 	ctx context.Context,
 	st *storage.Store,
@@ -79,6 +82,7 @@ func EvaluateDoneGateWithOpts(
 	timeout time.Duration,
 	opts DoneOptions,
 ) (*DoneReport, error) {
+	// Bước 1: Chuẩn hóa tùy chọn, kiểm tra chuỗi băm bằng chứng/quản trị, đối soát 100% R_i và chạy bộ kiểm thử cuối cùng.
 	opts = normalizeDoneOptions(root, opts)
 	if err := verifyPreDoneState(st, root, opts.DeferFastP6); err != nil {
 		return nil, err
@@ -96,7 +100,7 @@ func EvaluateDoneGateWithOpts(
 		}
 	}
 
-	// Thực thi cổng nghiệm thu Comment (SEN-STD-CODE-001) và SEO Web (SEN-STD-SEO-001) trước khi đóng sen done.
+	// Bước 2: Thực thi cổng nghiệm thu Comment (SEN-STD-CODE-001), SEO Web (SEN-STD-SEO-001) và An ninh (SEN-STD-SEC-001).
 	var cmtReport *comment.CommentReport
 	if shouldRunCommentStandard(opts.DomainProfile, opts.CommentStandard, opts.SkipComments) {
 		cmtReport, err = comment.AuditVerifiedTasks(st, root)
@@ -121,6 +125,20 @@ func EvaluateDoneGateWithOpts(
 		}
 	}
 
+	// Bước 3: Quét an ninh đối kháng trên các task đã VERIFIED để chặn mã đi tắt tiện lợi và ngộ nhận Unit Test trước khi chốt.
+	var secReport *security.SecurityReport
+	if shouldRunSecurityStandard(opts.DomainProfile, opts.SecurityStandard, opts.SkipSecurity) {
+		secReport, err = security.AuditVerifiedTasks(st, root)
+		if err != nil {
+			return nil, fmt.Errorf("SEN-STD-SEC-001 audit error: %w", err)
+		}
+		if !secReport.Passed {
+			return nil, fmt.Errorf("SEN-STD-SEC-001 security gate failed (%d violation(s)):\n%s",
+				len(secReport.Findings), security.FormatReportMarkdown(secReport))
+		}
+	}
+
+	// Bước 4: Đóng pha P5/P6 tự động cho WF_FAST, xuất báo cáo .sen/delivery-report.md và đồng bộ tệp trạng thái SSDS.
 	proj, _ := st.GetSSDSProject()
 	if proj != nil && strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
 		if err := ssds.CompleteFastDonePhases(st, root, !opts.DeferFastP6); err != nil {
@@ -129,7 +147,7 @@ func EvaluateDoneGateWithOpts(
 		proj, _ = st.GetSSDSProject()
 	}
 
-	table := redact.ScrubText(formatCoverageTable(rows, finalEv, opts, proj, seoReport, cmtReport))
+	table := redact.ScrubText(formatCoverageTable(rows, finalEv, opts, proj, seoReport, cmtReport, secReport))
 	mdPath := filepath.Join(root, ".sen", "delivery-report.md")
 	if err := os.MkdirAll(filepath.Dir(mdPath), 0o755); err != nil {
 		return nil, err
@@ -325,9 +343,10 @@ func sanitizeCell(s string, max int) string {
 	return s
 }
 
-// formatCoverageTable định dạng siêu dữ liệu Sen-VN v1.4.0 / SSDS, bảng đối chiếu R_i và kết quả SEO/Comment.
-func formatCoverageTable(rows []DoneRow, finalEv *storage.Evidence, opts DoneOptions, proj *storage.SSDSProject, seoRep *seo.SEOReport, cmtRep *comment.CommentReport) string {
+// formatCoverageTable định dạng siêu dữ liệu Sen-VN v1.4.0 / SSDS, bảng đối chiếu R_i và kết quả kiểm định SEO/Comment/Security.
+func formatCoverageTable(rows []DoneRow, finalEv *storage.Evidence, opts DoneOptions, proj *storage.SSDSProject, seoRep *seo.SEOReport, cmtRep *comment.CommentReport, secRep *security.SecurityReport) string {
 	var b strings.Builder
+	// Bước 1: Ghi phần đầu siêu dữ liệu phiên bản Sen-VN, bậc quy trình SSDS, chuyên ngành và gói kỹ năng đồng hành.
 	expressLabel := "off"
 	if opts.ExpressMode {
 		expressLabel = "on"
@@ -340,6 +359,7 @@ func formatCoverageTable(rows []DoneRow, finalEv *storage.Evidence, opts DoneOpt
 	b.WriteString(fmt.Sprintf("- **Domain Profile:** `%s` | **Express Mode:** `%s`\n", opts.DomainProfile, expressLabel))
 	b.WriteString(fmt.Sprintf("- **Companions:** `%s`\n\n", opts.Companions))
 
+	// Bước 2: Kết xuất bảng truy vết từ mã yêu cầu R_i tới bậc rủi ro và bằng chứng kiểm thử thực tế.
 	b.WriteString("| Req | User Quote | Task | Risk Tier | Strength/Streams | Command |\n")
 	b.WriteString("|---|---|---|---|---|---|\n")
 	for _, r := range rows {
@@ -357,6 +377,7 @@ func formatCoverageTable(rows []DoneRow, finalEv *storage.Evidence, opts DoneOpt
 			sanitizeCell(r.Command, 56),
 		))
 	}
+	// Bước 3: Nối kết quả chạy bộ kiểm thử cuối cùng và báo cáo 3 cổng chuẩn Comment, SEO, Security.
 	if finalEv != nil {
 		b.WriteString(fmt.Sprintf("\n**Final Live Suite:** `%s` — `PASS` (`%s`, `%d` tests/streams, hash `%s`)\n",
 			finalEv.Command, finalEv.Strength, finalEv.TestsRan, workspace.ShortHash(finalEv.EntryHash)))
@@ -370,6 +391,11 @@ func formatCoverageTable(rows []DoneRow, finalEv *storage.Evidence, opts DoneOpt
 		b.WriteString("\n" + seo.FormatReportMarkdown(seoRep))
 	} else if opts.SkipSEO {
 		b.WriteString("\n- **Web SEO Audit (`SEN-STD-SEO-001`):** `SKIPPED` (explicit user-approved `--skip-seo`)\n")
+	}
+	if secRep != nil {
+		b.WriteString("\n" + security.FormatReportMarkdown(secRep))
+	} else if opts.SkipSecurity {
+		b.WriteString("\n- **Security & Adversarial Audit (`SEN-STD-SEC-001`):** `SKIPPED` (explicit user-approved `--skip-security`)\n")
 	}
 	return b.String()
 }
