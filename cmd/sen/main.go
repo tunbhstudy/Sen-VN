@@ -1,4 +1,4 @@
-// Package main cung cấp điểm vào CLI của Sen-VN v1.4.0 với đúng 9 lệnh cố định (Dual-Mode SSDS v1.1.0, SEO, Comment & Git/CI).
+// Package main cung cấp điểm vào CLI của Sen-VN với đúng 9 lệnh cố định (Dual-Mode SSDS v1.1.0, SEO, Comment, Security Audit & Git/CI).
 package main
 
 import (
@@ -27,9 +27,9 @@ func main() {
 	os.Exit(RunInDir(cwd, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// printUsage in bảng hướng dẫn sử dụng đúng 9 lệnh cốt lõi của Sen-VN v1.4.0 + SSDS v1.1.0.
+// printUsage in bảng hướng dẫn sử dụng đúng 9 lệnh cốt lõi của Sen-VN theo phiên bản hiện hành.
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `Sen-VN v1.4.0 — Deterministic AI Coding, Dual-Mode SSDS & Multi-Standard Referee (9 Commands)
+	fmt.Fprintf(w, `Sen-VN v%s — Deterministic AI Coding, Dual-Mode SSDS & Multi-Standard Referee (9 Commands)
 
 Usage:
   sen [--project <dir>] init [--workspace-layout] [--mode <auto|personal|enterprise>] [--seo <auto|on|off>] [--comments <auto|on|off>] [--lang <auto|vi|en>] [--with-companions] [--install-companions] [--packs <list|all|csv>] [--install-toolchain <list|auto|go,node,python,ffmpeg>] [--profile <auto|code|web|video|media|docs>] [--express] [--agy-hooks] [--update] [--sync-upstream]
@@ -41,11 +41,27 @@ Usage:
   sen [--project <dir>] undo [task_id]
   sen [--project <dir>] done [--skip-seo] [--skip-comments] [--skip-security] [--skip-hygiene] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]
   sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--approve-auto-push-main] [--revoke-auto-push-main] [--clean-repo]
-  sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]`)
+  sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]
+`, workspace.CurrentVersion)
 }
 
-// RunInDir điều phối và thực thi một trong 9 lệnh CLI cấp cao nhất của Sen-VN (hỗ trợ cờ --project cô lập đa dự án).
+// isHookBriefInvocation kiểm tra lệnh có phải `sen brief --hook ...` để bảo toàn luồng JSON thuần trên stdout.
+func isHookBriefInvocation(cmd string, args []string) bool {
+	if cmd != "brief" {
+		return false
+	}
+	for _, a := range args {
+		t := strings.TrimSpace(a)
+		if t == "--hook" || t == "-hook" || strings.HasPrefix(t, "--hook=") || strings.HasPrefix(t, "-hook=") {
+			return true
+		}
+	}
+	return false
+}
+
+// RunInDir điều phối và thực thi một trong 9 lệnh CLI cấp cao nhất của Sen-VN (hỗ trợ cờ --project cô lập đa dự án và in nhãn phiên bản).
 func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Bước 1: Tách cờ --project và xác định tên lệnh con hợp lệ.
 	effCwd, remArgs, flagErr := consumeLeadingProjectFlag(cwd, args)
 	if flagErr != nil {
 		fmt.Fprintf(stderr, "sen error: %v\n", flagErr)
@@ -58,6 +74,14 @@ func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writ
 	cmd := strings.TrimSpace(remArgs[0])
 	rest := remArgs[1:]
 
+	// Bước 2: In nhãn phiên bản [Sen-VN v<version>] cho mọi lệnh CLI thông thường (bỏ qua --hook JSON để giữ giao thức Antigravity).
+	validCmd := cmd == "init" || cmd == "brief" || cmd == "intake" || cmd == "begin" ||
+		cmd == "verify" || cmd == "undo" || cmd == "done" || cmd == "status" || cmd == "sdlc"
+	if validCmd && !isHookBriefInvocation(cmd, rest) {
+		fmt.Fprintf(stdout, "[Sen-VN v%s]\n", workspace.CurrentVersion)
+	}
+
+	// Bước 3: Định tuyến thực thi đúng lệnh con và báo lỗi chuẩn ra stderr nếu thất bại.
 	var err error
 	switch cmd {
 	case "init":

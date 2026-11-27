@@ -15,3 +15,5 @@
 | `TASK-V15-RELEASE` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/workspace/domain.go, plugin.json, CHANGELOG.md, v15_panoramic_security_audit_test.go |
 | `TASK-V15-TESTSYNC` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | e2e_plugin_wrapper_test.go, e2e_v11_test.go, internal/bridge/bridge_packages_test.go, internal/bridge/bridge_test.go, v14_dual_mode_standards_ci_test.go, v14_narration_hygiene_test.go |
 | `TASK-V15-SECFIX` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/standards/security/audit_gate.go, internal/bridge/agy_cmd_guard.go, internal/bridge/agy_hooks.go, v15_security_audit_hardening_test.go |
+| `TASK-V151-VERBANNER` | `P5` | R4, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | cmd/sen/main.go, internal/bridge/agy_lang.go, internal/bridge/templates.go, internal/workspace/domain.go, rules/AGENTS.md, AGENTS.md, plugin.json, CHANGELOG.md, v15_version_banner_test.go |
+| `TASK-V151-TESTSYNC` | `P5` | R4 |  | `VERIFIED` | `VERIFIED` | `PASS` | e2e_plugin_wrapper_test.go, e2e_v11_test.go, internal/bridge/bridge_packages_test.go, internal/bridge/bridge_test.go |

@@ -135,15 +135,16 @@ func DetectMultiPartOrQuestionPrompt(prompt string) bool {
 	return strings.Count(trimmed, "\n") >= 2 && len(trimmed) >= 120
 }
 
-// BuildNarrationLanguageDirective tạo chỉ thị ngắn gắn cuối cửa sổ ngữ cảnh để khóa ngôn ngữ, đọc toàn cảnh đa mục và giải thích trong lúc thực thi.
+// BuildNarrationLanguageDirective tạo chỉ thị ngắn gắn cuối cửa sổ ngữ cảnh để hiển thị phiên bản Sen, khóa ngôn ngữ, đọc toàn cảnh đa mục và giải thích trong lúc thực thi.
 func BuildNarrationLanguageDirective(lang string) string {
+	verTag := "[Sen-VN v" + workspace.CurrentVersion + "]"
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "vi":
-		return "[SEN NGÔN NGỮ=vi | GIẢI THÍCH=BẬT] Mọi phản hồi, hỏi xác nhận và menu chọn bước phải 100% bằng tiếng Việt (cấm trộn tiếng Anh hay chép nguyên văn menu skill tiếng Anh; chỉ giữ nguyên tên lệnh/đường dẫn/mã kỹ thuật). Luôn đọc toàn bộ các mục trong tin nhắn trước khi thực thi; trả lời đủ mọi câu hỏi và xác nhận ý hiểu cho tất cả các mục ngay đầu lượt (làm ngay phần đã chốt, dừng hỏi xác nhận phần yêu cầu mới/spec lớn). Trước mỗi bước sửa mã hoặc chạy lệnh quan trọng, báo ngắn 1-2 câu: đang làm gì, tại sao và chạm tệp nào."
+		return verTag + " [SEN NGÔN NGỮ=vi | GIẢI THÍCH=BẬT] Mỗi khi Sen được gọi trong phiên, luôn hiển thị nhãn phiên bản `" + verTag + "` ở đầu phản hồi để người dùng biết Sen đã kích hoạt và đang chạy phiên bản nào. Mọi phản hồi, hỏi xác nhận và menu chọn bước phải 100% bằng tiếng Việt (cấm trộn tiếng Anh hay chép nguyên văn menu skill tiếng Anh; chỉ giữ nguyên tên lệnh/đường dẫn/mã kỹ thuật). Luôn đọc toàn bộ các mục trong tin nhắn trước khi thực thi; trả lời đủ mọi câu hỏi và xác nhận ý hiểu cho tất cả các mục ngay đầu lượt (làm ngay phần đã chốt, dừng hỏi xác nhận phần yêu cầu mới/spec lớn). Trước mỗi bước sửa mã hoặc chạy lệnh quan trọng, báo ngắn 1-2 câu: đang làm gì, tại sao và chạm tệp nào."
 	case "en":
-		return "[SEN LANG=en | NARRATION=ON] Keep all replies, confirmations, and menus 100% in English without mixing languages. Read all items in the prompt first; answer every question and confirm understanding of every item upfront (execute agreed parts immediately, pause to confirm large new specs). Before significant code edits or commands, briefly explain in 1-2 sentences what you are doing, why, and which files are touched."
+		return verTag + " [SEN LANG=en | NARRATION=ON] Whenever Sen is invoked, display `" + verTag + "` at the start of your reply so the user knows Sen is active and which version is running. Keep all replies, confirmations, and menus 100% in English without mixing languages. Read all items in the prompt first; answer every question and confirm understanding of every item upfront (execute agreed parts immediately, pause to confirm large new specs). Before significant code edits or commands, briefly explain in 1-2 sentences what you are doing, why, and which files are touched."
 	default:
-		return "[SEN LANG=auto | NARRATION=ON] Mirror the user's language 100% (never mix languages or paste foreign-language skill menus). Read all items in the prompt first; answer every question and confirm understanding of every item upfront (execute agreed parts, pause to confirm large new specs). Before significant edits or commands, briefly narrate what you are doing, why, and which files are touched."
+		return verTag + " [SEN LANG=auto | NARRATION=ON] Whenever Sen is invoked, display `" + verTag + "` at the start of your reply so the user knows Sen is active and which version is running. Mirror the user's language 100% (never mix languages or paste foreign-language skill menus). Read all items in the prompt first; answer every question and confirm understanding of every item upfront (execute agreed parts, pause to confirm large new specs). Before significant edits or commands, briefly narrate what you are doing, why, and which files are touched."
 	}
 }
 

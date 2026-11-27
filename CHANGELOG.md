@@ -2,6 +2,13 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.5.1] - 2026-11-27
+
+### Added
+- **Visible Sen Version Banner on Every Invocation:**
+  - CLI (`cmd/sen/main.go`): prints `[Sen-VN v<version>]` at the top of every non-hook CLI invocation (preserving pure JSON stdout for `sen brief --hook ...`) and dynamically renders `workspace.CurrentVersion` in usage help.
+  - Antigravity Hooks (`internal/bridge/agy_lang.go`, `templates.go`, `rules/AGENTS.md`): prefixes `[Sen-VN v<version>]` into `SessionStart` / `PreInvocation` directives and instructs the agent to display `[Sen-VN v<version>]` at the start of every reply whenever Sen is active.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added

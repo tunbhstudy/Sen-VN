@@ -51,7 +51,7 @@ func TestRenderAgentsMDConciseAndComplete(t *testing.T) {
 		t.Errorf("expected AGENTS.md around ~15-45 lines, got %d lines:\n%s", len(lines), md)
 	}
 	for _, must := range []string{
-		"Sen-VN v1.5.0", "SSDS v1.1.0", "sen sdlc", "sen intake",
+		"Sen-VN v1.5.1", "SSDS v1.1.0", "sen sdlc", "sen intake",
 		"sen begin", "sen verify", "sen done", "systematic-debugging", "security-audit", "vn-law-check",
 	} {
 		if !strings.Contains(md, must) {
