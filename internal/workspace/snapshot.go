@@ -56,6 +56,29 @@ func IsIgnoredDir(name string) bool {
 	return ignoredDirs[strings.ToLower(strings.TrimSpace(name))]
 }
 
+// ignoredArtifactExts liệt kê phần mở rộng tệp nhị phân/tệp biên dịch tạm cần loại trừ khỏi __BASELINE__ để tránh lỗi giả khi build lại.
+var ignoredArtifactExts = map[string]bool{
+	".exe":   true,
+	".dll":   true,
+	".so":    true,
+	".dylib": true,
+	".pdb":   true,
+	".pyc":   true,
+	".pyo":   true,
+	".class": true,
+	".o":     true,
+	".obj":   true,
+	".a":     true,
+	".lib":   true,
+	".tmp":   true,
+	".bak":   true,
+}
+
+// IsIgnoredArtifactFile trả về true nếu tệp có phần mở rộng thuộc nhóm sản phẩm biên dịch/bộ nhớ đệm không cần khóa vào __BASELINE__.
+func IsIgnoredArtifactFile(rel string) bool {
+	return ignoredArtifactExts[strings.ToLower(filepath.Ext(rel))]
+}
+
 // loadSenIgnorePatterns đọc danh sách pattern bỏ qua bổ sung từ tệp .senignore (nếu có tại gốc dự án).
 func loadSenIgnorePatterns(root string) []string {
 	raw, err := os.ReadFile(filepath.Join(root, ".senignore"))
@@ -126,6 +149,7 @@ func scanWorkspaceFilesWithCache(
 	baseCache map[string]storage.Snapshot,
 	forceHashKeys map[string]bool,
 ) (map[string]storage.Snapshot, []storage.Snapshot, error) {
+	// Bước 1: Tải danh sách loại trừ .senignore và duyệt cây tệp bằng filepath.WalkDir (chặn symlink/junction và bỏ qua thư mục/tệp biên dịch tạm).
 	byKey := make(map[string]storage.Snapshot)
 	var list []storage.Snapshot
 	ignorePats := loadSenIgnorePatterns(root)
@@ -151,12 +175,13 @@ func scanWorkspaceFilesWithCache(
 			}
 			return nil
 		}
-		if matchesSenIgnore(rel, ignorePats) {
+		if matchesSenIgnore(rel, ignorePats) || IsIgnoredArtifactFile(rel) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		// Bước 2: Đọc siêu dữ liệu tệp và tận dụng stat-cache (size + mtime_ns) để tránh băm SHA-256 lại các tệp không đổi.
 		info, err := d.Info()
 		if err != nil {
 			return err

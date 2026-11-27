@@ -2,6 +2,16 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.6.0] - 2026-11-28
+
+### Changed
+- **Frictionless Autonomy (`PreToolUse` Accept-Spam Reduction):**
+  - On `WF_FAST` personal projects (or `--express`), normal in-scope file edits (`edit_file`/`write_file`) are automatically allowed without per-call `force_ask` popups even for `LARGE` (>5 files) or `BUGFIX` tasks — backed by byte-for-byte `sen undo`, `sen verify`, and mandatory pre-push `security-audit`.
+  - Added **Ask-Once-Per-File-Per-Task** (`consumeAskOnceMarker` in `.sen/snapshots/<taskID>/.asked_approvals`) for non-secret critical files (`auth`, `config`, `go.mod`, `package.json`, `.sql`, etc.) and **Ask-Once-Per-Task** for enterprise `LARGE` tasks, eliminating repeated popups when editing multiple sections of the same file.
+  - Preserved strict `force_ask` brakes on truly high-impact boundaries: `WF_CRITICAL`, file deletion (`delete_file` / `--allow-delete`), hard secret/key files (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `id_rsa`, `id_ed25519`), and raw media.
+- **Exclude Compiled Build Artifacts from `__BASELINE__`:**
+  - Added `IsIgnoredArtifactFile` in `internal/workspace/snapshot.go` (`*.exe`, `*.dll`, `*.so`, `*.dylib`, `*.pdb`, `*.pyc`, `*.pyo`, `*.class`, `*.o`, `*.obj`, `*.a`, `*.lib`, `*.tmp`, `*.bak`) so rebuilding local binaries no longer causes false `out-of-scope file modified` errors or unnecessary `--sync-baseline` prompts.
+
 ## [1.5.1] - 2026-11-27
 
 ### Added

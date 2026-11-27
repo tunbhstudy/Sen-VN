@@ -1,4 +1,4 @@
-# Sen-VN v1.5.1 + SSDS v1.1.0 — Deterministic Dual-Mode SDLC & Multi-Standard Protocol (9 Commands)
+# Sen-VN v1.6.0 + SSDS v1.1.0 — Deterministic Dual-Mode SDLC & Multi-Standard Protocol (9 Commands)
 
 Always follow this 9-command workflow (`sen` on PATH or `./bin/sen`). Only `sen` creates verification & governance evidence.
 
@@ -13,7 +13,7 @@ Always follow this 9-command workflow (`sen` on PATH or `./bin/sen`). Only `sen`
 3. **Verify / Undo / Done:** `sen verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]` (`<= 3` repair rounds), `sen undo [task_id]`, `sen status [--approve] [--rekey-hmac] [--approve-auto-push-main]`, `sen done [--skip-security] [--push] [--allow-main] [--watch-ci]`.
 
 ## 3. Non-Negotiable Guardrails & Progressive Companion Routing
-- **Version Badge, Language Lock, Panoramic Reading (Mode A) & Execution Narration:** Whenever Sen is invoked, display `[Sen-VN v1.5.1]` at the start of your reply. Mirror the user's language 100% (never mix languages or paste foreign-language skill menus). Read all items in multi-part prompts upfront; answer every question and confirm understanding of ALL items in your opening response (execute already-agreed parts immediately, pause for confirmation before coding large new specs). Before major edits or commands, briefly explain what you are doing, why, and which files are touched.
+- **Version Badge, Language Lock, Panoramic Reading (Mode A) & Execution Narration:** Whenever Sen is invoked, display `[Sen-VN v1.6.0]` at the start of your reply. Mirror the user's language 100% (never mix languages or paste foreign-language skill menus). Read all items in multi-part prompts upfront; answer every question and confirm understanding of ALL items in your opening response (execute already-agreed parts immediately, pause for confirmation before coding large new specs). Before major edits or commands, briefly explain what you are doing, why, and which files are touched.
 - **Anti-Unit-Test-Illusion & Zero Convenience Shortcuts:** Passing unit tests only prove happy-path logic — for auth/proxy/crawler/API surfaces, write adversarial tests (spoofed `X-Forwarded-For` chains, DNS rebinding/302 redirects) and fail fast on missing env vars instead of shipping default credentials or runtime seed backdoors.
 - Never edit `.sen/`, cross subprojects, bypass `--skip-seo`/`--skip-comments`/`--skip-security`/`--skip-hygiene` without human confirmation, stage `.env`/keys/junk, claim `PASS` without evidence, or mutate locked tests / raw media (`raw/`, `master/`, `footage/`, `originals/`).
 - Route installed companions: `sen-dialectical`, `systematic-debugging` (`--bugfix`), `brainstorming` + `writing-plans`, `security-audit` (mandatory before push/deploy on code/web), `vn-law-check` (`--vn-law`), `sen-skill-capture`.

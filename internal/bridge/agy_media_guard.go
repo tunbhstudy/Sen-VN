@@ -2,6 +2,8 @@
 package bridge
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -137,6 +139,7 @@ func hasSymlinkOrJunctionInPath(base, relSlash string) bool {
 
 // evaluateWriteToolDecision áp dụng tường lửa pha SSDS, chống vượt ranh giới dự án con, khóa .sen/, khóa test/raw và kiểm soát --express.
 func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args map[string]any, stdout io.Writer) error {
+	// Bước 1: Chuẩn hóa đường dẫn mục tiêu, chặn ghi vào .sen/ hoặc vượt ranh giới dự án con.
 	rawPath := extractStringArg(args, "Path", "TargetFile", "file_path", "path")
 	if rawPath == "" {
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
@@ -170,6 +173,7 @@ func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args ma
 		}
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
+	// Bước 2: Xác thực cấu hình HMAC, khóa tài sản bất biến (test/raw media) và thực thi tường lửa pha SSDS.
 	expressMode, _, tampered := ReadVerifiedRuntimeConfig(root)
 	if tampered {
 		return writeJSON(stdout, map[string]any{
@@ -193,7 +197,8 @@ func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args ma
 				return writeJSON(stdout, map[string]any{"decision": "deny", "reason": preErr.Error()})
 			}
 		}
-		if openTask == nil && !workspace.IsSoftwareSourceOrManifestPath(rel) && toolName != "delete_file" {
+		isCritNoTask, _ := workspace.IsDestructiveOrCriticalFile(root, rel)
+		if openTask == nil && !workspace.IsSoftwareSourceOrManifestPath(rel) && toolName != "delete_file" && !isHardSecretOrRawFile(rel) && !isCritNoTask {
 			if snaps, sErr := st.GetSnapshots(workspace.BaselineTaskID); sErr == nil && len(snaps) > 0 {
 				_ = workspace.AdvanceBaseline(st, root, []string{rel})
 			}
@@ -201,6 +206,7 @@ func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args ma
 		}
 	}
 
+	// Bước 3: Kiểm tra phạm vi scope_files của task OPEN và áp dụng quyết định rủi ro/tự hành cuối cùng.
 	if openTask == nil {
 		return writeJSON(stdout, map[string]any{
 			"decision": "deny",
@@ -213,14 +219,15 @@ func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args ma
 			"reason":   fmt.Sprintf("File %q is outside active OPEN task %q scope_files %v.", rel, openTask.ID, openTask.ScopeFiles),
 		})
 	}
-	return decideRiskOrExpressApproval(root, rel, toolName, openTask, expressMode, workflowTier, stdout)
+	return decideRiskOrExpressApproval(st, root, rel, toolName, openTask, expressMode, workflowTier, stdout)
 }
 
-// decideRiskOrExpressApproval cho qua SMALL/MEDIUM/LARGE thường khi bật --express, nhưng phanh cứng ở WF_CRITICAL, xóa tệp hoặc đường dẫn trọng yếu.
-func decideRiskOrExpressApproval(root, rel, toolName string, openTask *storage.Task, expressMode bool, workflowTier string, stdout io.Writer) error {
+// decideRiskOrExpressApproval tự động cho phép sửa tệp thường trong WF_FAST/express, chỉ miễn hỏi lại sau khi tệp/task thực sự đã được người dùng duyệt và thay đổi trên đĩa, và luôn phanh cứng ở WF_CRITICAL, xóa tệp hoặc tệp bí mật/tư liệu gốc.
+func decideRiskOrExpressApproval(st *storage.Store, root, rel, toolName string, openTask *storage.Task, expressMode bool, workflowTier string, stdout io.Writer) error {
 	isCrit, critReason := workspace.IsDestructiveOrCriticalFile(root, rel)
 	hasDelete := workspace.TaskAllowsDelete(root, openTask.ID) || toolName == "delete_file"
 
+	// Bước 1: Phanh cứng tuyệt đối ở WF_CRITICAL, thao tác xóa tệp hoặc tệp bí mật/tư liệu gốc không thể bỏ qua.
 	if strings.EqualFold(workflowTier, "WF_CRITICAL") && (hasDelete || isCrit) {
 		reason := critReason
 		if reason == "" {
@@ -231,39 +238,115 @@ func decideRiskOrExpressApproval(root, rel, toolName string, openTask *storage.T
 			"reason":   fmt.Sprintf("SSDS §21 WF_CRITICAL brake (%s): explicit user confirmation required before editing %q even under --express.", reason, rel),
 		})
 	}
-
-	if expressMode {
-		if hasDelete {
-			return writeJSON(stdout, map[string]any{
-				"decision": "force_ask",
-				"reason":   fmt.Sprintf("Express mode brake: task %q involves file deletion; confirm editing %q.", openTask.ID, rel),
-			})
+	if hasDelete {
+		return writeJSON(stdout, map[string]any{
+			"decision": "force_ask",
+			"reason":   fmt.Sprintf("Destructive edit brake: task %q involves file deletion; confirm editing %q.", openTask.ID, rel),
+		})
+	}
+	if isHardSecretOrRawFile(rel) {
+		secReason := critReason
+		if secReason == "" {
+			secReason = "secret/key/certificate file"
 		}
-		if isCrit {
+		return writeJSON(stdout, map[string]any{
+			"decision": "force_ask",
+			"reason":   fmt.Sprintf("Secret/raw-media brake (%s): confirm editing %q.", secReason, rel),
+		})
+	}
+
+	// Bước 2: Chế độ cá nhân WF_FAST hoặc --express: cho qua mọi tệp thường (kể cả task >5 tệp/BUGFIX), chỉ hỏi 1 lần cho mỗi tệp trọng yếu cho đến khi tệp thực sự đã thay đổi sau lần duyệt đầu.
+	if expressMode || strings.EqualFold(workflowTier, "WF_FAST") {
+		if isCrit && !hasFileModifiedSinceTaskSnapshot(st, root, openTask.ID, rel) {
 			return writeJSON(stdout, map[string]any{
 				"decision": "force_ask",
-				"reason":   fmt.Sprintf("Express mode brake (%s); confirm editing %q.", critReason, rel),
+				"reason":   fmt.Sprintf("Critical file brake (%s): confirm editing %q (once per task).", critReason, rel),
 			})
 		}
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 
-	if workspace.TaskAllowsEditTests(root, openTask.ID) && workspace.IsTestFile(rel) && !hasDelete && !isCrit {
+	// Bước 3: Quy trình đầy đủ/legacy không bật --express: cho qua tệp test đã mở khóa, và chỉ miễn hỏi lại sau khi tệp trọng yếu hoặc task LARGE thực sự có thay đổi đã duyệt trên đĩa.
+	if workspace.TaskAllowsEditTests(root, openTask.ID) && workspace.IsTestFile(rel) && !isCrit {
+		return writeJSON(stdout, map[string]any{"decision": "allow"})
+	}
+	if isCrit {
+		if !hasFileModifiedSinceTaskSnapshot(st, root, openTask.ID, rel) {
+			return writeJSON(stdout, map[string]any{
+				"decision": "force_ask",
+				"reason":   fmt.Sprintf("File %q is classified as LARGE risk (%s); confirm once for task %q.", rel, critReason, openTask.ID),
+			})
+		}
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 	if strings.EqualFold(openTask.RiskAuto, "LARGE") || strings.EqualFold(openTask.RiskAuto, "HIGH") {
-		return writeJSON(stdout, map[string]any{
-			"decision": "force_ask",
-			"reason":   fmt.Sprintf("Active Sen task %q has risk=%s; confirm editing %q.", openTask.ID, openTask.RiskAuto, rel),
-		})
-	}
-	if isCrit {
-		return writeJSON(stdout, map[string]any{
-			"decision": "force_ask",
-			"reason":   fmt.Sprintf("File %q is classified as LARGE risk (%s).", rel, critReason),
-		})
+		if !hasAnyTaskFileModifiedSinceSnapshot(st, root, openTask) {
+			return writeJSON(stdout, map[string]any{
+				"decision": "force_ask",
+				"reason":   fmt.Sprintf("Active Sen task %q has risk=%s; confirm editing %q (once per task).", openTask.ID, openTask.RiskAuto, rel),
+			})
+		}
+		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 	return writeJSON(stdout, map[string]any{"decision": "allow"})
+}
+
+// isHardSecretOrRawFile nhận diện tệp chứa bí mật (.env, khóa riêng/chứng chỉ) hoặc tư liệu gốc bất biến luôn bắt buộc hỏi xác nhận.
+func isHardSecretOrRawFile(rel string) bool {
+	if workspace.IsLockedRawMedia(rel) {
+		return true
+	}
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
+	if strings.HasPrefix(base, ".env") || base == "id_rsa" || base == "id_ed25519" {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".pem", ".key", ".p12", ".pfx", ".jks":
+		return true
+	}
+	return false
+}
+
+// hasFileModifiedSinceTaskSnapshot đối chiếu SHA-256 thực tế trên đĩa với snapshot lúc sen begin để xác minh tệp đã thực sự được người dùng duyệt và chỉnh sửa (chống tự lách sau khi bấm Deny).
+func hasFileModifiedSinceTaskSnapshot(st *storage.Store, root, taskID, rel string) bool {
+	if st == nil || strings.TrimSpace(root) == "" || strings.TrimSpace(taskID) == "" {
+		return false
+	}
+	snaps, err := st.GetSnapshots(taskID)
+	if err != nil {
+		return false
+	}
+	targetKey := workspace.PathKey(rel)
+	// Đối chiếu đúng bản ghi snapshot của tệp mục tiêu với nội dung hiện tại trên đĩa.
+	for _, sn := range snaps {
+		if workspace.PathKey(sn.RelPath) != targetKey {
+			continue
+		}
+		fullPath := filepath.Join(root, filepath.FromSlash(rel))
+		raw, rErr := os.ReadFile(fullPath)
+		if !sn.ExistedBefore {
+			return rErr == nil
+		}
+		if rErr != nil {
+			return false
+		}
+		sum := sha256.Sum256(raw)
+		return hex.EncodeToString(sum[:]) != strings.TrimSpace(sn.OrigSHA256)
+	}
+	return false
+}
+
+// hasAnyTaskFileModifiedSinceSnapshot kiểm tra có ít nhất một tệp trong phạm vi task đã thay đổi so với snapshot lúc sen begin hay chưa.
+func hasAnyTaskFileModifiedSinceSnapshot(st *storage.Store, root string, openTask *storage.Task) bool {
+	if st == nil || openTask == nil {
+		return false
+	}
+	for _, f := range openTask.ScopeFiles {
+		if hasFileModifiedSinceTaskSnapshot(st, root, openTask.ID, f) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkLockedAssetReason trả về thông báo chặn nếu tệp là bài kiểm thử hoặc tư liệu gốc đã khóa (trừ tệp test đã được người dùng mở bằng --allow-edit-tests).

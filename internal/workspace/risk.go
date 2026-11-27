@@ -112,6 +112,12 @@ func NormalizeRelPath(root, p string) (string, error) {
 		slash = strings.TrimPrefix(filepath.ToSlash(cleaned), "./")
 	}
 
+	// Chặn mọi chặng đường dẫn kết thúc bằng dấu chấm hoặc khoảng trắng (tránh Win32 chuẩn hóa ngầm server.key. -> server.key).
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg != "." && seg != ".." && (strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ")) {
+			return "", fmt.Errorf("trailing dot or space in path segment %q is forbidden", p)
+		}
+	}
 	if slash == "" || slash == "." || slash == ".." || strings.HasPrefix(slash, "../") || strings.Contains(slash, "/../") {
 		return "", fmt.Errorf("path %q escapes workspace root", p)
 	}

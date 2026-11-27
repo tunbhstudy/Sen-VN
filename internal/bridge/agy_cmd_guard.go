@@ -10,8 +10,8 @@ import (
 var (
 	// reDotSenRef phát hiện tham chiếu trực tiếp tới thư mục sổ cái nội bộ .sen.
 	reDotSenRef = regexp.MustCompile(`(?i)(^|[\s"'/\\=])\.sen($|[\s"'/\\])`)
-	// reSenProtectedFiles phát hiện thao tác trực tiếp lên tệp cơ sở dữ liệu, chữ ký cấu hình, cờ đóng pha hoặc bản sao lưu nâng cấp SSDS.
-	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|ledger\.hmac|\.secret_key|quarantine_reset_|closure_pending|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
+	// reSenProtectedFiles phát hiện thao tác trực tiếp lên tệp cơ sở dữ liệu, chữ ký cấu hình, cờ đóng pha, cờ xóa/sửa test hoặc bản sao lưu nâng cấp SSDS.
+	reSenProtectedFiles = regexp.MustCompile(`(?i)(^|[\s"'/\\=])(state\.db|config\.sha256|config\.hmac|ledger\.hmac|\.secret_key|quarantine_reset_|closure_pending|\.allow_delete|\.allow_edit_tests|\.asked_approvals|ssds_upgrade_backup(?:\.json)?)($|[\s"'/\\])`)
 	// reSqliteAgainstSen phát hiện công cụ sqlite3 nhắm vào cơ sở dữ liệu nội bộ của Sen.
 	reSqliteAgainstSen = regexp.MustCompile(`(?i)\bsqlite3(?:\.exe)?\b[^\r\n]*\b(state\.db|ssds_|governance|evidence)\b`)
 	// reObfuscatedDotSen phát hiện hành vi nối chuỗi, globbing hoặc mã hóa PowerShell (-e/-ec/-en/-enc/-encodedcommand) nhắm tới .sen.
@@ -22,16 +22,22 @@ var (
 	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_GITHUB_REPO)\b`)
 )
 
-// commandTouchesDotSen kiểm tra câu lệnh shell có truy cập trái phép vào .sen, state.db, config.sha256 hoặc sqlite3 hay không.
+// commandTouchesDotSen kiểm tra câu lệnh shell có truy cập trái phép vào .sen, state.db, config.sha256 hoặc sqlite3 hay không (kể cả khi ngụy trang bằng backtick/caret).
 func commandTouchesDotSen(cmdLine string) bool {
 	trimmed := strings.TrimSpace(cmdLine)
 	if trimmed == "" {
 		return false
 	}
-	return reDotSenRef.MatchString(trimmed) ||
-		reSenProtectedFiles.MatchString(trimmed) ||
-		reSqliteAgainstSen.MatchString(trimmed) ||
-		reObfuscatedDotSen.MatchString(trimmed)
+	unescaped := shellEscapeStripper.Replace(trimmed)
+	for _, s := range []string{trimmed, unescaped} {
+		if reDotSenRef.MatchString(s) ||
+			reSenProtectedFiles.MatchString(s) ||
+			reSqliteAgainstSen.MatchString(s) ||
+			reObfuscatedDotSen.MatchString(s) {
+			return true
+		}
+	}
+	return false
 }
 
 // commandWritesSourceInPreCodePhase chặn ghi tệp mã nguồn qua shell trong các pha chuẩn bị P0..P3.
@@ -108,6 +114,9 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 				}
 				if matchesBoolFlag(clean, "approve-auto-push-main") || matchesBoolFlag(clean, "allow-main") {
 					return true, "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."
+				}
+				if matchesBoolFlag(clean, "allow-delete") {
+					return true, "Destructive Edit Gate: Human confirmation required before enabling file deletion via `--allow-delete`."
 				}
 				if matchesBoolFlag(clean, "allow-edit-tests") {
 					return true, "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."

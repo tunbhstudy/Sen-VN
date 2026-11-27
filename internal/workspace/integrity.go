@@ -90,6 +90,9 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 	// Phát hiện hành vi xóa tệp ngoài phạm vi hoặc xóa tệp trong phạm vi khi chưa khai báo --allow-delete.
 	allowDel := TaskAllowsDelete(root, taskID)
 	for key, base := range baseByKey {
+		if IsIgnoredArtifactFile(base.RelPath) {
+			continue
+		}
 		if _, exists := currentByKey[key]; !exists {
 			if !allowedKeys[key] {
 				return fmt.Errorf("out-of-scope file deleted: %s", base.RelPath)
