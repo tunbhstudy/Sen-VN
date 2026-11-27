@@ -166,10 +166,11 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		SEOStandard:      cfg.SEOStandard,
 		CommentStandard:  cfg.CommentStandard,
 		SecurityStandard: "auto",
-		SkipSEO:          *skipSEO,
-		SkipComments:     *skipComments,
-		SkipSecurity:     *skipSecurity,
-		DeferFastP6:      doPush,
+		SkipSEO:              *skipSEO,
+		SkipComments:         *skipComments,
+		SkipSecurity:         *skipSecurity,
+		DeferFastP6:          doPush,
+		RequireSecurityAudit: doPush,
 	}
 	report, err := verify.EvaluateDoneGateWithOpts(
 		context.Background(), st, root, cfg.AllowedBinaries, suiteArgs, time.Duration(cfg.TimeoutSeconds)*time.Second, opts,

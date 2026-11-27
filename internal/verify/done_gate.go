@@ -25,17 +25,18 @@ const FinalGateTaskID = "__DONE__"
 
 // DoneOptions truyền siêu dữ liệu phiên bản, chuyên ngành, chế độ tự hành, tiêu chuẩn SEO/Comment/Security và tùy chọn trì hoãn đóng P6 cho CI.
 type DoneOptions struct {
-	Version          string
-	DomainProfile    string
-	ExpressMode      bool
-	Companions       string
-	SEOStandard      string
-	CommentStandard  string
-	SecurityStandard string
-	SkipSEO          bool
-	SkipComments     bool
-	SkipSecurity     bool
-	DeferFastP6      bool
+	Version              string
+	DomainProfile        string
+	ExpressMode          bool
+	Companions           string
+	SEOStandard          string
+	CommentStandard      string
+	SecurityStandard     string
+	SkipSEO              bool
+	SkipComments         bool
+	SkipSecurity         bool
+	DeferFastP6          bool
+	RequireSecurityAudit bool
 }
 
 // DoneRow biểu diễn một dòng đối soát truy vết từ mã yêu cầu R_i tới bậc rủi ro và bằng chứng kiểm chứng đã pass.
@@ -125,7 +126,7 @@ func EvaluateDoneGateWithOpts(
 		}
 	}
 
-	// Bước 3: Quét an ninh đối kháng trên các task đã VERIFIED để chặn mã đi tắt tiện lợi và ngộ nhận Unit Test trước khi chốt.
+	// Bước 3: Quét an ninh đối kháng trên các task đã VERIFIED và buộc có biên bản security-audit mới nhất trước khi push/deploy.
 	var secReport *security.SecurityReport
 	if shouldRunSecurityStandard(opts.DomainProfile, opts.SecurityStandard, opts.SkipSecurity) {
 		secReport, err = security.AuditVerifiedTasks(st, root)
@@ -135,6 +136,11 @@ func EvaluateDoneGateWithOpts(
 		if !secReport.Passed {
 			return nil, fmt.Errorf("SEN-STD-SEC-001 security gate failed (%d violation(s)):\n%s",
 				len(secReport.Findings), security.FormatReportMarkdown(secReport))
+		}
+		if opts.RequireSecurityAudit && security.IsCodeDomainProfile(opts.DomainProfile) {
+			if ok, detail := security.HasFreshSecurityAudit(st); !ok {
+				return nil, fmt.Errorf("SEN-STD-SEC-001 pre-push security-audit gate failed: %s", detail)
+			}
 		}
 	}
 

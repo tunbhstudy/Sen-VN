@@ -110,12 +110,11 @@ func TestPackagesFallbackInstallAndWorkspaceUpdateWithRollback(t *testing.T) {
 	if err := bridge.RunWorkspaceUpdate(context.Background(), ws, &out); err != nil {
 		t.Fatalf("RunWorkspaceUpdate v2 failed: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "v1.4.0") {
-		t.Fatalf("expected update check output to report v1.4.0, got:\n%s", out.String())
+	if !strings.Contains(out.String(), "v1.5.0") {
+		t.Fatalf("expected update check output to report v1.5.0, got:\n%s", out.String())
 	}
 	updatedMD, _ := os.ReadFile(filepath.Join(ws, ".agents", "skills", "ffmpeg-skill", "SKILL.md"))
 	if string(updatedMD) != "# FFmpeg Skill v2\n" {
 		t.Fatalf("expected skill updated to v2, got %q", string(updatedMD))
 	}
 }
-

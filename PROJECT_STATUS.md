@@ -4,7 +4,7 @@
 - **Pinned SSDS Standard:** `SEN-STD-SDLC-001 v1.1.0`
 - **Category / Workflow:** `GREENFIELD` / `WF_FAST`
 - **Current Phase:** `P6`
-- **Tasks / Evidence / Governance:** `8` tasks | `14` evidence rows | `1` governance records
+- **Tasks / Evidence / Governance:** `13` tasks | `26` evidence rows | `2` governance records
 
 ## SDLC Phases
 

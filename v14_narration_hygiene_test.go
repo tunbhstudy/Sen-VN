@@ -145,6 +145,10 @@ func TestV14_RepoHygieneGateAutoGitignoreAndCleanRepo(t *testing.T) {
 	mustSenOK(t, repoDir, "begin", "T-HYG", "--reqs", "R1", "--files", "app.go")
 	writeRepoFile(t, repoDir, "app.go", "// Tệp app.go cung cấp hàm chào kiểm thử vệ sinh kho mã.\npackage hygdemo\n\n// Hello trả về chuỗi chào đã kiểm định.\nfunc Hello() string { return \"hi\" }\n")
 	mustSenOK(t, repoDir, "verify", "T-HYG", "--", "go", "test", "-count=1", "-v", "./...")
+	mustSenOK(t, repoDir, "sdlc", "review", "--phase", "P6",
+		"--author", "Software Engineer", "--reviewer", "Security Engineer",
+		"--mode", "INDEPENDENT_AI_REVIEW", "--ref", "security-audit",
+		"--verdict", "PASS", "--notes", "security-audit clean")
 
 	writeRepoFile(t, repoDir, "tests/__pycache__/x.pyc", "bytecode")
 	runGit(repoDir, "add", "-f", ".sen/config.json", "tests/__pycache__/x.pyc")

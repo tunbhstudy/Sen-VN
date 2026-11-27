@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
@@ -33,6 +34,7 @@ func sdlcReview(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	// Bước 1: Mở sổ cái dự án và chuẩn hóa pha đích cùng kết luận kiểm định (PASS/FAIL).
 	root := resolveProjectRoot(cwd)
 	st, err := openExistingStore(root)
 	if err != nil {
@@ -51,15 +53,18 @@ func sdlcReview(cwd string, args []string, stdout io.Writer) error {
 		return fmt.Errorf("invalid --verdict %q (expected PASS or FAIL)", *verdictFlag)
 	}
 
+	// Bước 2: Xác thực tách biệt vai trò phản biện, gắn evidence_hash mới nhất, lưu chuỗi băm và cập nhật neo HMAC.
 	hasSeparateRef := strings.TrimSpace(*refFlag) != ""
 	effMode, warn, err := ssds.ValidateIndependentReview(phaseID, *authorFlag, *reviewerFlag, *modeFlag, hasSeparateRef)
 	if err != nil {
 		return err
 	}
+	latestEvHash, _ := security.LatestVerifiedCodeEvidence(st)
 	payloadBytes, _ := json.Marshal(map[string]string{
-		"subagent_ref": strings.TrimSpace(*refFlag),
-		"notes":        strings.TrimSpace(*notesFlag),
-		"warning":      warn,
+		"subagent_ref":  strings.TrimSpace(*refFlag),
+		"evidence_hash": latestEvHash,
+		"notes":         strings.TrimSpace(*notesFlag),
+		"warning":       warn,
 	})
 	rec, err := st.AppendGovernanceRecord(storage.GovernanceRecord{
 		RecordKind:     "REVIEW",
@@ -74,6 +79,9 @@ func sdlcReview(cwd string, args []string, stdout io.Writer) error {
 	})
 	if err != nil {
 		return err
+	}
+	if lastEv, eErr := st.LastEvidenceHash(); eErr == nil {
+		_ = workspace.WriteLedgerAnchor(root, lastEv, rec.EntryHash)
 	}
 	_ = ssds.SyncProjectStateFiles(st, root)
 

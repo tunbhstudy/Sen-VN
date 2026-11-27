@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
+	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
 // closurePendingFile đặt tên tệp đánh dấu một lần trong .sen/ để nhắc đóng pha tại sự kiện Stop ngay sau khi verify đủ yêu cầu.
@@ -18,7 +20,7 @@ func BuildClosureStatusLine(st *storage.Store, totalReqs int) string {
 	if st == nil || totalReqs <= 0 {
 		return ""
 	}
-	_, briefLine, _ := computeClosureNextAction(st, totalReqs)
+	_, briefLine, _ := computeClosureNextAction(st, "", totalReqs)
 	return briefLine
 }
 
@@ -29,7 +31,7 @@ func RecordAndFormatPostVerifyClosure(st *storage.Store, root string) string {
 		ClearClosurePending(root)
 		return ""
 	}
-	needsClosure, _, directive := computeClosureNextAction(st, total)
+	needsClosure, _, directive := computeClosureNextAction(st, root, total)
 	if !needsClosure {
 		ClearClosurePending(root)
 		return ""
@@ -68,7 +70,7 @@ func ConsumeClosurePending(st *storage.Store, root string) string {
 	if !allVerified {
 		return ""
 	}
-	needsClosure, _, directive := computeClosureNextAction(st, total)
+	needsClosure, _, directive := computeClosureNextAction(st, root, total)
 	if !needsClosure {
 		return ""
 	}
@@ -111,12 +113,12 @@ func allActiveReqsVerifiedAndNoOpenTask(st *storage.Store) (int, bool) {
 	return len(reqs), actionable > 0
 }
 
-// computeClosureNextAction xác định dự án còn bước đóng pha/nghiệm thu nào đang treo và sinh chỉ thị điều phối tương ứng.
-func computeClosureNextAction(st *storage.Store, totalReqs int) (bool, string, string) {
+// computeClosureNextAction xác định dự án còn bước đóng pha/nghiệm thu hoặc security-audit nào đang treo và sinh chỉ thị điều phối tương ứng.
+func computeClosureNextAction(st *storage.Store, root string, totalReqs int) (bool, string, string) {
 	proj, _ := st.GetSSDSProject()
 	doneDelivered := lastEvidenceIsPassingDone(st)
 
-	// Trường hợp 1: Dự án không gắn SSDS hoặc chạy chế độ WF_FAST (P5 -> P6 tự động qua sen done).
+	// Trường hợp 1: Dự án không gắn SSDS hoặc chạy chế độ WF_FAST (P5 -> P6 tự động qua sen done, nhưng dự án có code phải qua security-audit trước).
 	if proj == nil || strings.EqualFold(proj.WorkflowTier, "WF_FAST") {
 		if proj != nil {
 			if p6, err := st.GetSSDSPhase("P6"); err == nil && p6 != nil && p6.Status == "COMPLETED" && doneDelivered {
@@ -125,6 +127,13 @@ func computeClosureNextAction(st *storage.Store, totalReqs int) (bool, string, s
 		} else if doneDelivered {
 			return false, fmt.Sprintf("reqs: %d/%d verified (delivered via `sen done`)\n", totalReqs, totalReqs), ""
 		}
+		if security.IsCodeDomainProfile(resolveClosureDomainProfile(root)) {
+			if audited, _ := security.HasFreshSecurityAudit(st); !audited {
+				line := fmt.Sprintf("reqs: %d/%d verified — [SECURITY-AUDIT REQUIRED: run `security-audit`, auto-fix, record P6 review, then `sen done`]\n", totalReqs, totalReqs)
+				dir := "All active requirements are VERIFIED (0 OPEN tasks), but mandatory `security-audit` has NOT passed on the latest code state. Run skill `security-audit`, auto-fix all discovered vulnerabilities (<= 3 repair rounds + `sen verify`), record `sen sdlc review --phase P6 --author \"Software Engineer\" --reviewer \"Security Engineer\" --mode INDEPENDENT_AI_REVIEW --ref security-audit --verdict PASS --notes \"<summary>\"`, then run `sen done [--push]`."
+				return true, line, dir
+			}
+		}
 		line := fmt.Sprintf("reqs: %d/%d verified (ready for `sen done` — run `sen done` now to close P5->P6)\n", totalReqs, totalReqs)
 		dir := "All active requirements are VERIFIED (0 OPEN tasks). Do NOT stop at P5 IN_PROGRESS — run `sen done` now to execute the final live suite, code/SEO/security gates, and close delivery."
 		return true, line, dir
@@ -132,6 +141,18 @@ func computeClosureNextAction(st *storage.Store, totalReqs int) (bool, string, s
 
 	// Trường hợp 2: Quy trình đầy đủ WF_MICRO, WF_STANDARD hoặc WF_CRITICAL — định tuyến chính xác theo pha hiện hành.
 	return computeMultiPhaseClosureAction(st, proj, totalReqs, doneDelivered)
+}
+
+// resolveClosureDomainProfile đọc chuyên ngành từ cấu hình đã ký HMAC của dự án (hoặc tự nhận diện từ thư mục gốc nếu chưa ghim).
+func resolveClosureDomainProfile(root string) string {
+	if strings.TrimSpace(root) == "" {
+		return "code"
+	}
+	cfgProfile := ""
+	if cfg, exists, err := workspace.VerifySignedConfig(root); err == nil && exists && cfg != nil {
+		cfgProfile = cfg.DomainProfile
+	}
+	return workspace.ResolveDomainProfile(root, cfgProfile)
 }
 
 // computeMultiPhaseClosureAction tính toán chỉ thị chuyển pha cho WF_MICRO, WF_STANDARD và WF_CRITICAL (đặc biệt khóa lỗi kẹt ở P5).

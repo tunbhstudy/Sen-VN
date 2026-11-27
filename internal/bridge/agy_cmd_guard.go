@@ -65,6 +65,7 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 		return false, ""
 	}
 	// Tách chuỗi lệnh phức hợp và đệ quy kiểm tra các lệnh bọc lồng nhau (powershell -c, sh -c, go run).
+	// Tách lệnh phức hợp thành từng đoạn độc lập và đệ quy kiểm tra cả câu lệnh bọc trong chuỗi đối số.
 	for _, seg := range splitShellCommandSegments(cmdLine) {
 		tokens := tokenizeShellSegment(seg)
 		for i, tok := range tokens {
@@ -159,6 +160,292 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 		}
 	}
 	return false, ""
+}
+
+// commandIsPushOrDeploy nhận diện các lệnh đẩy mã nguồn hoặc triển khai trực tiếp (git push, docker push, vercel, fly, wrangler, railway, kubectl, npm publish...) để khóa cổng security-audit.
+func commandIsPushOrDeploy(cmdLine string) (bool, string) {
+	return commandIsPushOrDeployDepth(cmdLine, 0)
+}
+
+// commandIsPushOrDeployDepth đệ quy tối đa 6 tầng để phát hiện lệnh push/deploy kể cả khi bọc trong powershell -c, cmd /c, sh -c hoặc $(...).
+func commandIsPushOrDeployDepth(cmdLine string, depth int) (bool, string) {
+	if depth > 6 {
+		return false, ""
+	}
+	// Bước 1: Quét các khối thay thế lệnh $(...) và backtick trước khi tách đoạn shell.
+	for _, subCmd := range extractCommandSubstitutions(cmdLine) {
+		if hit, label := commandIsPushOrDeployDepth(subCmd, depth+1); hit {
+			return true, label
+		}
+	}
+	// Bước 2: Tách lệnh phức hợp thành từng đoạn độc lập và đệ quy kiểm tra cả câu lệnh bọc trong chuỗi đối số.
+	for _, seg := range splitShellCommandSegments(cmdLine) {
+		tokens := tokenizeShellSegment(seg)
+		for i, tok := range tokens {
+			if strings.ContainsAny(tok, " \t\r\n;|&") {
+				if hit, label := commandIsPushOrDeployDepth(tok, depth+1); hit {
+					return true, label
+				}
+			}
+			bin := normalizeBinaryBaseName(tok)
+			if bin == "" || isSenBinaryToken(tok) {
+				continue
+			}
+			rest := tokens[i+1:]
+			if hit, label := matchPushOrDeploySubcommand(bin, rest); hit {
+				return true, label
+			}
+		}
+	}
+	return false, ""
+}
+
+// extractCommandSubstitutions trích xuất nội dung bên trong biểu thức thay thế lệnh $(...) hoặc `...` để ngăn lách qua subshell.
+func extractCommandSubstitutions(cmdLine string) []string {
+	var out []string
+	// Trích xuất từng cặp $(...) có hỗ trợ ngoặc lồng nhau.
+	for i := 0; i < len(cmdLine)-1; i++ {
+		if cmdLine[i] == '$' && cmdLine[i+1] == '(' {
+			depth := 1
+			j := i + 2
+			for ; j < len(cmdLine) && depth > 0; j++ {
+				if cmdLine[j] == '(' {
+					depth++
+				} else if cmdLine[j] == ')' {
+					depth--
+				}
+			}
+			if depth == 0 {
+				if inner := strings.TrimSpace(cmdLine[i+2 : j-1]); inner != "" {
+					out = append(out, inner)
+				}
+				i = j - 1
+			}
+		}
+	}
+	return out
+}
+
+// normalizeBinaryBaseName chuẩn hóa tên tệp thực thi không kèm đường dẫn, tiền tố subshell, ký tự thoát bash (g\it) hay hậu tố .exe/.cmd/.bat/.ps1.
+func normalizeBinaryBaseName(raw string) string {
+	cleaned := shellEscapeStripper.Replace(strings.Trim(strings.TrimSpace(raw), `"'()&$!`))
+	cleaned = strings.TrimLeft(cleaned, "$(")
+	if cleaned == "" || strings.HasPrefix(cleaned, "-") {
+		return ""
+	}
+	// Xử lý kỹ thuật thoát ký tự trong bash/sh như `g\it` khi không phải đường dẫn Windows (C:\..., .\..., \...).
+	if strings.Contains(cleaned, `\`) && !strings.Contains(cleaned, ":") &&
+		!strings.HasPrefix(cleaned, `\`) && !strings.HasPrefix(cleaned, ".") && !strings.Contains(cleaned, "/") {
+		cleaned = strings.ReplaceAll(cleaned, `\`, "")
+	}
+	norm := strings.ReplaceAll(cleaned, `\`, `/`)
+	base := strings.ToLower(filepath.Base(norm))
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".ps1"} {
+		base = strings.TrimSuffix(base, ext)
+	}
+	return base
+}
+
+// isGlobalValueFlag xác định các cờ toàn cục đứng trước lệnh con mà nhận một đối số giá trị ngay phía sau.
+func isGlobalValueFlag(bin, flag string) bool {
+	switch bin {
+	case "git":
+		return flag == "-c" || flag == "--git-dir" || flag == "--work-tree" || flag == "--namespace" || flag == "--config-env"
+	case "kubectl":
+		return flag == "-n" || flag == "--namespace" || flag == "--context" || flag == "--kubeconfig" || flag == "--cluster" || flag == "--user"
+	case "helm":
+		return flag == "-n" || flag == "--namespace" || flag == "--kube-context" || flag == "--kubeconfig"
+	case "docker", "podman":
+		return flag == "-h" || flag == "--host" || flag == "-c" || flag == "--context" || flag == "--config"
+	case "gh":
+		return flag == "-r" || flag == "--repo"
+	}
+	return false
+}
+
+// isEffectiveDryRun chỉ công nhận cờ chạy thử (--dry-run hoặc -n của git) trên công cụ hỗ trợ thực sự, đứng sau lệnh con, trước `--`, không bị ghép làm giá trị cờ khác và không bị `--no-dry-run` phủ định.
+func isEffectiveDryRun(bin string, rest []string, subIdx int) bool {
+	switch bin {
+	case "git", "npm", "pnpm", "yarn", "cargo", "helm", "kubectl", "wrangler":
+	default:
+		return false
+	}
+	if subIdx < 0 || subIdx+1 >= len(rest) {
+		return false
+	}
+	valueTakingSubFlags := map[string]bool{
+		"-o": true, "--push-option": true, "-m": true, "--message": true,
+		"-f": true, "--file": true, "--notes": true, "--repo": true, "-r": true,
+		"--tag": true, "--title": true, "--target": true, "--context": true,
+		"--namespace": true, "--kubeconfig": true, "--env": true, "-e": true,
+	}
+	dryRun := false
+	// Duyệt tuần tự đối số sau lệnh con, bỏ qua giá trị đi kèm của cờ nhận tham số và dừng tại `--`.
+	for j := subIdx + 1; j < len(rest); j++ {
+		c := normalizeShellToken(rest[j])
+		if c == "--" {
+			break
+		}
+		if valueTakingSubFlags[c] || (bin != "git" && c == "-n") {
+			j++
+			continue
+		}
+		if c == "--dry-run" || (bin == "git" && c == "-n") {
+			dryRun = true
+		} else if c == "--no-dry-run" {
+			dryRun = false
+		}
+	}
+	return dryRun
+}
+
+// matchPushOrDeploySubcommand đối chiếu tên công cụ và đối số kế tiếp để phát hiện thao tác push/release/deploy thực tế.
+func matchPushOrDeploySubcommand(bin string, rest []string) (bool, string) {
+	// Bước 1: Bỏ qua cờ cấu hình toàn cục đứng trước lệnh con (ví dụ: git -C path push, kubectl -n prod apply).
+	subIdx := -1
+	for j := 0; j < len(rest); j++ {
+		c := normalizeShellToken(rest[j])
+		if c == "" {
+			continue
+		}
+		if strings.HasPrefix(c, "-") {
+			if isGlobalValueFlag(bin, c) {
+				j++
+			}
+			continue
+		}
+		subIdx = j
+		break
+	}
+	sub := ""
+	if subIdx >= 0 {
+		sub = normalizeShellToken(rest[subIdx])
+	}
+	// Bước 2: Xác minh cờ --dry-run hợp lệ và nhận diện cờ --prod/--production cho các CLI triển khai.
+	if isEffectiveDryRun(bin, rest, subIdx) {
+		return false, ""
+	}
+	hasProdFlag := false
+	for _, a := range rest {
+		c := normalizeShellToken(a)
+		if c == "--prod" || c == "--production" {
+			hasProdFlag = true
+		}
+	}
+	// Bước 3: Đối chiếu tên công cụ với danh sách lệnh con đẩy mã nguồn, đóng gói phát hành hoặc triển khai lên môi trường chạy.
+	switch bin {
+	case "git":
+		if sub == "push" {
+			return true, "git push"
+		}
+	case "docker", "podman":
+		if sub == "push" {
+			return true, bin + " push"
+		}
+	case "gh":
+		// Bỏ qua các cờ như -R/--repo đứng giữa `gh release` và lệnh con `create`.
+		if sub == "release" && subIdx >= 0 {
+			for k := subIdx + 1; k < len(rest); k++ {
+				t := normalizeShellToken(rest[k])
+				if strings.HasPrefix(t, "-") {
+					if t == "-r" || t == "--repo" {
+						k++
+					}
+					continue
+				}
+				if t == "create" {
+					return true, "gh release create"
+				}
+				break
+			}
+		}
+	case "vercel":
+		if sub == "deploy" || hasProdFlag {
+			return true, "vercel deploy"
+		}
+	case "netlify":
+		if sub == "deploy" {
+			return true, "netlify deploy"
+		}
+	case "fly", "flyctl":
+		if sub == "deploy" {
+			return true, bin + " deploy"
+		}
+	case "wrangler":
+		if sub == "deploy" || sub == "publish" {
+			return true, "wrangler " + sub
+		}
+	case "railway":
+		if sub == "up" || sub == "deploy" {
+			return true, "railway " + sub
+		}
+	case "firebase":
+		if sub == "deploy" {
+			return true, "firebase deploy"
+		}
+	case "kubectl":
+		if sub == "apply" {
+			return true, "kubectl apply"
+		}
+	case "helm":
+		if sub == "upgrade" || sub == "install" {
+			return true, "helm " + sub
+		}
+	case "terraform":
+		if sub == "apply" {
+			return true, "terraform apply"
+		}
+	case "npm", "pnpm", "yarn", "cargo":
+		if sub == "publish" {
+			return true, bin + " publish"
+		}
+	case "twine":
+		if sub == "upload" {
+			return true, "twine upload"
+		}
+	}
+	return false, ""
+}
+
+// extractCommandTargetDirs trích xuất các thư mục dự án con xuất hiện trong cd/Set-Location/Push-Location/git -C/--work-tree để chặn lách từ thư mục mẹ.
+func extractCommandTargetDirs(cmdLine string) []string {
+	var dirs []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		p := strings.Trim(strings.TrimSpace(raw), `"'`)
+		if p == "" || strings.HasPrefix(p, "-") || seen[p] {
+			return
+		}
+		seen[p] = true
+		dirs = append(dirs, p)
+	}
+	// Quét từng đoạn lệnh độc lập để thu thập thư mục đích của cd, Set-Location, Push-Location và git -C/--work-tree.
+	for _, seg := range splitShellCommandSegments(cmdLine) {
+		tokens := tokenizeShellSegment(seg)
+		for i, tok := range tokens {
+			bin := normalizeBinaryBaseName(tok)
+			if (bin == "cd" || bin == "set-location" || bin == "sl" || bin == "push-location" || bin == "pushd") && i+1 < len(tokens) {
+				next := tokens[i+1]
+				if strings.HasPrefix(next, "-") && i+2 < len(tokens) {
+					add(tokens[i+2])
+				} else {
+					add(next)
+				}
+			}
+			if bin == "git" {
+				for j := i + 1; j < len(tokens); j++ {
+					c := normalizeShellToken(tokens[j])
+					if (c == "-c" || c == "--work-tree") && j+1 < len(tokens) {
+						add(tokens[j+1])
+						j++
+					} else if strings.HasPrefix(c, "--work-tree=") {
+						add(tokens[j][strings.IndexByte(tokens[j], '=')+1:])
+					}
+				}
+			}
+		}
+	}
+	return dirs
 }
 
 // matchesBoolFlag kiểm tra cả 4 dạng cờ boolean của Go flag (--name, -name, --name=..., -name=...) để chặn lách luật =true/=1.

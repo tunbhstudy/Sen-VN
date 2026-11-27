@@ -10,3 +10,8 @@
 | `TASK-UPSTREAM-SYNC` | `P5` | R2 |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/bridge/upstream_sync.go, internal/bridge/updater.go, internal/bridge/agy_hooks.go, cmd/sen/commands.go, cmd/sen/main.go |
 | `TASK-WS-E2E` | `P5` | R2 |  | `VERIFIED` | `VERIFIED` | `PASS` | scripts/install-sen.ps1, v14_workspace_upstream_test.go |
 | `TASK-FIX-WIN-UNC` | `P5` | R2 |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/workspace/config.go |
+| `TASK-V15-PANORAMIC` | `P5` | R3 |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/bridge/agy_lang.go, internal/bridge/agy_hooks.go, internal/bridge/agy_ssds_activation.go, internal/bridge/templates.go, rules/AGENTS.md, AGENTS.md |
+| `TASK-V15-SECAUDIT` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/standards/security/audit_gate.go, cmd/sen/commands_sdlc_gov.go, cmd/sen/commands_exec.go, internal/verify/done_gate.go, internal/bridge/sdlc_closure.go, internal/bridge/agy_cmd_guard.go, internal/bridge/agy_hooks.go |
+| `TASK-V15-RELEASE` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/workspace/domain.go, plugin.json, CHANGELOG.md, v15_panoramic_security_audit_test.go |
+| `TASK-V15-TESTSYNC` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | e2e_plugin_wrapper_test.go, e2e_v11_test.go, internal/bridge/bridge_packages_test.go, internal/bridge/bridge_test.go, v14_dual_mode_standards_ci_test.go, v14_narration_hygiene_test.go |
+| `TASK-V15-SECFIX` | `P5` | R3, R_sec |  | `VERIFIED` | `VERIFIED` | `PASS` | internal/standards/security/audit_gate.go, internal/bridge/agy_cmd_guard.go, internal/bridge/agy_hooks.go, v15_security_audit_hardening_test.go |

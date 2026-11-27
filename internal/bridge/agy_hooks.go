@@ -11,6 +11,7 @@ import (
 
 	"github.com/developerfs0110/Sen-VN/internal/redact"
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
+	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
@@ -165,7 +166,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 		if prompt != "" && ssds.DetectSoftwareIntent(root, prompt).IsSoftwareRequest {
 			guide := fmt.Sprintf(
 				"[SSDS Multi-Project Isolation] %q is an umbrella workspace containing independent child projects. Do NOT initialize `.sen/state.db` at the umbrella root; target the specific child project directory (`sen --project <subdir> sdlc classify` or edit files inside `<subdir>/`).\n%s",
-				root, BuildNarrationLanguageDirective(lang),
+				root, BuildPromptNarrationDirective(lang, prompt),
 			)
 			return writeJSON(stdout, map[string]any{
 				"injectSteps": []map[string]any{
@@ -176,7 +177,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 		if prompt != "" || (p.InvocationNum > 1 && p.InvocationNum%narrationRefreshInterval == 0) {
 			return writeJSON(stdout, map[string]any{
 				"injectSteps": []map[string]any{
-					{"systemMessage": map[string]any{"systemMessage": BuildNarrationLanguageDirective(lang)}},
+					{"systemMessage": map[string]any{"systemMessage": BuildPromptNarrationDirective(lang, prompt)}},
 				},
 			})
 		}
@@ -224,7 +225,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 			msg += "\nExpress Authorization Detected: User delegated autonomous execution — pass `--express` on `sen intake` and `sen begin` (still brakes on file deletions or critical .env/auth/payment/schema paths)."
 		}
 	}
-	msg += "\n" + BuildNarrationLanguageDirective(lang)
+	msg += "\n" + BuildPromptNarrationDirective(lang, prompt)
 	return writeJSON(stdout, map[string]any{
 		"injectSteps": []map[string]any{
 			{"systemMessage": map[string]any{"systemMessage": msg}},
@@ -297,6 +298,7 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 	}
 	toolName := strings.ToLower(strings.TrimSpace(tc.Name))
 
+	// Bước 1: Kiểm duyệt công cụ chạy lệnh shell (chặn đụng .sen, biến môi trường nội bộ, raw media và push/deploy chưa qua security-audit).
 	if shellToolNames[toolName] {
 		cmdLine := extractStringArg(tc.Args, "CommandLine", "command", "cmd", "script")
 		if commandTouchesDotSen(cmdLine) {
@@ -315,6 +317,12 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 			return writeJSON(stdout, map[string]any{
 				"decision": "deny",
 				"reason":   rawReason,
+			})
+		}
+		if dec, secReason := enforcePrePushSecurityAuditGate(st, root, payloadRoot, cmdLine); dec != "" {
+			return writeJSON(stdout, map[string]any{
+				"decision": dec,
+				"reason":   secReason,
 			})
 		}
 		if st != nil {
@@ -339,11 +347,69 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 
+	// Bước 2: Kiểm soát các công cụ ghi tệp theo phạm vi task và quy chiếu đường dẫn dự án con đích.
 	if !writeToolNames[toolName] {
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
 	args := normalizeArgsForNestedProject(root, payloadRoot, tc.Args)
 	return evaluateWriteToolDecision(st, root, toolName, args, stdout)
+}
+
+// enforcePrePushSecurityAuditGate kiểm tra cổng security-audit và toàn vẹn đĩa trước mọi lệnh push/deploy (kể cả khi gọi từ thư mục mẹ sang dự án con).
+func enforcePrePushSecurityAuditGate(st *storage.Store, root, payloadRoot, cmdLine string) (string, string) {
+	isPush, target := commandIsPushOrDeploy(cmdLine)
+	if !isPush {
+		return "", ""
+	}
+	// Bước 1: Nếu đang đứng trực tiếp trong một dự án Sen có mã nguồn -> kiểm tra toàn vẹn đĩa và biên bản security-audit mới nhất.
+	if st != nil {
+		return checkStorePrePushSecurityAudit(st, root, target)
+	}
+	// Bước 2: Nếu gọi từ thư mục mẹ (st == nil) -> truy vết thư mục con qua cd/Set-Location/git -C để kiểm tra sổ cái dự án đích.
+	baseDir := strings.TrimSpace(payloadRoot)
+	if baseDir == "" {
+		baseDir = strings.TrimSpace(root)
+	}
+	for _, rawDir := range extractCommandTargetDirs(cmdLine) {
+		cand := rawDir
+		if !filepath.IsAbs(cand) && baseDir != "" {
+			cand = filepath.Join(baseDir, cand)
+		}
+		childRoot, found := workspace.ResolveNearestProjectRoot(cand, baseDir)
+		if !found || childRoot == "" {
+			continue
+		}
+		childDB := filepath.Join(childRoot, ".sen", "state.db")
+		if _, err := os.Stat(childDB); err != nil {
+			continue
+		}
+		if childSt, err := storage.Open(childDB); err == nil {
+			dec, reason := checkStorePrePushSecurityAudit(childSt, childRoot, target)
+			_ = childSt.Close()
+			if dec != "" {
+				return dec, reason
+			}
+			return "", ""
+		}
+	}
+	if baseDir != "" && workspace.IsUmbrellaMultiProjectDir(baseDir) {
+		return "force_ask", fmt.Sprintf("SEN-STD-SEC-001 Umbrella Push/Deploy Gate: xác nhận người dùng trước khi chạy `%s` từ thư mục mẹ đa dự án.", target)
+	}
+	return "", ""
+}
+
+// checkStorePrePushSecurityAudit xác minh toàn vẹn workspace trên đĩa và biên bản security-audit mới nhất cho một sổ cái dự án cụ thể.
+func checkStorePrePushSecurityAudit(st *storage.Store, root, target string) (string, string) {
+	if !security.IsCodeDomainProfile(resolveClosureDomainProfile(root)) {
+		return "", ""
+	}
+	if err := workspace.CheckIntegrity(st, root, "", nil); err != nil {
+		return "deny", fmt.Sprintf("SEN-STD-SEC-001 Pre-Push/Deploy Security Audit Gate: chặn `%s` vì có thay đổi chưa được kiểm chứng trên đĩa (%v). Hãy `sen begin` -> `sen verify` -> `security-audit` trước khi push/deploy.", target, err)
+	}
+	if ok, detail := security.HasFreshSecurityAudit(st); !ok {
+		return "deny", fmt.Sprintf("SEN-STD-SEC-001 Pre-Push/Deploy Security Audit Gate: chặn `%s` vì chưa đạt `security-audit` cho trạng thái mã nguồn mới nhất (%s).", target, detail)
+	}
+	return "", ""
 }
 
 // findOpenTask trả về con trỏ tới task đang ở trạng thái OPEN (nếu có).

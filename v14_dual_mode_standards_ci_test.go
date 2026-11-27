@@ -138,6 +138,10 @@ func TestV14_TrustOnceMainPushAndRekeyHMACCLI(t *testing.T) {
 	writeRepoFile(t, localDir, "ok.go", "// Tệp ok.go cung cấp hàm kiểm tra trạng thái sẵn sàng của dịch vụ.\npackage trustpush\n\n// Ready trả về true khi dịch vụ đã sẵn sàng phục vụ yêu cầu.\nfunc Ready() bool {\n\tstate := true\n\treturn state\n}\n")
 	writeRepoFile(t, localDir, "ok_test.go", "// Tệp ok_test.go kiểm thử hàm Ready của gói trustpush.\npackage trustpush\n\nimport \"testing\"\n\n// TestReady xác minh hàm Ready luôn trả về đúng trạng thái sẵn sàng.\nfunc TestReady(t *testing.T) {\n\tif !Ready() {\n\t\tt.Fatal(\"not ready\")\n\t}\n}\n")
 	mustSenOK(t, localDir, "verify", "T1", "--", "go", "test", "-count=1", "-v", "./...")
+	mustSenOK(t, localDir, "sdlc", "review", "--phase", "P6",
+		"--author", "Software Engineer", "--reviewer", "Security Engineer",
+		"--mode", "INDEPENDENT_AI_REVIEW", "--ref", "security-audit",
+		"--verdict", "PASS", "--notes", "security-audit clean")
 
 	// 1. Chưa duyệt Trust-Once -> `sen done --push` trên main bị chặn.
 	if out, code := runSen(t, localDir, "", nil, "done", "--push"); code == 0 || !strings.Contains(out, "--allow-main") {

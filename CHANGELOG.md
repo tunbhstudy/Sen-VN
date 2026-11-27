@@ -2,6 +2,15 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.5.0] - 2026-11-27
+
+### Added
+- **Panoramic Multi-Part & Question Narration (Mode A):** Added `DetectMultiPartOrQuestionPrompt` and `BuildPromptNarrationDirective` in `internal/bridge/agy_lang.go` (wired into `PreInvocation` and auto-SSDS activation) so multi-item prompts (`1. 2. 3.`) or questions force reading all items upfront, answering every question and confirming understanding of all items in the opening response, executing already-agreed parts immediately, and pausing for confirmation before coding large new specs.
+- **Mandatory Pre-Push/Deploy `security-audit` & Auto-Fix Gate for All Code Projects:** Added `internal/standards/security/audit_gate.go` (`HasFreshSecurityAudit`, `LatestVerifiedCodeEvidence`, `IsCodeDomainProfile`) and anchored `evidence_hash` into `sen sdlc review --phase P6`. Enforced across 3 layers for every `code`/`web` project (including `WF_FAST` personal mode):
+  1. `sdlc_closure.go` (`sen verify` & `Stop` hook) mandates running `security-audit`, auto-fixing vulnerabilities (`<= 3` repair rounds + `sen verify`), and recording a fresh P6 `security-audit` PASS review before `sen done`.
+  2. `sen done --push` (`done_gate.go` / `commands_exec.go`) rejects pushing if no fresh P6 `security-audit` matches the latest `VERIFIED` evidence hash (unless explicitly bypassed with human-approved `--skip-security`).
+  3. `PreToolUse` (`agy_cmd_guard.go` / `agy_hooks.go`) blocks direct push/deploy commands (`git push`, `docker push`, `gh release create`, `vercel`, `netlify`, `fly`, `wrangler`, `railway`, `firebase`, `kubectl apply`, `helm`, `terraform apply`, `npm/cargo publish`, `twine upload`, including wrapped shell invocations) until a fresh `security-audit` passes; stale audits after subsequent code edits are automatically rejected.
+
 ## [1.4.0] - 2026-11-24
 
 ### Added
