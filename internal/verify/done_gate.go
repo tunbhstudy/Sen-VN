@@ -126,12 +126,23 @@ func EvaluateDoneGateWithOpts(
 		}
 	}
 
-	// Bước 3: Quét an ninh đối kháng trên các task đã VERIFIED và buộc có biên bản security-audit mới nhất trước khi push/deploy.
+	// Bước 3: Quét an ninh đối kháng trên các task đã VERIFIED, kiểm tra lớp chống dò source web và buộc có biên bản security-audit mới nhất trước khi push/deploy.
 	var secReport *security.SecurityReport
 	if shouldRunSecurityStandard(opts.DomainProfile, opts.SecurityStandard, opts.SkipSecurity) {
 		secReport, err = security.AuditVerifiedTasks(st, root)
 		if err != nil {
 			return nil, fmt.Errorf("SEN-STD-SEC-001 audit error: %w", err)
+		}
+		if strings.EqualFold(opts.DomainProfile, "web") {
+			wgRep, wgErr := security.AuditWebSourceGuard(root)
+			if wgErr != nil {
+				return nil, fmt.Errorf("SEC-WEB-GUARD-01 audit error: %w", wgErr)
+			}
+			secReport.CheckedFiles += wgRep.CheckedFiles
+			if !wgRep.Passed {
+				secReport.Findings = append(secReport.Findings, wgRep.Findings...)
+				secReport.Passed = false
+			}
 		}
 		if !secReport.Passed {
 			return nil, fmt.Errorf("SEN-STD-SEC-001 security gate failed (%d violation(s)):\n%s",

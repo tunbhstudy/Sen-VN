@@ -2,6 +2,12 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.7.0] - 2026-11-28
+
+### Added
+- **Web Anti-Inspect Source Guard Standard (`SEC-WEB-GUARD-01`):** Enabled by default for all `web` projects in `sen verify` and `sen done` (`internal/standards/security/web_guard.go`). Enforces 4 real executable layers (comment-stripped to prevent comment spoofing): right-click block (`contextmenu`), shortcut block (`F12` + `Ctrl/Cmd+Shift+I/J/C/U`), `debugger` trap + DevTools detection with DOM lock/overlay, and `localhost`/`127.0.0.1` dev exemption.
+- **10-Minute Stalled Process Watchdog & Process-Tree Cleanup:** Upgraded `executeFilteredSubprocess` (`internal/verify/runner.go`) to terminate full child process trees on timeout (`taskkill /T /F` on Windows) and emit `[SEN WATCHDOG TIMEOUT]` diagnostics with the last 20 log lines for automatic diagnosis & repair; added mandatory `NotificationTimeoutSeconds: 600` (10 min) background stall inspection + auto-kill/fix/resume rule in `agy_lang.go`, `templates.go`, and `rules/AGENTS.md`.
+
 ## [1.6.0] - 2026-11-28
 
 ### Changed

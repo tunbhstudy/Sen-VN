@@ -8,7 +8,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/developerfs0110/Sen-VN/internal/redact"
@@ -30,8 +34,42 @@ type VerifyOptions struct {
 	SkipSecurity     bool
 }
 
+// DefaultWatchdogMaxSeconds quy định ngưỡng tối đa 10 phút (600 giây) cho cơ chế watchdog giám sát tiến trình nền bị treo.
+const DefaultWatchdogMaxSeconds = 600
+
 // maxStoredOutputBytes giới hạn dung lượng đầu ra lưu trong SQLite ở mức 64KB để giữ tệp state.db gọn nhẹ.
 const maxStoredOutputBytes = 64 * 1024
+
+// maxSubprocessCaptureBytes giới hạn bộ đệm thu gom đầu ra trong RAM ở mức 2MB để tránh tràn bộ nhớ khi tiến trình in log vô hạn.
+const maxSubprocessCaptureBytes = 2 * 1024 * 1024
+
+// syncBuffer cung cấp bộ đệm bytes.Buffer an toàn đa luồng kèm giới hạn dung lượng cho stdout/stderr tiến trình con.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+// Write ghi dữ liệu an toàn theo mutex và tự cắt khi vượt ngưỡng maxSubprocessCaptureBytes.
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rem := maxSubprocessCaptureBytes - s.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = s.buf.Write(p[:rem])
+		} else {
+			_, _ = s.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+// String trả về bản sao chuỗi hiện tại trong bộ đệm dưới khóa mutex.
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
 
 // execResult đóng gói kết quả thực thi tiến trình con sau khi đã phân tích độ mạnh và ẩn thông tin nhạy cảm.
 type execResult struct {
@@ -70,13 +108,27 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 	}
 	cmd.Env = filteredEnv
 
-	var combined bytes.Buffer
+	// Bước 1: Khởi chạy tiến trình con trực tiếp với cmd.Cancel (diệt cây tiến trình trước khi reap PID) và cmd.WaitDelay chống treo pipe.
+	var combined syncBuffer
 	cmd.Stdout = &combined
 	cmd.Stderr = &combined
+	cmd.Cancel = func() error {
+		killProcessTree(cmd)
+		return nil
+	}
+	cmd.WaitDelay = 3 * time.Second
 
 	runErr := cmd.Run()
+	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded)
+
+	// Bước 2: Phân tích mã thoát, gắn chẩn đoán [SEN WATCHDOG TIMEOUT] nếu tiến trình bị treo và ẩn thông tin nhạy cảm.
 	exitCode := 0
-	if runErr != nil {
+	if timedOut {
+		exitCode = 124
+		if runErr == nil {
+			runErr = fmt.Errorf("watchdog timeout after %s", timeout)
+		}
+	} else if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
@@ -86,6 +138,10 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 	}
 
 	rawOut := combined.String()
+	if timedOut {
+		rawOut += fmt.Sprintf("\n[SEN WATCHDOG TIMEOUT] subprocess exceeded %s and process tree was terminated; inspect last output lines, fix stall/deadlock, and retry.\n%s",
+			timeout, tailLines(rawOut, 20))
+	}
 	strength, testsRan, zeroErr := ParseTestRun(cmdArgs[0], cmdArgs[1:], rawOut, exitCode)
 	redacted := redact.ScrubText(rawOut)
 	if len(redacted) > maxStoredOutputBytes {
@@ -101,6 +157,34 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 		zeroTestErr:    zeroErr,
 		execErr:        runErr,
 	}, nil
+}
+
+// killProcessTree chấm dứt sạch tiến trình con và toàn bộ tiến trình cháu khi chạm ngưỡng watchdog timeout (tránh tiến trình mồ côi trên Windows).
+func killProcessTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		// Ưu tiên gọi trực tiếp SystemRoot\System32\taskkill.exe để diệt trọn cây tiến trình con theo PID.
+		tkBin := "taskkill"
+		if sysRoot := strings.TrimSpace(os.Getenv("SystemRoot")); sysRoot != "" {
+			cand := filepath.Join(sysRoot, "System32", "taskkill.exe")
+			if _, err := os.Stat(cand); err == nil {
+				tkBin = cand
+			}
+		}
+		_ = exec.Command(tkBin, "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
+	}
+	_ = cmd.Process.Kill()
+}
+
+// tailLines trích xuất tối đa maxLines dòng cuối cùng của log để hỗ trợ AI chẩn đoán nhanh điểm treo tiến trình.
+func tailLines(raw string, maxLines int) string {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n")), "\n")
+	if len(lines) <= maxLines {
+		return strings.Join(lines, "\n")
+	}
+	return strings.Join(lines[len(lines)-maxLines:], "\n")
 }
 
 // RunTaskVerification giữ chữ ký tương thích ngược và ủy quyền cho RunTaskVerificationWithOpts (tắt cổng SEO/Comment nếu gọi trực tiếp không truyền opts).
@@ -276,6 +360,19 @@ func finalizeTaskVerification(
 					lines = append(lines, fmt.Sprintf("[%s] %s:%d — %s", f.RuleID, f.File, f.Line, f.Message))
 				}
 				policyErr = fmt.Errorf("SEN-STD-SEC-001 security violation (%d): %s", len(secRep.Findings), strings.Join(lines, "; "))
+			} else if strings.EqualFold(resolvedProf, "web") {
+				wgRep, wgErr := security.AuditWebSourceGuard(root)
+				if wgErr != nil {
+					policyErr = fmt.Errorf("SEC-WEB-GUARD-01 audit error: %w", wgErr)
+				} else if !wgRep.Passed {
+					var lines []string
+					for _, f := range wgRep.Findings {
+						lines = append(lines, fmt.Sprintf("[%s] %s:%d — %s", f.RuleID, f.File, f.Line, f.Message))
+					}
+					policyErr = fmt.Errorf("SEN-STD-SEC-001 web source-guard violation (%d): %s", len(wgRep.Findings), strings.Join(lines, "; "))
+				} else {
+					auditMarkers = append(auditMarkers, "[security_audit=PASS]", "[web_source_guard=PASS]")
+				}
 			} else {
 				auditMarkers = append(auditMarkers, "[security_audit=PASS]")
 			}

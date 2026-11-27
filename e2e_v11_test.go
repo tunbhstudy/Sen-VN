@@ -278,7 +278,7 @@ func TestV11_DocsDomainCompanionAutoInstallForkFallbackAndUpdate(t *testing.T) {
 
 	// Kiểm chứng `sen init --update` đối chiếu Releases API + nâng cấp gói từ commitV1 -> commitV2!
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"tag_name":"v1.6.0","html_url":"https://github.com/developerfs0110/Sen-VN/releases/tag/v1.6.0"}`))
+		_, _ = w.Write([]byte(`{"tag_name":"v1.7.0","html_url":"https://github.com/developerfs0110/Sen-VN/releases/tag/v1.7.0"}`))
 	}))
 	defer srv.Close()
 	ovV2, _ := json.Marshal(map[string]map[string]string{
@@ -288,8 +288,8 @@ func TestV11_DocsDomainCompanionAutoInstallForkFallbackAndUpdate(t *testing.T) {
 		"SEN_UPDATE_API_URL=" + srv.URL,
 		"SEN_PACKAGE_URL_OVERRIDES=" + string(ovV2),
 	}, "init", "--update")
-	if updCode != 0 || !strings.Contains(updOut, "v1.6.0") || !strings.Contains(updOut, "Updated package superpowers") {
-		t.Fatalf("expected sen init --update to report v1.6.0 and update packages, got code=%d:\n%s", updCode, updOut)
+	if updCode != 0 || !strings.Contains(updOut, "v1.7.0") || !strings.Contains(updOut, "Updated package superpowers") {
+		t.Fatalf("expected sen init --update to report v1.7.0 and update packages, got code=%d:\n%s", updCode, updOut)
 	}
 
 	// Hoàn thành trọn vòng đời dự án thuần tài liệu (docs) không cần bộ test Go/Node và xác nhận đúng 5 bảng SQLite!

@@ -94,7 +94,7 @@ func TestV14_WebSEOStandardGateAndSkipForceAsk(t *testing.T) {
   <meta name="twitter:card" content="summary_large_image" />
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CheckDL"}</script>
 </head>
-<body><main><h1>Tra cứu sản phẩm chính hãng</h1><img src="/a.png" alt="Minh họa giao diện" width="400" height="200" /></main></body>
+<body><main><h1>Tra cứu sản phẩm chính hãng</h1><img src="/a.png" alt="Minh họa giao diện" width="400" height="200" /></main><script>(function(){if(location.hostname==="localhost"||location.hostname==="127.0.0.1")return;document.addEventListener("contextmenu",function(e){e.preventDefault();});document.addEventListener("keydown",function(e){if(e.key==="F12"||((e.ctrlKey||e.metaKey)&&e.key.toUpperCase()==="U"))e.preventDefault();});setInterval(function(){var t=performance.now();debugger;if(performance.now()-t>120||window.outerWidth-window.innerWidth>160)document.body.innerHTML="";},1500);})();</script></body>
 </html>
 `)
 	mustSenOK(t, webDir, "verify", "T-WEB-OK", "--", "go", "version")
