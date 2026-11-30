@@ -130,6 +130,14 @@ graph TD
 
 ---
 
+### Các Tiêu Chuẩn Kiểm Định Cốt Lõi (Core Standards)
+
+- **Documentation Sync Gate Standard (`SEN-STD-DOC-001`):** Cổng tự động kiểm tra đối chiếu tính đồng bộ giữa các tính năng mới trong `CHANGELOG.md` và các tệp tài liệu `README.md`, `README.vi.md` trong `sen verify` và `sen done`. Chặn hoàn thành phiên nếu phát hiện thiếu tài liệu hướng dẫn.
+- **Web Anti-Inspect Source Guard Standard (`SEC-WEB-GUARD-01`):** Tiêu chuẩn an ninh đối kháng chống lộ mã nguồn web, tự động bật trên các dự án web với 4 lớp phòng vệ (`contextmenu`, phím tắt `F12`, bẫy `debugger`), tự động miễn trừ trên `localhost` / `127.0.0.1`.
+- **10-Minute Stalled Process Watchdog & Process-Tree Cleanup:** Cơ chế giám sát tiến trình nền qua `executeFilteredSubprocess`, tự động hủy toàn bộ cây tiến trình bị treo quá 10 phút và phát tín hiệu chẩn đoán tự sửa lỗi.
+
+---
+
 ## 6. Giấy Phép & Đóng Góp
 
 - **Giấy phép:** Mã nguồn mở theo giấy phép [MIT License](LICENSE).

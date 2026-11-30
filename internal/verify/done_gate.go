@@ -14,6 +14,7 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/redact"
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
 	"github.com/developerfs0110/Sen-VN/internal/standards/comment"
+	"github.com/developerfs0110/Sen-VN/internal/standards/docsync"
 	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/standards/seo"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
@@ -153,6 +154,16 @@ func EvaluateDoneGateWithOpts(
 				return nil, fmt.Errorf("SEN-STD-SEC-001 pre-push security-audit gate failed: %s", detail)
 			}
 		}
+	}
+
+	// Bước 3.5: Kiểm định chuẩn đồng bộ tài liệu SEN-STD-DOC-001 (README.md & README.vi.md).
+	docRep, docErr := docsync.AuditProject(root)
+	if docErr != nil {
+		return nil, fmt.Errorf("SEN-STD-DOC-001 audit error: %w", docErr)
+	}
+	if !docRep.Passed {
+		return nil, fmt.Errorf("SEN-STD-DOC-001 documentation sync gate failed (%d violation(s)):\n%s",
+			len(docRep.Findings), docsync.FormatReportMarkdown(docRep))
 	}
 
 	// Bước 4: Đóng pha P5/P6 tự động cho WF_FAST, xuất báo cáo .sen/delivery-report.md và đồng bộ tệp trạng thái SSDS.

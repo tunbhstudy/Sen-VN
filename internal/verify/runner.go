@@ -17,6 +17,7 @@ import (
 
 	"github.com/developerfs0110/Sen-VN/internal/redact"
 	"github.com/developerfs0110/Sen-VN/internal/standards/comment"
+	"github.com/developerfs0110/Sen-VN/internal/standards/docsync"
 	"github.com/developerfs0110/Sen-VN/internal/standards/security"
 	"github.com/developerfs0110/Sen-VN/internal/standards/seo"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
@@ -378,6 +379,22 @@ func finalizeTaskVerification(
 			}
 		} else if opts.SkipSecurity {
 			auditMarkers = append(auditMarkers, "[security_audit=SKIPPED]")
+		}
+
+		// Bước 4: Kiểm định đồng bộ tài liệu SEN-STD-DOC-001 (README.md & README.vi.md).
+		if policyErr == nil {
+			docRep, docErr := docsync.AuditProject(root)
+			if docErr != nil {
+				policyErr = fmt.Errorf("SEN-STD-DOC-001 audit error: %w", docErr)
+			} else if !docRep.Passed {
+				var lines []string
+				for _, f := range docRep.Findings {
+					lines = append(lines, fmt.Sprintf("%s (%s): %s", f.RuleID, f.File, f.Message))
+				}
+				policyErr = fmt.Errorf("SEN-STD-DOC-001 doc sync violation (%d): %s", len(docRep.Findings), strings.Join(lines, "; "))
+			} else {
+				auditMarkers = append(auditMarkers, "[doc_sync_audit=PASS]")
+			}
 		}
 	}
 

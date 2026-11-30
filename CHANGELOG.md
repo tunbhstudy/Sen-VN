@@ -2,6 +2,11 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.7.1] - 2026-11-30
+
+### Added
+- **Documentation Sync Gate Standard (`SEN-STD-DOC-001`):** Embedded into `sen verify` and `sen done` (`internal/standards/docsync/checker.go`). Automatically cross-validates recent `CHANGELOG.md` features and new capabilities against both `README.md` and `README.vi.md`. Hard-blocks task completion if any new feature is missing from project documentation.
+
 ## [1.7.0] - 2026-11-28
 
 ### Added
