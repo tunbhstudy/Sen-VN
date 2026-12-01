@@ -5,3 +5,22 @@
 .agents/
 *.test
 *.out
+
+# Sen-VN Repo Hygiene (CI-CLEAN-01)
+.claude/
+.cursor/
+.windsurf/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+PROJECT_STATUS.md
+ROADMAP.md
+TASKS.md
+AGENTS.md
+CLAUDE.md
