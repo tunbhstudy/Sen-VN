@@ -94,9 +94,10 @@ func TestV14_WebSEOStandardGateAndSkipForceAsk(t *testing.T) {
   <meta name="twitter:card" content="summary_large_image" />
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CheckDL"}</script>
 </head>
-<body><main><h1>Tra cứu sản phẩm chính hãng</h1><img src="/a.png" alt="Minh họa giao diện" width="400" height="200" /></main><script>(function(){if(location.hostname==="localhost"||location.hostname==="127.0.0.1")return;document.addEventListener("contextmenu",function(e){e.preventDefault();});document.addEventListener("keydown",function(e){if(e.key==="F12"||((e.ctrlKey||e.metaKey)&&e.key.toUpperCase()==="U"))e.preventDefault();});setInterval(function(){var t=performance.now();debugger;if(performance.now()-t>120||window.outerWidth-window.innerWidth>160)document.body.innerHTML="";},1500);})();</script></body>
+<body><main><h1>Tra cứu sản phẩm chính hãng</h1><img src="/a.png" alt="Minh họa giao diện" width="400" height="200" /></main><script>(function(){if(location.hostname==="localhost"||location.hostname==="127.0.0.1"||/Mobi|Android|iPhone/i.test(navigator.userAgent))return;var p={};Object.defineProperty(p,"id",{get:function(){document.body.innerHTML="";}});console.log("%c",p);document.addEventListener("contextmenu",function(e){e.preventDefault();});document.addEventListener("keydown",function(e){if(e.key==="F12"||((e.ctrlKey||e.metaKey)&&e.key.toUpperCase()==="U"))e.preventDefault();});setInterval(function(){var t=performance.now();debugger;if(performance.now()-t>120||window.outerWidth-window.innerWidth>160)document.body.innerHTML="";},1500);})();</script></body>
 </html>
 `)
+	writeRepoFile(t, webDir, "build.js", "// Build-time obfuscation config.\nconst obf = require('javascript-obfuscator');\nconst cfg = { stringArrayEncoding: ['rc4'], controlFlowFlattening: true, selfDefending: true, debugProtection: true };\nfunction mount(p){ document.body.innerHTML = atob(p); }\nmodule.exports = { obf, cfg, mount };\n")
 	mustSenOK(t, webDir, "verify", "T-WEB-OK", "--", "go", "version")
 	doneOut := mustSenOK(t, webDir, "done")
 	if !strings.Contains(doneOut, "SEN-STD-SEO-001") || !strings.Contains(doneOut, "**PASS**") {

@@ -10,7 +10,9 @@ All notable changes to **Sen-VN** are documented in this file.
 ## [1.7.0] - 2026-11-28
 
 ### Added
-- **Web Anti-Inspect Source Guard Standard (`SEC-WEB-GUARD-01`):** Enabled by default for all `web` projects in `sen verify` and `sen done` (`internal/standards/security/web_guard.go`). Enforces 4 real executable layers (comment-stripped to prevent comment spoofing): right-click block (`contextmenu`), shortcut block (`F12` + `Ctrl/Cmd+Shift+I/J/C/U`), `debugger` trap + DevTools detection with DOM lock/overlay, and `localhost`/`127.0.0.1` dev exemption.
+- **Web Anti-Inspect Source Guard Standard (`SEC-WEB-GUARD-01`):** Enabled by default for all `web` projects in `sen verify` and `sen done` (`internal/standards/security/web_guard.go`). Enforces 2-layer protection (comment-stripped to prevent comment spoofing):
+  1. **Build-time Obfuscation & Payload Encryption (`src/` -> `dist/`):** `javascript-obfuscator` (`rc4` string array encoding, `controlFlowFlattening`, `selfDefending`, `debugProtection`) + encrypted `<body>` payload rendering while keeping `<meta>`/JSON-LD in `<head>` for SEO.
+  2. **Runtime DevTools Trap:** Right-click block (`contextmenu`), shortcut block (`F12` + `Ctrl/Cmd+Shift+I/J/C/U`), `debugger` trap + DevTools detection with DOM lock, plus `<head>` Console getter trap (`Object.defineProperty`) for pre-opened/detached DevTools, with `localhost`/`127.0.0.1` and mobile exemptions.
 - **10-Minute Stalled Process Watchdog & Process-Tree Cleanup:** Upgraded `executeFilteredSubprocess` (`internal/verify/runner.go`) to terminate full child process trees on timeout (`taskkill /T /F` on Windows) and emit `[SEN WATCHDOG TIMEOUT]` diagnostics with the last 20 log lines for automatic diagnosis & repair; added mandatory `NotificationTimeoutSeconds: 600` (10 min) background stall inspection + auto-kill/fix/resume rule in `agy_lang.go`, `templates.go`, and `rules/AGENTS.md`.
 
 ## [1.6.0] - 2026-11-28

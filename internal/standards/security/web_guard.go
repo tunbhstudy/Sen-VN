@@ -1,4 +1,4 @@
-// Tệp web_guard.go cài đặt chuẩn SEC-WEB-GUARD-01 kiểm tra lớp chống dò source phía trình duyệt (miễn localhost lúc dev) cho mọi dự án web.
+// Tệp web_guard.go cài đặt chuẩn SEC-WEB-GUARD-01 kiểm tra lớp chống dò source phía trình duyệt (miễn localhost/mobile) và lớp build-time obfuscation + mã hóa payload cho mọi dự án web.
 package security
 
 import (
@@ -18,6 +18,14 @@ var (
 	reWebDevToolsDet  = regexp.MustCompile(`(?i)(?:outerWidth|innerWidth|outerHeight|innerHeight|performance\.now\s*\(|Date\.now\s*\()`)
 	reWebDOMLock      = regexp.MustCompile(`(?i)(?:document\.body|documentElement|innerHTML|textContent|style\.display|classList|location\.replace|location\.href)`)
 	reWebLocalBypass  = regexp.MustCompile(`(?i)(?:localhost|127\.0\.0\.1|\[::1\]|NODE_ENV|import\.meta\.env\.DEV)`)
+	reWebConsoleTrap  = regexp.MustCompile(`(?i)Object\.defineProperty\s*\(`)
+	reWebMobileBypass = regexp.MustCompile(`(?i)(?:Mobi|Android|iPhone|iPad|iPod|maxTouchPoints|ontouchstart|pointer\s*:\s*coarse)`)
+	reWebObfuscator   = regexp.MustCompile(`(?i)javascript-obfuscator`)
+	reWebObfRC4       = regexp.MustCompile(`(?i)rc4`)
+	reWebObfCFG       = regexp.MustCompile(`(?i)controlFlowFlattening\s*:\s*true`)
+	reWebObfSelfDef   = regexp.MustCompile(`(?i)selfDefending\s*:\s*true`)
+	reWebObfDbgProt   = regexp.MustCompile(`(?i)debugProtection\s*:\s*true`)
+	reWebBodyPayload  = regexp.MustCompile(`(?i)(?:atob\s*\(|TextDecoder|fromCharCode|toString\(\s*["']base64["']\s*\)|decrypt|__BODY_PAYLOAD__|__PAYLOAD__)`)
 )
 
 // isWebFrontendFile nhận diện các tệp giao diện web sản xuất (HTML/JS/TS/Vue/Svelte) để kiểm định chuẩn SEC-WEB-GUARD-01.
@@ -134,8 +142,10 @@ func AuditWebSourceGuard(root string) (*SecurityReport, error) {
 		return rep, nil
 	}
 
-	// Bước 2: Quét mã thực thi (đã loại bỏ dòng comment) trên toàn bộ tệp frontend để đối chiếu đủ 4 lớp SEC-WEB-GUARD-01.
+	// Bước 2: Quét mã thực thi (đã loại bỏ dòng comment) trên toàn bộ tệp frontend để đối chiếu đủ 6 lớp SEC-WEB-GUARD-01.
 	var hasCtx, hasF12, hasMod, hasDbg, hasDet, hasLock, hasLocal bool
+	var hasConsoleTrap, hasMobileBypass bool
+	var hasObf, hasRC4, hasCFG, hasSelfDef, hasDbgProt, hasBodyPayload bool
 	for _, rel := range webFiles {
 		raw, rErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if rErr != nil {
@@ -164,6 +174,36 @@ func AuditWebSourceGuard(root string) (*SecurityReport, error) {
 		if reWebLocalBypass.MatchString(code) {
 			hasLocal = true
 		}
+		if reWebConsoleTrap.MatchString(code) {
+			hasConsoleTrap = true
+		}
+		if reWebMobileBypass.MatchString(code) {
+			hasMobileBypass = true
+		}
+		if reWebObfuscator.MatchString(code) {
+			hasObf = true
+		}
+		if reWebObfRC4.MatchString(code) {
+			hasRC4 = true
+		}
+		if reWebObfCFG.MatchString(code) {
+			hasCFG = true
+		}
+		if reWebObfSelfDef.MatchString(code) {
+			hasSelfDef = true
+		}
+		if reWebObfDbgProt.MatchString(code) {
+			hasDbgProt = true
+		}
+		if reWebBodyPayload.MatchString(code) {
+			hasBodyPayload = true
+		}
+	}
+	// Kiểm tra cấu hình javascript-obfuscator trong package.json ở gốc dự án nếu có.
+	if pkgRaw, pErr := os.ReadFile(filepath.Join(root, "package.json")); pErr == nil {
+		if reWebObfuscator.Match(pkgRaw) {
+			hasObf = true
+		}
 	}
 
 	// Bước 3: Tổng hợp các lớp còn thiếu và xuất lỗi SEC-WEB-GUARD-01 kèm hướng dẫn bổ sung rõ ràng.
@@ -177,12 +217,18 @@ func AuditWebSourceGuard(root string) (*SecurityReport, error) {
 	if !(hasDbg && hasDet && hasLock) {
 		missing = append(missing, "bẫy debugger + phát hiện DevTools và khóa/che nội dung DOM")
 	}
+	if !(hasConsoleTrap && hasMobileBypass) {
+		missing = append(missing, "bẫy Console getter (Object.defineProperty trong <head>) kèm miễn trừ mobile")
+	}
 	if !hasLocal {
 		missing = append(missing, "miễn trừ trên localhost/127.0.0.1 để dev mở F12 debug")
 	}
+	if !(hasObf && hasRC4 && hasCFG && hasSelfDef && hasDbgProt && hasBodyPayload) {
+		missing = append(missing, "build-time obfuscation (javascript-obfuscator: RC4, controlFlowFlattening, selfDefending, debugProtection) và mã hóa payload render <body>")
+	}
 	if len(missing) > 0 {
 		addFinding(rep, "SEC-WEB-GUARD-01", webFiles[0], 1,
-			"dự án web thiếu lớp chống dò source phía trình duyệt ("+strings.Join(missing, "; ")+") — bổ sung module source-guard kích hoạt trên production và tự miễn trên localhost/127.0.0.1")
+			"dự án web thiếu lớp chống dò/làm rối source ("+strings.Join(missing, "; ")+") — bổ sung build-time obfuscation (src/ -> dist/) + Console getter trap trong <head> (miễn localhost và mobile)")
 	}
 	rep.Passed = len(rep.Findings) == 0
 	return rep, nil

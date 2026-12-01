@@ -19,6 +19,8 @@ func TestV170_WebSourceGuardDefaultOnWebAndCommentSpoofResistant(t *testing.T) {
 	writeRepoFile(t, dir, "sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/</loc></url></urlset>`)
 	writeRepoFile(t, dir, "404.html", "<!doctype html><html lang=\"vi\"><head><title>404</title></head><body><h1>Not Found</h1></body></html>")
 	writeRepoFile(t, dir, "manifest.json", `{"name":"Demo","short_name":"Demo"}`)
+	writeRepoFile(t, dir, "README.md", "# Demo Web\n")
+	writeRepoFile(t, dir, "README.vi.md", "# Demo Web\n")
 	writeRepoFile(t, dir, "index.html", `<!doctype html>
 <html lang="vi">
 <head>
@@ -42,16 +44,16 @@ func TestV170_WebSourceGuardDefaultOnWebAndCommentSpoofResistant(t *testing.T) {
 
 	mustSenOK(t, dir, "init", "--profile", "web")
 	mustSenOK(t, dir, "intake", "--quote", "Tao trang web", "--req", "Build web page with source guard")
-	mustSenOK(t, dir, "begin", "T-WG", "--reqs", "R1", "--files", "guard.js")
+	mustSenOK(t, dir, "begin", "T-WG", "--reqs", "R1", "--files", "guard.js,build.js")
 
 	// Bước 1 (Ca đối kháng): Giả mạo bằng comment đa dòng /* ... */ và comment cuối dòng // -> PHẢI bị chặn SEC-WEB-GUARD-01.
-	writeRepoFile(t, dir, "guard.js", "/*\ncontextmenu preventDefault\nF12 ctrlKey\ndebugger outerWidth document.body\n*/\nconsole.log('ready'); // localhost 127.0.0.1\n")
+	writeRepoFile(t, dir, "guard.js", "/*\ncontextmenu preventDefault F12 ctrlKey debugger outerWidth document.body Object.defineProperty Mobi javascript-obfuscator rc4 controlFlowFlattening: true selfDefending: true debugProtection: true atob(\n*/\nconsole.log('ready'); // localhost 127.0.0.1\n")
 	if out, code := runSen(t, dir, "", nil, "verify", "T-WG", "--", "go", "version"); code == 0 || !strings.Contains(out, "SEC-WEB-GUARD-01") {
 		t.Fatalf("expected multiline/inline comment spoof rejected by SEC-WEB-GUARD-01, got code=%d:\n%s", code, out)
 	}
 
-	// Bước 2: Cài đủ 4 lớp chống dò source thực sự (miễn localhost/127.0.0.1 lúc dev) -> sen verify và sen done PASS sạch.
-	validGuard := `// Lớp chống dò source phía trình duyệt (tự miễn trên localhost/127.0.0.1 khi phát triển).
+	// Bước 2 (Ca thiếu lớp mới): Chỉ có 4 lớp runtime cơ bản, thiếu Console getter trap / mobile / obfuscator -> PHẢI bị chặn SEC-WEB-GUARD-01.
+	basicGuard := `// Lớp chống dò source cơ bản (thiếu Console getter trap và build-time obfuscation).
 (function () {
   var h = window.location.hostname;
   if (h === "localhost" || h === "127.0.0.1") return;
@@ -70,7 +72,55 @@ func TestV170_WebSourceGuardDefaultOnWebAndCommentSpoofResistant(t *testing.T) {
   }, 1500);
 })();
 `
-	writeRepoFile(t, dir, "guard.js", validGuard)
+	writeRepoFile(t, dir, "guard.js", basicGuard)
+	if out, code := runSen(t, dir, "", nil, "verify", "T-WG", "--", "go", "version"); code == 0 || !strings.Contains(out, "SEC-WEB-GUARD-01") {
+		t.Fatalf("expected basic guard without Console trap + obfuscator rejected by SEC-WEB-GUARD-01, got code=%d:\n%s", code, out)
+	}
+
+	// Bước 3: Cài đủ 2 lớp (Runtime Console getter trap + 4 lớp cơ bản miễn localhost/mobile, và Build-time javascript-obfuscator RC4 + encrypted body payload) -> PASS sạch.
+	fullGuard := `// Lớp runtime chống dò source (miễn localhost/127.0.0.1 và thiết bị mobile).
+(function () {
+  var h = window.location.hostname;
+  if (h === "localhost" || h === "127.0.0.1" || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) return;
+  var probe = {};
+  Object.defineProperty(probe, "id", {
+    get: function () {
+      document.body.innerHTML = "<h1>Access Restricted</h1>";
+      return "blocked";
+    }
+  });
+  console.log("%c", probe);
+  document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "F12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && ["I", "J", "C"].indexOf(e.key.toUpperCase()) !== -1) || ((e.ctrlKey || e.metaKey) && e.key.toUpperCase() === "U")) {
+      e.preventDefault();
+    }
+  });
+  setInterval(function () {
+    var t0 = performance.now();
+    debugger;
+    if (performance.now() - t0 > 120 || (window.outerWidth - window.innerWidth > 160)) {
+      document.body.innerHTML = "<h1>Access Restricted</h1>";
+    }
+  }, 1500);
+})();
+`
+	buildScript := `// Kịch bản build src/ -> dist/ dùng javascript-obfuscator và mã hóa payload body.
+const JavaScriptObfuscator = require("javascript-obfuscator");
+const obfConfig = {
+  stringArray: true,
+  stringArrayEncoding: ["rc4"],
+  controlFlowFlattening: true,
+  selfDefending: true,
+  debugProtection: true
+};
+function renderEncryptedBody(payload) {
+  document.body.innerHTML = decodeURIComponent(escape(atob(payload)));
+}
+module.exports = { JavaScriptObfuscator, obfConfig, renderEncryptedBody };
+`
+	writeRepoFile(t, dir, "guard.js", fullGuard)
+	writeRepoFile(t, dir, "build.js", buildScript)
 	mustSenOK(t, dir, "verify", "T-WG", "--", "go", "version")
 	mustSenOK(t, dir, "done")
 }
