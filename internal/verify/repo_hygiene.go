@@ -40,6 +40,7 @@ var baseGitignoreHygieneRules = []string{
 	".sen/",
 	".agents/",
 	".claude/",
+	".codex/",
 	".cursor/",
 	".windsurf/",
 	"__pycache__/",
@@ -71,7 +72,7 @@ func IsHygieneBlockedPath(rel, workflowTier string) (category, reason string, bl
 		return "SEN_INTERNAL", "internal Sen-VN ledger/config must never be committed to Git", true
 	}
 	// 2. Chặn cấu hình AI harness cục bộ và (ở WF_FAST cá nhân) các tệp trạng thái điều phối nội bộ.
-	for _, prefix := range []string{".agents/", ".claude/", ".cursor/", ".windsurf/"} {
+	for _, prefix := range []string{".agents/", ".claude/", ".codex/", ".cursor/", ".windsurf/"} {
 		if strings.HasPrefix(norm, prefix) {
 			return "AI_HARNESS", "local AI harness config/skill directory should not pollute project repository", true
 		}

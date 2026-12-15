@@ -2,6 +2,11 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Repository hygiene: sen init now adds the Codex project hook folder to the gitignore hygiene rules, and the push hygiene gate blocks committing it, like the Claude Code folder.
+
 ## [1.8.1] - 2026-12-15
 
 ### Fixed

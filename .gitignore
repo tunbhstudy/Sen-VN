@@ -8,6 +8,7 @@
 
 # Sen-VN Repo Hygiene (CI-CLEAN-01)
 .claude/
+.codex/
 .cursor/
 .windsurf/
 __pycache__/
