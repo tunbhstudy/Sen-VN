@@ -143,6 +143,31 @@ func ClearHarnessTamper(root string) {
 	}
 }
 
+// HarnessTamperEvents trả về số sự kiện còn trong nhật ký dính (lấy số lớn hơn giữa bản trong .sen và bản sao ngoài workspace) để sen init báo rõ đã xóa hay chưa.
+func HarnessTamperEvents(root string) int {
+	most := 0
+	for _, path := range []string{harnessTamperLogPath(root), harnessMirrorPath(root, ".harness_tamper.log")} {
+		if path == "" {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		n := 0
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.TrimSpace(line) != "" {
+				n++
+			}
+		}
+		// Tệp rỗng tính là 0, khớp với HarnessWiringError (chỉ chặn khi nhật ký có nội dung).
+		if n > most {
+			most = n
+		}
+	}
+	return most
+}
+
 // CheckAndRecordHarnessWiring kiểm tra hook và ghi nhật ký dính nếu có vấn đề (gọi tại SessionStart/UserPromptSubmit/Stop).
 func CheckAndRecordHarnessWiring(root string) []string {
 	problems := CheckHarnessWiring(root)

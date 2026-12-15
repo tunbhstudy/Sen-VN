@@ -6,6 +6,7 @@ All notable changes to **Sen-VN** are documented in this file.
 
 ### Fixed
 - Repository hygiene: sen init now adds the Codex project hook folder to the gitignore hygiene rules, and the push hygiene gate blocks committing it, like the Claude Code folder.
+- sen init now always says whether it cleared the harness tamper log. When it does not, it prints the reason: no harness hooks were written, it runs inside a mission, or stdin is not an interactive console (for example Git Bash/mintty or an AI agent). Before, it skipped the log without a word, so users thought it was cleared while `sen verify` stayed blocked.
 
 ## [1.8.1] - 2026-12-15
 

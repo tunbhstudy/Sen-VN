@@ -19,6 +19,38 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
+// harnessTamperClearBlocker trả về lý do sen init không được xóa nhật ký can thiệp hook (rỗng nghĩa là được xóa).
+func harnessTamperClearBlocker(wired bool) string {
+	switch {
+	case !wired:
+		return "no harness hooks were written in this run (check --harness)"
+	case insideMission():
+		return "sen is running inside a mission, and only the human can clear it"
+	case !stdinIsTerminal():
+		return "stdin is not an interactive console (input redirected, Git Bash/mintty, or an AI agent); run `sen init` yourself in PowerShell, Windows Terminal, cmd or a Unix terminal"
+	}
+	return ""
+}
+
+// reportHarnessTamperClear xóa nhật ký can thiệp hook khi được phép và luôn in kết quả, để người dùng không tưởng nhầm là đã xóa (trước đây bỏ qua im lặng).
+func reportHarnessTamperClear(root string, wired bool, stdout io.Writer) {
+	events := bridge.HarnessTamperEvents(root)
+	if events == 0 {
+		return
+	}
+	if reason := harnessTamperClearBlocker(wired); reason != "" {
+		fmt.Fprintf(stdout, "Harness tamper log NOT cleared (%d event(s)): %s. `sen verify` and `sen done` stay blocked until it is cleared.\n", events, reason)
+		return
+	}
+	bridge.ClearHarnessTamper(root)
+	// Xác nhận lại sau khi xóa: tệp bị khóa hoặc thiếu quyền thì báo lỗi thay vì báo thành công.
+	if left := bridge.HarnessTamperEvents(root); left > 0 {
+		fmt.Fprintf(stdout, "Harness tamper log NOT cleared: %d event(s) remain after the delete attempt (file locked or no permission).\n", left)
+		return
+	}
+	fmt.Fprintf(stdout, "Harness tamper log cleared (%d event(s)).\n", events)
+}
+
 // cmdInit khởi tạo sổ cái .sen/state.db, cấu hình v1.4 (bảo toàn ssds_version đã ghim), cài đặt gói đồng hành và chụp __BASELINE__.
 func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	reordered := reorderFlagsFirst(args, map[string]bool{
@@ -125,9 +157,7 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		return hErr
 	}
 	// Chỉ người dùng ở terminal thật (ngoài mission) mới xóa được nhật ký can thiệp hook; agent chạy lại init chỉ khôi phục hook, không xóa dấu vết.
-	if len(wired) > 0 && stdinIsTerminal() && !insideMission() {
-		bridge.ClearHarnessTamper(root)
-	}
+	reportHarnessTamperClear(root, len(wired) > 0, stdout)
 	if len(touched) > 0 {
 		// CLAUDE.md do chính sen init sinh ra -> nâng __BASELINE__ để không bị coi là tệp lạ ngoài phạm vi.
 		if st, oErr := storage.Open(filepath.Join(root, ".sen", "state.db")); oErr == nil {

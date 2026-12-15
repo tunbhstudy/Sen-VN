@@ -108,3 +108,13 @@ Từ v1.8.1, lệnh chỉ dành cho người (`sen status --decide`, `--autonomy
 ### Cách xử lý:
 Tự gõ lệnh trong Windows Terminal, PowerShell, cmd hoặc terminal tích hợp của IDE. Nếu bạn dùng Git Bash: cửa sổ mintty không được tính là terminal, còn `winpty` chạy sen trong console ẩn nên bị từ chối. Hãy mở Git Bash bên trong Windows Terminal, hoặc gõ các lệnh này trong PowerShell/cmd. Gõ lại đúng mã 6 ký tự (không phân biệt hoa thường) trong vòng 120 giây. Nếu một agent bảo bạn "đã chạy giúp" mà Sen hiện mã trong một cửa sổ lạ, đừng gõ mã đó.
 
+## 9. `sen verify` vẫn báo `Sen harness hooks were tampered with` sau khi đã chạy `sen init`
+
+### Nguyên nhân:
+Nhật ký can thiệp hook (`.sen/harness_tamper.log`) là nhật ký "dính": hook đã sạch nhưng còn sự kiện cũ thì `sen verify`/`sen done` vẫn chặn. `sen init` chỉ xóa nhật ký khi chạy trong thư mục dự án, từ console tương tác thật và không nằm trong mission. Lệnh con phải viết thường: `sen INIT` sẽ báo `unknown command`.
+
+### Cách xử lý:
+1. Sửa nguyên nhân gốc mà nhật ký ghi lại. Ví dụ: `project root contains sen.exe` nghĩa là bạn cần chuyển tệp `sen.exe` ở gốc dự án ra chỗ khác.
+2. `cd` vào đúng thư mục dự án, rồi tự gõ `sen init` trong PowerShell, Windows Terminal, cmd hoặc terminal Unix (không dùng cửa sổ mintty của Git Bash).
+3. Đọc dòng kết quả. `Harness tamper log cleared (...)` nghĩa là đã xóa xong. `Harness tamper log NOT cleared (...)` sẽ kèm lý do, ví dụ stdin không phải console, đang trong mission, hoặc không nối được harness nào. Hãy xử lý theo lý do đó rồi chạy lại.
+
