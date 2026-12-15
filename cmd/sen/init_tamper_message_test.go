@@ -24,6 +24,8 @@ func TestInitReportsWhyTamperLogIsNotCleared(t *testing.T) {
 	dir := initFollowupProject(t)
 	t.Setenv("SEN_MISSION", "")
 	bridge.RecordHarnessTamper(dir, []string{"test event"})
+	// Dọn nhật ký và bản sao ngoài workspace kể cả khi test hỏng giữa chừng.
+	t.Cleanup(func() { bridge.ClearHarnessTamper(dir) })
 	if n := bridge.HarnessTamperEvents(dir); n != 1 {
 		t.Fatalf("expected 1 recorded event, got %d", n)
 	}
@@ -40,7 +42,7 @@ func TestInitReportsWhyTamperLogIsNotCleared(t *testing.T) {
 	// Bước 2: Người dùng ở console thật -> xóa và xác nhận.
 	stdinIsTerminal = func() bool { return true }
 	out = runInitOutput(t, dir)
-	if !strings.Contains(out, "Harness tamper log cleared (1 event(s))") {
+	if !strings.Contains(out, "Harness tamper log cleared (1 event(s))") || !strings.Contains(out, "Re-run `sen verify`") {
 		t.Fatalf("expected a cleared message, got:\n%s", out)
 	}
 	if n := bridge.HarnessTamperEvents(dir); n != 0 {

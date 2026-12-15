@@ -48,7 +48,7 @@ func reportHarnessTamperClear(root string, wired bool, stdout io.Writer) {
 		fmt.Fprintf(stdout, "Harness tamper log NOT cleared: %d event(s) remain after the delete attempt (file locked or no permission).\n", left)
 		return
 	}
-	fmt.Fprintf(stdout, "Harness tamper log cleared (%d event(s)).\n", events)
+	fmt.Fprintf(stdout, "Harness tamper log cleared (%d event(s)). Re-run `sen verify` to confirm the hooks are clean now; a problem that is still present is recorded again.\n", events)
 }
 
 // cmdInit khởi tạo sổ cái .sen/state.db, cấu hình v1.4 (bảo toàn ssds_version đã ghim), cài đặt gói đồng hành và chụp __BASELINE__.
