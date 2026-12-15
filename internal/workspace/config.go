@@ -35,6 +35,8 @@ type RuntimeConfig struct {
 	GitWatchCI               bool     `json:"git_watch_ci,omitempty"`
 	MaxCIRepairRounds        int      `json:"max_ci_repair_rounds,omitempty"`
 	ResponseLanguage         string   `json:"response_language,omitempty"`
+	// Autonomy bật chế độ tự hành không ngắt quãng ("on"): force_ask thường được tự cho phép kèm nhật ký, nhóm quyết định quan trọng bị hoãn vào .sen/decisions.json.
+	Autonomy string `json:"autonomy,omitempty"`
 }
 
 // NormalizeResponseLanguage chuẩn hóa tùy chọn ngôn ngữ phản hồi (auto|vi|en) dùng cho chỉ thị chống lãng quên tại hook.
@@ -66,6 +68,10 @@ func canonicalProjectPath(root string) string {
 	// Bước 2: Chạy thêm EvalSymlinks chuẩn và cắt sạch các tiền tố thiết bị Windows (\??\, \\?\) trước khi băm khóa.
 	if realRoot, lErr := filepath.EvalSymlinks(cur); lErr == nil && strings.TrimSpace(realRoot) != "" {
 		cur = realRoot
+	}
+	// Bước 3: Hỏi hệ điều hành đường dẫn vật lý cuối cùng (ổ subst/ổ mạng ánh xạ không phải reparse point nên bước 1-2 không phân giải được) để bí danh ổ đĩa không sinh khóa/bản sao trạng thái mới.
+	if final, ok := osFinalPath(cur); ok && strings.TrimSpace(final) != "" {
+		cur = final
 	}
 	return stripWindowsDevicePrefix(cur)
 }
@@ -116,11 +122,35 @@ func ProjectHMACKeyPath(root string) (string, error) {
 	rootHash := sha256HexBytes([]byte(PathKey(canonRoot)))
 	keyName := rootHash[:24] + ".key"
 
-	cfgDir, err := os.UserConfigDir()
-	if err != nil || strings.TrimSpace(cfgDir) == "" {
-		return filepath.Join(root, ".sen", ".secret_key"), nil
+	// Không bao giờ rơi về khóa trong workspace (.sen/.secret_key) khi thiếu thư mục người dùng: agent có thể tự ghi tệp đó (fail-closed).
+	cfgDir, err := TrustedUserConfigDir()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(cfgDir, "sen-vn", "keys", keyName), nil
+}
+
+// TrustedUserConfigDir trả về thư mục cấu hình người dùng phân giải qua API hồ sơ của hệ điều hành (không đọc APPDATA/XDG_CONFIG_HOME do tiến trình con tự đặt); lỗi nếu không xác định được.
+func TrustedUserConfigDir() (string, error) {
+	dir, err := osTrustedConfigDir()
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return "", fmt.Errorf("cannot resolve the user config directory from the OS profile (refusing in-workspace key fallback): %v", err)
+	}
+	return dir, nil
+}
+
+// TrustedUserHomeDir trả về thư mục home phân giải qua API hồ sơ của hệ điều hành (không đọc USERPROFILE/HOME do tiến trình con tự đặt).
+func TrustedUserHomeDir() (string, error) {
+	dir, err := osTrustedHomeDir()
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return "", fmt.Errorf("cannot resolve the user home directory from the OS profile: %v", err)
+	}
+	return dir, nil
+}
+
+// ProtectedInstallDirs trả về các thư mục cài đặt cần quyền quản trị để ghi (Program Files trên Windows, /usr/bin... trên Unix).
+func ProtectedInstallDirs() []string {
+	return osProtectedInstallDirs()
 }
 
 // rawProjectHMACKeyPath tính đường dẫn khóa theo chuỗi đường dẫn chưa phân giải Junction để tự động di trú khóa cũ không gây đứt gãy.
@@ -129,8 +159,8 @@ func rawProjectHMACKeyPath(root string) (string, error) {
 	if err != nil {
 		absRoot = filepath.Clean(root)
 	}
-	cfgDir, err := os.UserConfigDir()
-	if err != nil || strings.TrimSpace(cfgDir) == "" {
+	cfgDir, err := TrustedUserConfigDir()
+	if err != nil {
 		return "", err
 	}
 	rootHash := sha256HexBytes([]byte(PathKey(absRoot)))
@@ -267,10 +297,12 @@ func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 func readExistingProjectHMACKey(root string) ([]byte, error) {
 	// Bước 1: Kiểm tra khóa tại đường dẫn vật lý đã phân giải EvalSymlinks.
 	osKeyPath, err := ProjectHMACKeyPath(root)
-	if err == nil {
-		if key, rErr := os.ReadFile(osKeyPath); rErr == nil && len(key) >= 32 {
-			return key, nil
-		}
+	if err != nil {
+		// Không xác định được thư mục khóa ngoài workspace -> không tin khóa nào trong workspace (fail-closed).
+		return nil, err
+	}
+	if key, rErr := os.ReadFile(osKeyPath); rErr == nil && len(key) >= 32 {
+		return key, nil
 	}
 	// Bước 2: Hỗ trợ tự động sao chép khóa cũ sinh từ đường dẫn qua Junction trước khi có EvalSymlinks.
 	if rawKeyPath, rawErr := rawProjectHMACKeyPath(root); rawErr == nil && rawKeyPath != "" && rawKeyPath != osKeyPath {
@@ -344,6 +376,12 @@ func VerifyLedgerAnchor(root, lastEvidenceHash, lastGovernanceHash string) error
 		return fmt.Errorf("ledger HMAC anchor mismatch (state.db hash chain was rewritten outside Sen)")
 	}
 	return nil
+}
+
+// ProjectHMACKeyExists báo khóa HMAC cấp OS của dự án còn đọc được (không tự sinh khóa mới); dùng cho cổng fail-closed khi khóa bị xóa.
+func ProjectHMACKeyExists(root string) bool {
+	_, err := readExistingProjectHMACKey(root)
+	return err == nil
 }
 
 // RekeyLegacyHMAC ký lại .sen/config.hmac và .sen/ledger.hmac cho dự án nâng cấp từ v1.2 hoặc đổi thư mục khi SHA-256 và chuỗi SQLite còn nguyên vẹn.

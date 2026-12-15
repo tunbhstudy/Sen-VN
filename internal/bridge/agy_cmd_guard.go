@@ -18,9 +18,26 @@ var (
 	reObfuscatedDotSen = regexp.MustCompile(`(?i)(['"]\s*\.\s*['"]\s*\+\s*['"]\s*sen['"]|['"]\s*\.s\s*['"]\s*\+\s*['"]\s*en['"]|\.s[\*\?]n|\.\*en|\[\.\]sen|\s+-(?:e|ec|en|enc|encodedcommand)\s+)`)
 	// reShellSourceWrite phát hiện hành vi ghi mã nguồn/manifest qua shell redirection, PowerShell cmdlet hoặc script inline.
 	reShellSourceWrite = regexp.MustCompile(`(?i)(?:>>?|set-content|out-file|add-content|\btee\b|writealltext|writeallbytes|\bcurl\b[^\r\n]*\s-o\s|\bgit\s+apply\b|\bsed\s+-i\b)\s*[^\r\n]*(?:\.(?:go|py|ts|tsx|js|jsx|rs|java|cs|cpp|c|sql|json|toml|yaml|yml)\b|\b(?:dockerfile|makefile)\b)`)
+	// reSenKeyDir phát hiện truy cập thư mục khóa HMAC dự án ngoài workspace (khóa ký .sen/config.hmac và .sen/decisions.json).
+	reSenKeyDir = regexp.MustCompile(`(?i)sen-vn["'\x60^]*[\\/]+["'\x60^]*keys`)
 	// reProtectedEnvVar phát hiện hành vi ghi đè biến môi trường nạp Rulepack hoặc nguồn tải gói của Sen.
-	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_GITHUB_REPO)\b`)
+	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_GITHUB_REPO|SEN_AUTONOMY|SEN_HARNESS|SEN_MISSION)\b`)
+	// reHarnessDirAssign phát hiện GÁN thư mục cấu hình Harness (CLAUDE_CONFIG_DIR/CODEX_HOME) để khởi chạy agent không có hook Sen; chỉ đọc giá trị thì cho phép.
+	reHarnessDirAssign = regexp.MustCompile(`(?i)((CLAUDE_CONFIG_DIR|CODEX_HOME)["'\]]*\s*=[^=]|\b(setx|set-item|new-item|setenvironmentvariable|putenv|setdefault)\b[^\r\n]*(CLAUDE_CONFIG_DIR|CODEX_HOME))`)
+	// reHarnessBinary nhận diện lời gọi CLI agent Claude Code/Codex (kể cả đường dẫn, .exe/.cmd, npx).
+	reHarnessBinary = regexp.MustCompile(`(?i)(^|[\s;&|("'/\\]|npx\s+)(claude|codex|@anthropic-ai/claude-code|@openai/codex)(\.exe|\.cmd|\.ps1)?($|[\s"'])`)
+	// reHookFreeHarnessFlag nhận diện cờ khởi chạy agent lồng nhau không có hook Sen hoặc bỏ qua quyền (settings thay thế, bypass, tắt hook qua -c).
+	reHookFreeHarnessFlag = regexp.MustCompile(`(?i)(--settings\b|--setting-sources\b|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|bypasspermissions|--dangerously-bypass|disableallhooks|codex_hooks|(^|\s)(-c|--config)(\s+|=)\S*hook)`)
 )
+
+// commandLaunchesHookFreeHarness chặn agent tự khởi chạy một agent Claude/Codex lồng nhau với cấu hình thay thế/bỏ qua quyền/tắt hook (agent con sẽ không có hook Sen).
+func commandLaunchesHookFreeHarness(cmdLine string) string {
+	unescaped := shellEscapeStripper.Replace(cmdLine)
+	if !reHarnessBinary.MatchString(unescaped) || !reHookFreeHarnessFlag.MatchString(unescaped) {
+		return ""
+	}
+	return "Nested harness guard: launching Claude Code/Codex with alternate settings, permission bypass, or hooks disabled is blocked (the nested agent would run without Sen hooks). Ask the human to start it."
+}
 
 // commandTouchesDotSen kiểm tra câu lệnh shell có truy cập trái phép vào .sen, state.db, config.sha256 hoặc sqlite3 hay không (kể cả khi ngụy trang bằng backtick/caret).
 func commandTouchesDotSen(cmdLine string) bool {
@@ -33,6 +50,7 @@ func commandTouchesDotSen(cmdLine string) bool {
 		if reDotSenRef.MatchString(s) ||
 			reSenProtectedFiles.MatchString(s) ||
 			reSqliteAgainstSen.MatchString(s) ||
+			reSenKeyDir.MatchString(s) ||
 			reObfuscatedDotSen.MatchString(s) {
 			return true
 		}
@@ -52,6 +70,9 @@ func commandWritesSourceInPreCodePhase(cmdLine string) string {
 func commandOverridesProtectedEnv(cmdLine string) string {
 	m := reProtectedEnvVar.FindString(cmdLine)
 	if m == "" {
+		if loc := reHarnessDirAssign.FindStringSubmatch(cmdLine); loc != nil {
+			return "Harness config directory override (CLAUDE_CONFIG_DIR/CODEX_HOME) cannot be set via agent shell commands: the agent would run without Sen hooks."
+		}
 		return ""
 	}
 	return "Protected Sen environment variable " + m + " cannot be set or overridden via agent shell commands."
@@ -70,14 +91,22 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 	if depth > 6 {
 		return false, ""
 	}
-	// Tách chuỗi lệnh phức hợp và đệ quy kiểm tra các lệnh bọc lồng nhau (powershell -c, sh -c, go run).
-	// Tách lệnh phức hợp thành từng đoạn độc lập và đệ quy kiểm tra cả câu lệnh bọc trong chuỗi đối số.
+	// Tách lệnh phức hợp thành từng đoạn độc lập và đệ quy kiểm tra cả câu lệnh bọc trong chuỗi đối số (powershell -c, sh -c, go run); giữ lý do NẶNG NHẤT trên mọi đoạn để cờ thường ở đoạn đầu không che lệnh chỉ-dành-cho-người ở đoạn sau.
+	best, bestRank := "", 0
+	consider := func(reason string) {
+		if reason == "" {
+			return
+		}
+		if r := gateReasonRank(reason); r > bestRank {
+			best, bestRank = reason, r
+		}
+	}
 	for _, seg := range splitShellCommandSegments(cmdLine) {
 		tokens := tokenizeShellSegment(seg)
 		for i, tok := range tokens {
 			if strings.ContainsAny(tok, " \t\r\n;|&") {
 				if hit, reason := commandRequiresHumanGovernanceConfirmationDepth(tok, depth+1); hit {
-					return true, reason
+					consider(reason)
 				}
 			}
 			isGoRunSen := i > 0 && strings.EqualFold(normalizeShellToken(tokens[i-1]), "run") && isCmdSenPackageToken(tok)
@@ -85,90 +114,149 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 				continue
 			}
 			// Quét toàn bộ cờ quản trị boolean và cờ tắt chuẩn (--seo off, --comments off, --mode personal) để buộc force_ask.
-			rest := tokens[i+1:]
-			sawSDLC := false
-			sawReview := false
-			sawVersion := false
-			for j, arg := range rest {
-				clean := normalizeShellToken(arg)
-				if matchesBoolFlag(clean, "approve") {
-					return true, "SSDS §21 Governance Gate: Human confirmation required — AI agent cannot self-execute `--approve`."
-				}
-				if matchesBoolFlag(clean, "express") {
-					return true, "Autonomous Mode Gate: Human confirmation required before enabling `--express`."
-				}
-				if matchesBoolFlag(clean, "sync-baseline") {
-					return true, "Workspace Integrity Gate: Human confirmation required before resetting `__BASELINE__` via `--sync-baseline`."
-				}
-				if matchesBoolFlag(clean, "rekey-hmac") {
-					return true, "Security Gate: Human confirmation required before re-signing `.sen/config.hmac` via `--rekey-hmac`."
-				}
-				if matchesBoolFlag(clean, "skip-seo") {
-					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before bypassing Web SEO checks via `--skip-seo`."
-				}
-				if matchesBoolFlag(clean, "skip-comments") {
-					return true, "SEN-STD-CODE-001 Gate: Human confirmation required before bypassing Code Comment checks via `--skip-comments`."
-				}
-				if matchesBoolFlag(clean, "skip-security") {
-					return true, "SEN-STD-SEC-001 Gate: Human confirmation required before bypassing Security & Adversarial checks via `--skip-security`."
-				}
-				if matchesBoolFlag(clean, "approve-auto-push-main") || matchesBoolFlag(clean, "allow-main") {
-					return true, "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."
-				}
-				if matchesBoolFlag(clean, "allow-delete") {
-					return true, "Destructive Edit Gate: Human confirmation required before enabling file deletion via `--allow-delete`."
-				}
-				if matchesBoolFlag(clean, "allow-edit-tests") {
-					return true, "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."
-				}
-				// Chặn tự ý bỏ qua vệ sinh kho mã hoặc tự động kéo mã bên thứ ba từ thượng nguồn mà chưa có lệnh người dùng.
-				if matchesBoolFlag(clean, "clean-repo") {
-					return true, "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before untracking junk files and updating `.gitignore` via `--clean-repo`."
-				}
-				if matchesBoolFlag(clean, "skip-hygiene") {
-					return true, "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before bypassing repository hygiene checks via `--skip-hygiene`."
-				}
-				if matchesBoolFlag(clean, "sync-upstream") {
-					return true, "Supply-Chain Security Gate: Human confirmation required before pulling and syncing upstream companion/reference repositories via `--sync-upstream`."
-				}
-				if val, ok := extractFlagValue(clean, rest, j, "seo"); ok && val == "off" {
-					return true, "SEN-STD-SEO-001 Gate: Human confirmation required before disabling Web SEO checks via `--seo off`."
-				}
-				if val, ok := extractFlagValue(clean, rest, j, "comments"); ok && val == "off" {
-					return true, "SEN-STD-CODE-001 Gate: Human confirmation required before disabling Code Comment checks via `--comments off`."
-				}
-				if val, ok := extractFlagValue(clean, rest, j, "mode"); ok && val == "personal" {
-					return true, "SSDS Governance Mode Gate: Human confirmation required before switching project governance to `--mode personal`."
-				}
-				if val, ok := extractFlagValue(clean, rest, j, "install-toolchain"); ok && val != "list" {
-					return true, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`."
-				}
-				// Kiểm tra các lệnh con quản trị của `sen sdlc` (approve, exception, impact, review HUMAN_APPROVAL, version --rollback).
-				if clean == "sdlc" {
-					sawSDLC = true
-					continue
-				}
-				if sawSDLC && (clean == "approve" || clean == "exception" || clean == "impact") {
-					return true, "SSDS §17/§21/§27 Governance Gate: Human confirmation required for `sen sdlc " + clean + "`."
-				}
-				if sawSDLC && clean == "review" {
-					sawReview = true
-					continue
-				}
-				if sawReview && (clean == "human_approval" || strings.HasSuffix(clean, "=human_approval")) {
-					return true, "SSDS §21 Governance Gate: Human confirmation required for `sen sdlc review --mode HUMAN_APPROVAL`."
-				}
-				if sawSDLC && clean == "version" {
-					sawVersion = true
-					continue
-				}
-				if sawVersion && matchesBoolFlag(clean, "rollback") {
-					return true, "SSDS Part II Governance Gate: Human confirmation required for `sen sdlc version --rollback`."
-				}
+			consider(SenArgsGateReason(tokens[i+1:]))
+		}
+	}
+	return best != "", best
+}
+
+// SenArgsGateReason trả về lý do cổng quản trị NẶNG NHẤT cho danh sách đối số đứng sau tên lệnh sen (argv thật hoặc token đã tách), rỗng nếu không cần người duyệt; dùng chung cho hook và cưỡng chế trong tiến trình. Cờ "thường" đặt trước không thể che cờ chỉ-dành-cho-người hay cờ quản trị phía sau.
+func SenArgsGateReason(rest []string) string {
+	best, bestRank := "", 0
+	for _, reason := range SenArgsGateReasons(rest) {
+		if r := gateReasonRank(reason); r > bestRank {
+			best, bestRank = reason, r
+		}
+	}
+	return best
+}
+
+// gateReasonRank xếp hạng lý do cổng: chỉ-dành-cho-người (3) > quản trị khác (2) > cờ thường được tự duyệt khi tự hành (1).
+func gateReasonRank(reason string) int {
+	switch {
+	case IsHumanOnlyGateReason(reason):
+		return 3
+	case IsRoutineGateReason(reason):
+		return 1
+	default:
+		return 2
+	}
+}
+
+// senFreeTextFlags là các cờ nhận văn bản tự do: giá trị của chúng (vd `--quote mission --req run`) không phải lệnh con/cờ và được bỏ qua khi quét cổng.
+var senFreeTextFlags = []string{"quote", "req", "notes", "goal", "reason", "summary", "title", "description", "desc", "message"}
+
+// isFreeTextFlag báo token là cờ văn bản tự do dạng tách rời (`--notes x`); dạng `--notes=x` tự mang giá trị nên không cần bỏ token kế tiếp.
+func isFreeTextFlag(clean string) bool {
+	for _, f := range senFreeTextFlags {
+		if clean == "--"+f || clean == "-"+f {
+			return true
+		}
+	}
+	return false
+}
+
+// SenArgsGateReasons liệt kê MỌI lý do cổng quản trị tìm thấy trong danh sách đối số sen (bỏ qua giá trị của cờ văn bản tự do).
+func SenArgsGateReasons(rest []string) []string {
+	var out []string
+	sawSDLC := false
+	sawReview := false
+	sawVersion := false
+	sawMission := false
+	skipNext := false
+	for j, arg := range rest {
+		clean := normalizeShellToken(arg)
+		// Bước 1: Bỏ qua giá trị văn bản tự do (Go flag gán token kế tiếp làm giá trị chuỗi, kể cả khi nó trông như cờ).
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if isFreeTextFlag(clean) {
+			skipNext = true
+			continue
+		}
+		// Bước 2: Khởi chạy mission (agent headless có thể chạy bypass, tách nền) là quyền riêng của người dùng.
+		if clean == "mission" {
+			sawMission = true
+			continue
+		}
+		if sawMission && (clean == "start" || clean == "run") {
+			out = append(out, "Sen Mission Gate: Human confirmation required — AI agent cannot launch or resume `sen mission "+clean+"` (headless agents, detached runner).")
+		}
+		// Bước 3: Cờ boolean quản trị và cờ tắt chuẩn có giá trị.
+		if reason := boolFlagGateReason(clean); reason != "" {
+			out = append(out, reason)
+		}
+		if val, ok := extractFlagValue(clean, rest, j, "seo"); ok && val == "off" {
+			out = append(out, "SEN-STD-SEO-001 Gate: Human confirmation required before disabling Web SEO checks via `--seo off`.")
+		}
+		if val, ok := extractFlagValue(clean, rest, j, "comments"); ok && val == "off" {
+			out = append(out, "SEN-STD-CODE-001 Gate: Human confirmation required before disabling Code Comment checks via `--comments off`.")
+		}
+		if val, ok := extractFlagValue(clean, rest, j, "mode"); ok && val == "personal" {
+			out = append(out, "SSDS Governance Mode Gate: Human confirmation required before switching project governance to `--mode personal`.")
+		}
+		if val, ok := extractFlagValue(clean, rest, j, "install-toolchain"); ok && val != "list" {
+			out = append(out, "Toolchain Provisioning Gate: Human confirmation required before downloading external toolchains via `--install-toolchain`.")
+		}
+		// Bước 4: Các lệnh con quản trị của `sen sdlc` (approve, exception, impact, review HUMAN_APPROVAL, version --rollback).
+		if clean == "sdlc" {
+			sawSDLC = true
+			continue
+		}
+		if sawSDLC && (clean == "approve" || clean == "exception" || clean == "impact") {
+			out = append(out, "SSDS §17/§21/§27 Governance Gate: Human confirmation required for `sen sdlc "+clean+"`.")
+		}
+		if sawSDLC && clean == "review" {
+			sawReview = true
+			continue
+		}
+		if sawReview && (clean == "human_approval" || strings.HasSuffix(clean, "=human_approval")) {
+			out = append(out, "SSDS §21 Governance Gate: Human confirmation required for `sen sdlc review --mode HUMAN_APPROVAL`.")
+		}
+		if sawSDLC && clean == "version" {
+			sawVersion = true
+			continue
+		}
+		if sawVersion && matchesBoolFlag(clean, "rollback") {
+			out = append(out, "SSDS Part II Governance Gate: Human confirmation required for `sen sdlc version --rollback`.")
+		}
+	}
+	return out
+}
+
+// boolFlagGates liệt kê cờ boolean quản trị (theo thứ tự ưu tiên) cùng lý do buộc người dùng xác nhận.
+var boolFlagGates = []struct{ flags, reason string }{
+	{"approve", "SSDS §21 Governance Gate: Human confirmation required — AI agent cannot self-execute `--approve`."},
+	{"express", "Autonomous Mode Gate: Human confirmation required before enabling `--express`."},
+	{"sync-baseline", "Workspace Integrity Gate: Human confirmation required before resetting `__BASELINE__` via `--sync-baseline`."},
+	{"rekey-hmac", "Security Gate: Human confirmation required before re-signing `.sen/config.hmac` via `--rekey-hmac`."},
+	{"set-timeout", "Verification Timeout Gate: Human confirmation required before changing the signed verification timeout via `--set-timeout`."},
+	{"skip-seo", "SEN-STD-SEO-001 Gate: Human confirmation required before bypassing Web SEO checks via `--skip-seo`."},
+	{"skip-comments", "SEN-STD-CODE-001 Gate: Human confirmation required before bypassing Code Comment checks via `--skip-comments`."},
+	{"skip-security", "SEN-STD-SEC-001 Gate: Human confirmation required before bypassing Security & Adversarial checks via `--skip-security`."},
+	{"approve-auto-push-main allow-main", "SEN-STD-CI-001 Trust-Once Gate: Human confirmation required before granting main/master auto-push permission."},
+	{"allow-delete", "Destructive Edit Gate: Human confirmation required before enabling file deletion via `--allow-delete`."},
+	{"allow-edit-tests", "Test Integrity Gate: Human confirmation required before unlocking pre-existing test files via `--allow-edit-tests`."},
+	// Chặn tự ý bỏ qua vệ sinh kho mã hoặc tự động kéo mã bên thứ ba từ thượng nguồn mà chưa có lệnh người dùng.
+	{"clean-repo", "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before untracking junk files and updating `.gitignore` via `--clean-repo`."},
+	{"skip-hygiene", "SEN-STD-CI-001 Hygiene Gate: Human confirmation required before bypassing repository hygiene checks via `--skip-hygiene`."},
+	// Lệnh điều khiển tự hành dành riêng cho người: duyệt/từ chối hàng chờ quyết định và bật/tắt chế độ tự hành.
+	{"decide", "Sen Autonomy Gate: Human confirmation required — AI agent cannot approve or reject deferred decisions via `--decide`."},
+	{"autonomy", "Sen Autonomy Gate: Human confirmation required before toggling unattended autonomy via `--autonomy`."},
+	{"sync-upstream", "Supply-Chain Security Gate: Human confirmation required before pulling and syncing upstream companion/reference repositories via `--sync-upstream`."},
+}
+
+// boolFlagGateReason trả về lý do cổng nếu đối số đã chuẩn hóa là một cờ boolean quản trị.
+func boolFlagGateReason(clean string) string {
+	for _, g := range boolFlagGates {
+		for _, f := range strings.Fields(g.flags) {
+			if matchesBoolFlag(clean, f) {
+				return g.reason
 			}
 		}
 	}
-	return false, ""
+	return ""
 }
 
 // commandIsPushOrDeploy nhận diện các lệnh đẩy mã nguồn hoặc triển khai trực tiếp (git push, docker push, vercel, fly, wrangler, railway, kubectl, npm publish...) để khóa cổng security-audit.

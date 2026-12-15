@@ -69,3 +69,27 @@ cd Sen-VN
 go build -trimpath -ldflags="-s -w" -o sen.exe ./cmd/sen
 ```
 
+---
+
+## 5. Lưu ý khi gọi `bin\sen.cmd` từ PowerShell
+
+Wrapper `bin\sen.cmd` chạy qua `cmd.exe`. PowerShell không đặt dấu nháy quanh đối số không có khoảng trắng, nên `cmd.exe` coi các ký tự `|`, `&`, `<`, `>` trong đối số là toán tử. Ví dụ lệnh dưới đây hỏng trước khi `sen` kịp chạy:
+
+```powershell
+.\bin\sen.cmd done -- go test ./... -skip 'TestA|TestB'   # lỗi: 'TestB' is not recognized...
+```
+
+Wrapper không tự sửa được, vì `cmd.exe` tách lệnh trước khi script chạy. Dùng một trong các cách sau:
+
+- Gọi thẳng tệp thực thi: `sen.exe` đã cài trên PATH, hoặc `.\.cache\bin\sen.exe` trong repo.
+  ```powershell
+  .\.cache\bin\sen.exe done -- go test ./... -skip 'TestA|TestB'
+  ```
+- Dùng ký hiệu dừng phân tích `--%` của PowerShell và tự đặt dấu nháy kép:
+  ```powershell
+  .\bin\sen.cmd --% done -- go test ./... -skip "TestA|TestB"
+  ```
+  Sau `--%`, PowerShell chuyển nguyên phần còn lại của dòng (kể cả `;`) cho lệnh, nên đừng nối thêm lệnh khác trên cùng dòng.
+
+Repo cố ý không có `bin\sen.ps1`. Lý do: PowerShell ưu tiên `.ps1` hơn `.cmd`, nên trên máy đặt chính sách thực thi `Restricted`, lệnh `.\bin\sen` sẽ ngừng chạy.
+

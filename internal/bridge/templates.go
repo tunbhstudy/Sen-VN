@@ -1,4 +1,4 @@
-// Tệp templates.go cung cấp mẫu quy tắc AGENTS.md (~25 dòng) cho Sen-VN v1.7.0 + SSDS v1.1.0 và cấu hình hooks.json cho Antigravity.
+// Tệp templates.go cung cấp mẫu quy tắc AGENTS.md (~25 dòng) cho Sen-VN v1.8.0 + SSDS v1.1.0 và cấu hình hooks.json cho Antigravity.
 package bridge
 
 import (
@@ -10,7 +10,7 @@ import (
 )
 
 // agentsMDTemplate định nghĩa quy trình Bookend + Dual-Mode SSDS 9 lệnh, chuẩn SEO/Comment/Security/WebGuard/Watchdog/CI, nhãn phiên bản, tự hành mượt trên WF_FAST và định tuyến Skills.
-const agentsMDTemplate = `# Sen-VN v1.7.0 + SSDS v1.1.0 — Deterministic Dual-Mode SDLC & Multi-Standard Protocol (9 Commands)
+const agentsMDTemplate = `# Sen-VN v1.8.0 + SSDS v1.1.0 — Deterministic Dual-Mode SDLC & Multi-Standard Protocol (9 Commands)
 
 Always follow this 9-command workflow (` + "`sen`" + ` on PATH or ` + "`./bin/sen`" + `). Only ` + "`sen`" + ` creates verification & governance evidence.
 
@@ -22,12 +22,13 @@ Always follow this 9-command workflow (` + "`sen`" + ` on PATH or ` + "`./bin/se
 ## 2. Bookend Implementation, Verification & Delivery Commands
 1. **Orient & Intake:** Run ` + "`sen brief`" + ` at session start; capture intent via ` + "`sen intake --quote \"<exact>\" --req \"<summary>\" [--bugfix] [--security] [--vn-law] [--express]`" + `.
 2. **Begin:** Declare requirement links & exact file scope: ` + "`sen begin <task_id> --reqs R1 --files path/a.go,path/a_test.go [--phase P5] [--kind feature|bugfix|ui]`" + `.
-3. **Verify / Undo / Done:** ` + "`sen verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]`" + ` (` + "`<= 3`" + ` repair rounds), ` + "`sen undo [task_id]`" + `, ` + "`sen status [--approve] [--rekey-hmac] [--approve-auto-push-main]`" + `, ` + "`sen done [--skip-security] [--push] [--allow-main] [--watch-ci]`" + `.
+3. **Verify / Undo / Done:** ` + "`sen verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]`" + ` (` + "`<= 3`" + ` repair rounds), ` + "`sen undo [task_id]`" + `, ` + "`sen status [--approve] [--rekey-hmac] [--set-timeout <seconds>] [--approve-auto-push-main]`" + `, ` + "`sen done [--skip-security] [--push] [--allow-main] [--watch-ci]`" + `.
 
 ## 3. Non-Negotiable Guardrails & Progressive Companion Routing
-- **Version Badge, Language Lock, Panoramic Reading (Mode A), 10-Min Watchdog & Execution Narration:** Whenever Sen is invoked, display ` + "`[Sen-VN v1.7.0]`" + ` at the start of your reply. Mirror the user's language 100% (never mix languages or paste foreign-language skill menus). Read all items in multi-part prompts upfront; answer every question and confirm understanding of ALL items in your opening response (execute already-agreed parts immediately, pause for confirmation before coding large new specs). For non-daemon background commands, set ` + "`NotificationTimeoutSeconds: 600`" + ` (10 min); if still running/stalled at 10 min, inspect logs, kill, auto-fix, and resume (` + "`<= 3`" + ` rounds). Before major edits or commands, briefly explain what you are doing, why, and which files are touched.
+- **Version Badge, Language Lock, Panoramic Reading (Mode A), 10-Min Watchdog & Execution Narration:** Whenever Sen is invoked, display ` + "`[Sen-VN v1.8.0]`" + ` at the start of your reply. Mirror the user's language 100% (never mix languages or paste foreign-language skill menus). Read all items in multi-part prompts upfront; answer every question and confirm understanding of ALL items in your opening response (execute already-agreed parts immediately, pause for confirmation before coding large new specs). For non-daemon background commands, set ` + "`NotificationTimeoutSeconds: 600`" + ` (10 min); if still running/stalled at 10 min, inspect logs, kill, auto-fix, and resume (` + "`<= 3`" + ` rounds). Before major edits or commands, briefly explain what you are doing, why, and which files are touched.
 - **Anti-Unit-Test-Illusion & Zero Convenience Shortcuts:** Passing unit tests only prove happy-path logic — for auth/proxy/crawler/API surfaces, write adversarial tests (spoofed ` + "`X-Forwarded-For`" + ` chains, DNS rebinding/302 redirects) and fail fast on missing env vars instead of shipping default credentials or runtime seed backdoors.
 - Never edit ` + "`.sen/`" + `, cross subprojects, bypass ` + "`--skip-seo`/`--skip-comments`/`--skip-security`/`--skip-hygiene`" + ` without human confirmation, stage ` + "`.env`" + `/keys/junk, claim ` + "`PASS`" + ` without evidence, or mutate locked tests / raw media (` + "`raw/`" + `, ` + "`master/`" + `, ` + "`footage/`" + `, ` + "`originals/`" + `).
+- **Unattended Autonomy (never block on the user):** Never ask the user and wait. With ` + "`sen status --autonomy on`" + ` (or inside ` + "`sen mission`" + `) Sen auto-approves routine risk and defers only DB schema/data deletion, secrets, payments and self-approval to ` + "`.sen/decisions.json`" + `. On a ` + "`[SEN AUTONOMY] Deferred D-n`" + ` denial do NOT retry or work around it — continue independent work and list pending decisions at the end. Never run ` + "`--decide`/`--autonomy`/`--sync-baseline`/`--approve`/`--skip-*`" + ` yourself; if ` + "`sen begin`" + ` reports a pre-begin edit, restore the file (` + "`git checkout -- <file>`" + `), begin, then re-apply inside the task.
 - Route installed companions: ` + "`sen-dialectical`" + `, ` + "`systematic-debugging`" + ` (` + "`--bugfix`" + `), ` + "`brainstorming`" + ` + ` + "`writing-plans`" + `, ` + "`security-audit`" + ` (mandatory before push/deploy on code/web), ` + "`vn-law-check`" + ` (` + "`--vn-law`" + `), ` + "`sen-skill-capture`" + `.
 `
 
@@ -98,4 +99,166 @@ func WriteAntigravityHooksFile(hooksPath string) error {
 		return err
 	}
 	return os.WriteFile(hooksPath, append(data, '\n'), 0o644)
+}
+
+// claudePreToolUseMatcher giới hạn hook PreToolUse của Claude Code vào công cụ shell/ghi tệp (công cụ chỉ đọc không cần gọi Sen).
+const claudePreToolUseMatcher = "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit"
+
+// senHookMarker nhận diện lệnh hook do Sen sinh ra để hợp nhất idempotent mà không xóa hook khác của người dùng.
+const senHookMarker = "brief --hook"
+
+// RenderClaudeCompatibleHooks dựng khối "hooks" theo schema Claude Code/Codex (SessionStart, UserPromptSubmit, PreToolUse, Stop) cho Harness chỉ định.
+func RenderClaudeCompatibleHooks(senBin, harness, preToolMatcher string) map[string]any {
+	bin := strings.TrimSpace(senBin)
+	if bin == "" {
+		bin = "sen"
+	} else if strings.ContainsAny(bin, " \t") && !strings.HasPrefix(bin, "\"") {
+		bin = fmt.Sprintf("%q", bin)
+	}
+	entry := func(event, matcher string) []any {
+		group := map[string]any{
+			"hooks": []any{map[string]any{
+				"type":    "command",
+				"command": fmt.Sprintf("%s brief --hook %s --harness %s", bin, event, harness),
+				"timeout": 30,
+			}},
+		}
+		if matcher != "" {
+			group["matcher"] = matcher
+		}
+		return []any{group}
+	}
+	return map[string]any{
+		"SessionStart":     entry("SessionStart", ""),
+		"UserPromptSubmit": entry("UserPromptSubmit", ""),
+		"PreToolUse":       entry("PreToolUse", preToolMatcher),
+		"Stop":             entry("Stop", ""),
+	}
+}
+
+// mergeSenHooksIntoFile hợp nhất khối hook của Sen vào tệp JSON (settings.json / hooks.json), giữ nguyên mọi khóa và hook khác của người dùng.
+func mergeSenHooksIntoFile(path string, senHooks map[string]any) error {
+	// Bước 1: Đọc tệp hiện có; từ chối ghi đè nếu JSON hỏng để không phá cấu hình người dùng.
+	doc := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		if jErr := json.Unmarshal(raw, &doc); jErr != nil {
+			return fmt.Errorf("refusing to overwrite unparsable %s: %w", path, jErr)
+		}
+	}
+	hooks, _ := doc["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	// Bước 2: Với mỗi sự kiện, giữ hook của người dùng, bỏ hook Sen cũ và gắn hook Sen mới (idempotent).
+	for event, groups := range senHooks {
+		var kept []any
+		if existing, ok := hooks[event].([]any); ok {
+			for _, g := range existing {
+				if !groupIsSenHook(g) {
+					kept = append(kept, g)
+				}
+			}
+		}
+		hooks[event] = append(kept, groups.([]any)...)
+	}
+	// Bước 3: Ghi lại tệp JSON đã hợp nhất.
+	doc["hooks"] = hooks
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// groupIsSenHook kiểm tra một nhóm hook có chứa lệnh do Sen sinh ra hay không.
+func groupIsSenHook(g any) bool {
+	group, ok := g.(map[string]any)
+	if !ok {
+		return false
+	}
+	// Một nhóm được coi là của Sen nếu bất kỳ lệnh con nào chứa dấu hiệu "brief --hook".
+	inner, _ := group["hooks"].([]any)
+	for _, h := range inner {
+		if hm, ok := h.(map[string]any); ok {
+			if cmd, _ := hm["command"].(string); strings.Contains(cmd, senHookMarker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ensureClaudeMDImportsAgents tạo/bổ sung CLAUDE.md với dòng @AGENTS.md để Claude Code nạp cùng bộ quy tắc mà Codex/Antigravity đọc (trả về true nếu tệp vừa được ghi).
+func ensureClaudeMDImportsAgents(root string) (bool, error) {
+	path := filepath.Join(root, "CLAUDE.md")
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		if strings.Contains(string(raw), "@AGENTS.md") {
+			return false, nil
+		}
+		return true, os.WriteFile(path, append([]byte("@AGENTS.md\n\n"), raw...), 0o644)
+	}
+	return true, os.WriteFile(path, []byte("@AGENTS.md\n"), 0o644)
+}
+
+// WriteHarnessWiring nối Sen vào các Harness được chọn (all = claude + codex; agy ghi .agents/hooks.json), trả về danh sách đã ghi và các tệp dự án vừa tạo/sửa (cần nâng __BASELINE__).
+func WriteHarnessWiring(root, selection string) ([]string, []string, error) {
+	var touched []string
+	// Bước 1: Phân giải danh sách Harness được chọn (all = claude + codex; none = bỏ qua).
+	want := map[string]bool{}
+	for _, part := range strings.Split(strings.ToLower(selection), ",") {
+		switch strings.TrimSpace(part) {
+		case "", "all":
+			want[HarnessClaude], want[HarnessCodex] = true, true
+		case "none":
+			return nil, nil, nil
+		default:
+			if h := NormalizeHarness(part); h != HarnessAuto {
+				want[h] = true
+			}
+		}
+	}
+	// Bước 2: Ghi cấu hình hook cho từng Harness và ghi nhận tệp dự án vừa tạo/sửa để nâng __BASELINE__.
+	var wired []string
+	if want[HarnessClaude] {
+		if err := mergeSenHooksIntoFile(filepath.Join(root, ".claude", "settings.json"),
+			RenderClaudeCompatibleHooks("sen", HarnessClaude, claudePreToolUseMatcher)); err != nil {
+			return wired, touched, err
+		}
+		changed, err := ensureClaudeMDImportsAgents(root)
+		if err != nil {
+			return wired, touched, err
+		}
+		if changed {
+			touched = append(touched, "CLAUDE.md")
+		}
+		wired = append(wired, "claude(.claude/settings.json+CLAUDE.md)")
+	}
+	if want[HarnessCodex] {
+		if err := mergeSenHooksIntoFile(filepath.Join(root, ".codex", "hooks.json"),
+			RenderClaudeCompatibleHooks("sen", HarnessCodex, "")); err != nil {
+			return wired, touched, err
+		}
+		wired = append(wired, "codex(.codex/hooks.json)")
+	}
+	if want[HarnessAgy] {
+		if err := WriteAntigravityHooksFile(filepath.Join(root, ".agents", "hooks.json")); err != nil {
+			return wired, touched, err
+		}
+		wired = append(wired, "agy(.agents/hooks.json)")
+	}
+	// Bước 3: Ghi nhận Harness đã nối để `sen verify/done` và mission phát hiện khi hook bị gỡ.
+	var names []string
+	for _, h := range []string{HarnessClaude, HarnessCodex, HarnessAgy} {
+		if want[h] {
+			names = append(names, h)
+		}
+	}
+	if err := recordHarnessWiring(root, names); err != nil {
+		return wired, touched, err
+	}
+	return wired, touched, nil
 }

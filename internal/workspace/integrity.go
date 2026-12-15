@@ -2,6 +2,9 @@
 package workspace
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +22,34 @@ func snapshotDrifted(sn storage.Snapshot, cur storage.Snapshot) bool {
 		return sn.OrigSHA256 != cur.OrigSHA256 || sn.OrigSize != cur.OrigSize || sn.OrigMtimeNS != cur.OrigMtimeNS
 	}
 	return sn.OrigSHA256 != cur.OrigSHA256
+}
+
+// eolEquivalent trả về true nếu tệp văn bản hiện tại chỉ khác mốc ở kiểu xuống dòng (git core.autocrlf đổi LF<->CRLF khi checkout) — nội dung thật không đổi nên không coi là sửa trái phép.
+func eolEquivalent(root, rel, baseSHA string) bool {
+	// Bước 1: Chỉ áp dụng cho tệp văn bản <=10MB có mã băm đầy đủ (không phải sampled) và không chứa byte NUL.
+	baseSHA = strings.TrimSpace(baseSHA)
+	if baseSHA == "" || strings.HasPrefix(baseSHA, "sampled:") {
+		return false
+	}
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	info, err := os.Stat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxSnapshotBytes {
+		return false
+	}
+	raw, err := os.ReadFile(full)
+	if err != nil || bytes.IndexByte(raw, 0) >= 0 {
+		return false
+	}
+	// Bước 2: So mã băm của cả hai biến thể LF và CRLF với mốc nền.
+	lf := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	crlf := bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))
+	for _, variant := range [][]byte{lf, crlf} {
+		sum := sha256.Sum256(variant)
+		if hex.EncodeToString(sum[:]) == baseSHA {
+			return true
+		}
+	}
+	return false
 }
 
 // TaskAllowsDelete kiểm tra xem task hiện tại có được mở kèm cờ cho phép xóa tệp (--allow-delete) hay không.
@@ -79,7 +110,7 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 	// Phát hiện tệp bị chỉnh sửa ngoài phạm vi hoặc tệp lạ mới phát sinh không nằm trong scope_files.
 	for key, cur := range currentByKey {
 		if base, existed := baseByKey[key]; existed {
-			if snapshotDrifted(base, cur) && !allowedKeys[key] {
+			if snapshotDrifted(base, cur) && !allowedKeys[key] && !eolEquivalent(root, cur.RelPath, base.OrigSHA256) {
 				return fmt.Errorf("out-of-scope file modified: %s", cur.RelPath)
 			}
 		} else if !allowedKeys[key] {
@@ -88,9 +119,10 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 	}
 
 	// Phát hiện hành vi xóa tệp ngoài phạm vi hoặc xóa tệp trong phạm vi khi chưa khai báo --allow-delete.
+	// Chỉ miễn thư mục/tệp biên dịch cố định của Sen: mẫu .senignore thêm sau mốc nền không được che tệp đã có trong baseline.
 	allowDel := TaskAllowsDelete(root, taskID)
 	for key, base := range baseByKey {
-		if IsIgnoredArtifactFile(base.RelPath) {
+		if IsBuiltinExcludedPath(base.RelPath) {
 			continue
 		}
 		if _, exists := currentByKey[key]; !exists {
@@ -107,6 +139,7 @@ func CheckIntegrity(st *storage.Store, root, taskID string, scopeFiles []string)
 
 // verifyLockedTestsUntouched kiểm tra toàn bộ tệp kiểm thử và tư liệu gốc bị khóa (chỉ miễn các tệp test nằm trong phạm vi khi task có --allow-edit-tests).
 func verifyLockedTestsUntouched(st *storage.Store, root, taskID string, allowedKeys map[string]bool, currentByKey map[string]storage.Snapshot) error {
+	// Bước 1: Gom các bộ snapshot cần đối chiếu (mốc nền + task hiện tại).
 	allowEditTests := TaskAllowsEditTests(root, taskID)
 	checkIDs := []string{BaselineTaskID}
 	if taskID != "" {
@@ -117,6 +150,7 @@ func verifyLockedTestsUntouched(st *storage.Store, root, taskID string, allowedK
 		if err != nil {
 			return err
 		}
+		// Bước 2: Mỗi tệp test/raw bị khóa phải còn nguyên (chỉ khác kiểu xuống dòng thì vẫn hợp lệ, trừ raw media).
 		for _, sn := range snaps {
 			if !sn.IsLockedTest || !sn.ExistedBefore {
 				continue
@@ -132,7 +166,7 @@ func verifyLockedTestsUntouched(st *storage.Store, root, taskID string, allowedK
 				}
 				return fmt.Errorf("locked test file deleted: %s", sn.RelPath)
 			}
-			if snapshotDrifted(sn, cur) {
+			if snapshotDrifted(sn, cur) && (IsLockedRawMedia(sn.RelPath) || !eolEquivalent(root, sn.RelPath, sn.OrigSHA256)) {
 				if IsLockedRawMedia(sn.RelPath) {
 					return fmt.Errorf("locked raw/master media file modified: %s", sn.RelPath)
 				}

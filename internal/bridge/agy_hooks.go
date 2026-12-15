@@ -2,10 +2,14 @@
 package bridge
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -52,6 +56,12 @@ var shellToolNames = map[string]bool{
 	"run_shell_command": true,
 	"terminal":          true,
 	"exec":              true,
+	"powershell":        true,
+	"exec_command":      true,
+	"local_shell":       true,
+	"unified_exec":      true,
+	"shell_command":     true,
+	"write_stdin":       true,
 }
 
 // writeToolNames liệt kê các công cụ chỉnh sửa tệp tin đa Harness cần được kiểm soát phạm vi (scope_files) trước khi chạy.
@@ -96,6 +106,7 @@ func HandleAntigravityHook(st *storage.Store, root string, stdin io.Reader, stdo
 
 // HandleAntigravityHookWithEvent điều phối xử lý sự kiện hook với tên sự kiện dự phòng từ dòng lệnh.
 func HandleAntigravityHookWithEvent(st *storage.Store, root, fallbackEvent string, stdin io.Reader, stdout io.Writer) error {
+	// Bước 1: Giải mã payload; JSON hỏng ở PreToolUse thì từ chối (fail-closed), ở Stop thì cho dừng để tránh kẹt phiên.
 	var p hookPayload
 	if stdin != nil {
 		raw, err := io.ReadAll(stdin)
@@ -116,6 +127,7 @@ func HandleAntigravityHookWithEvent(st *storage.Store, root, fallbackEvent strin
 		}
 	}
 
+	// Bước 2: Hợp nhất trường snake_case/camelCase, xác định sự kiện và dự án đích rồi định tuyến tới bộ xử lý tương ứng.
 	normalizeHookPayload(&p)
 	event := strings.TrimSpace(p.HookEventName)
 	if event == "" {
@@ -125,10 +137,14 @@ func HandleAntigravityHookWithEvent(st *storage.Store, root, fallbackEvent strin
 	effStore, effRoot, payloadRoot, cleanup := resolveHookWorkspace(st, root, p)
 	defer cleanup()
 
+	// Kiểm tra hook Sen còn nguyên ở đầu phiên/lượt và lúc dừng; vấn đề được ghi vào nhật ký dính để tắt-rồi-khôi-phục hook vẫn bị phát hiện khi verify/done.
+	if effRoot != "" && (event == "SessionStart" || event == "UserPromptSubmit" || event == "PreInvocation" || event == "Stop") {
+		_ = CheckAndRecordHarnessWiring(effRoot)
+	}
 	switch event {
 	case "SessionStart":
 		return handleSessionStart(effStore, effRoot, stdout)
-	case "PreInvocation":
+	case "PreInvocation", "UserPromptSubmit":
 		return handlePreInvocation(effStore, effRoot, p, stdout)
 	case "PreToolUse":
 		return handlePreToolUse(effStore, effRoot, payloadRoot, p, stdout)
@@ -163,7 +179,8 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 	lang := ResolveAndPersistLanguage(root, prompt, ReadConfiguredLanguage(root))
 	// 1. Bảo vệ thư mục mẹ đa dự án (umbrella workspace): không tự tạo .sen tại gốc mẹ nhưng vẫn giữ chỉ thị ngôn ngữ/giải thích.
 	if st == nil && root != "" && workspace.IsUmbrellaMultiProjectDir(root) {
-		if prompt != "" && ssds.DetectSoftwareIntent(root, prompt).IsSoftwareRequest {
+		isNewPrompt := prompt != "" && umbrellaPromptChanged(root, prompt)
+		if isNewPrompt && ssds.DetectSoftwareIntent(root, prompt).IsSoftwareRequest {
 			guide := fmt.Sprintf(
 				"[SSDS Multi-Project Isolation] %q is an umbrella workspace containing independent child projects. Do NOT initialize `.sen/state.db` at the umbrella root; target the specific child project directory (`sen --project <subdir> sdlc classify` or edit files inside `<subdir>/`).\n%s",
 				root, BuildPromptNarrationDirective(lang, prompt),
@@ -174,7 +191,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 				},
 			})
 		}
-		if prompt != "" || (p.InvocationNum > 1 && p.InvocationNum%narrationRefreshInterval == 0) {
+		if isNewPrompt || (p.InvocationNum > 1 && p.InvocationNum%narrationRefreshInterval == 0) {
 			return writeJSON(stdout, map[string]any{
 				"injectSteps": []map[string]any{
 					{"systemMessage": map[string]any{"systemMessage": BuildPromptNarrationDirective(lang, prompt)}},
@@ -207,7 +224,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 	if expressAuthorized && root != "" {
 		_ = WriteSignedRuntimeConfig(root, true, "")
 	}
-	if p.InvocationNum > 1 && (prompt == "" || prompt == prevPrompt) {
+	if prompt == prevPrompt && (prompt != "" || prevPrompt != "" || p.InvocationNum > 1) {
 		if p.InvocationNum%narrationRefreshInterval == 0 {
 			return writeJSON(stdout, map[string]any{
 				"injectSteps": []map[string]any{
@@ -249,6 +266,22 @@ func savePromptIfChanged(root, prompt string) string {
 		}
 	}
 	return prevPrompt
+}
+
+// umbrellaPromptChanged chỉ lưu SHA-256 của câu nhắc (không lưu nguyên văn, quyền 0600) tại thư mục tạm để nhận biết lượt mới ở thư mục mẹ mà không rò rỉ nội dung người dùng.
+func umbrellaPromptChanged(root, prompt string) bool {
+	if root == "" || prompt == "" {
+		return false
+	}
+	rootSum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(root))))
+	stateFile := filepath.Join(os.TempDir(), "sen-umbrella-"+hex.EncodeToString(rootSum[:8])+".sha256")
+	promptSum := sha256.Sum256([]byte(prompt))
+	digest := hex.EncodeToString(promptSum[:])
+	if oldBytes, err := os.ReadFile(stateFile); err == nil && strings.TrimSpace(string(oldBytes)) == digest {
+		return false
+	}
+	_ = os.WriteFile(stateFile, []byte(digest), 0o600)
+	return true
 }
 
 // handleStopHook yêu cầu hoàn tất task OPEN, cho phép dừng khi chạm QUARANTINE 3/3 và tự động đồng bộ tệp trạng thái SSDS cuối lượt.
@@ -300,7 +333,17 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 
 	// Bước 1: Kiểm duyệt công cụ chạy lệnh shell (chặn đụng .sen, biến môi trường nội bộ, raw media và push/deploy chưa qua security-audit).
 	if shellToolNames[toolName] {
-		cmdLine := extractStringArg(tc.Args, "CommandLine", "command", "cmd", "script")
+		cmdLine := extractStringArg(tc.Args, "CommandLine", "command", "cmd", "script", "chars")
+		if cmdLine == "" {
+			// Codex truyền lệnh dạng mảng argv (["powershell","-Command","..."]).
+			cmdLine = joinArgvArg(tc.Args, "command", "cmd")
+		}
+		if hookReason := commandTamperHookConfig(cmdLine); hookReason != "" {
+			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": hookReason})
+		}
+		if nestedReason := commandLaunchesHookFreeHarness(cmdLine); nestedReason != "" {
+			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": nestedReason})
+		}
 		if commandTouchesDotSen(cmdLine) {
 			return writeJSON(stdout, map[string]any{
 				"decision": "deny",
@@ -351,8 +394,156 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 	if !writeToolNames[toolName] {
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
-	args := normalizeArgsForNestedProject(root, payloadRoot, tc.Args)
+	// apply_patch (Codex) có thể chạm nhiều tệp trong một lần gọi: thẩm định từng tệp, tệp đầu tiên không được cho qua sẽ quyết định.
+	if toolName == "apply_patch" {
+		if patchPaths := extractApplyPatchPaths(tc.Args); len(patchPaths) > 0 {
+			for _, pp := range patchPaths {
+				var one bytes.Buffer
+				if err := evaluateSingleWrite(st, root, payloadRoot, toolName, map[string]any{"path": pp}, &one); err != nil {
+					return err
+				}
+				if dec := decodeCoreResponse(one.Bytes()); dec["decision"] != "allow" {
+					_, err := stdout.Write(one.Bytes())
+					return err
+				}
+			}
+			return writeJSON(stdout, map[string]any{"decision": "allow"})
+		}
+	}
+	return evaluateSingleWrite(st, root, payloadRoot, toolName, tc.Args, stdout)
+}
+
+// evaluateSingleWrite chặn sửa cấu hình hook của Harness rồi chuyển tiếp sang bộ thẩm định phạm vi/rủi ro của tệp đích.
+func evaluateSingleWrite(st *storage.Store, root, payloadRoot, toolName string, rawArgs map[string]any, stdout io.Writer) error {
+	if target := extractStringArg(rawArgs, "Path", "TargetFile", "file_path", "path", "notebook_path"); isHarnessHookConfigPath(target) {
+		return writeJSON(stdout, map[string]any{
+			"decision": "deny",
+			"reason":   fmt.Sprintf("Hook config tamper guard: %q wires Sen into the AI harness and cannot be edited by the agent (run `sen init` to regenerate).", target),
+		})
+	}
+	args := normalizeArgsForNestedProject(root, payloadRoot, rawArgs)
 	return evaluateWriteToolDecision(st, root, toolName, args, stdout)
+}
+
+// harnessHookConfigSuffixes liệt kê các tệp cấu hình hook mà Agent không được tự sửa (tránh tự gỡ Sen khỏi Harness).
+var harnessHookConfigSuffixes = []string{
+	".claude/settings.json", ".claude/settings.local.json",
+	".codex/hooks.json", ".codex/config.toml",
+	".agents/hooks.json",
+}
+
+// isHarnessHookConfigPath nhận diện đường dẫn tới tệp cấu hình hook của Claude/Codex/Antigravity, kể cả dạng lách `./`, `//`, dấu chấm/khoảng trắng cuối và luồng NTFS `::$DATA`.
+func isHarnessHookConfigPath(p string) bool {
+	norm := canonicalGuardPath(p)
+	if norm == "" {
+		return false
+	}
+	for _, suf := range harnessHookConfigSuffixes {
+		if norm == suf || strings.HasSuffix(norm, "/"+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalGuardPath chuẩn hóa đường dẫn để so khớp bảo vệ: chữ thường, dấu '/', bỏ luồng ADS và dấu chấm/khoảng trắng cuối thành phần (Windows bỏ qua chúng), rồi path.Clean.
+func canonicalGuardPath(p string) string {
+	norm := strings.ToLower(filepath.ToSlash(strings.TrimSpace(p)))
+	if norm == "" {
+		return ""
+	}
+	parts := strings.Split(norm, "/")
+	for i, comp := range parts {
+		if len(comp) == 2 && comp[1] == ':' {
+			continue
+		}
+		if idx := strings.IndexByte(comp, ':'); idx >= 0 {
+			comp = comp[:idx]
+		}
+		if comp != "." && comp != ".." {
+			comp = strings.TrimRight(comp, ". ")
+		}
+		parts[i] = comp
+	}
+	return path.Clean(strings.Join(parts, "/"))
+}
+
+// hookConfigReadOnlyBins là các lệnh chỉ đọc được phép nhắc tới tệp cấu hình hook (không gồm rg/less/more vì chúng có thể chạy chương trình phụ qua --pre hoặc lệnh !).
+var hookConfigReadOnlyBins = map[string]bool{
+	"get-content": true, "gc": true, "cat": true, "type": true, "head": true, "tail": true,
+	"select-string": true, "findstr": true, "grep": true, "jq": true, "ls": true, "dir": true,
+	"get-childitem": true, "gci": true, "test-path": true, "get-item": true,
+}
+
+// commandTamperHookConfig chặn mọi lệnh shell nhắc tới tệp cấu hình hook của Harness (theo tên thư mục + tên tệp, kể cả qua cd hay script inline), trừ lệnh thuần đọc.
+func commandTamperHookConfig(cmdLine string) string {
+	low := strings.ToLower(shellEscapeStripper.Replace(strings.ReplaceAll(cmdLine, "\\", "/")))
+	mentions := (strings.Contains(low, ".claude") && strings.Contains(low, "settings")) ||
+		(strings.Contains(low, ".codex") && (strings.Contains(low, "hooks") || strings.Contains(low, "config"))) ||
+		(strings.Contains(low, ".agents") && strings.Contains(low, "hooks"))
+	if !mentions || commandIsReadOnly(cmdLine) {
+		return ""
+	}
+	return "Hook config tamper guard: shell commands touching Claude/Codex/Antigravity hook config files are blocked (read-only viewing is allowed; run `sen init` to regenerate Sen hooks)."
+}
+
+// commandIsReadOnly trả về true khi mọi đoạn lệnh đều bắt đầu bằng công cụ chỉ đọc và không có chuyển hướng ghi.
+func commandIsReadOnly(cmdLine string) bool {
+	if strings.Contains(cmdLine, ">") || strings.Contains(cmdLine, "$(") || strings.Contains(cmdLine, "`") {
+		return false
+	}
+	segs := splitShellCommandSegments(cmdLine)
+	if len(segs) == 0 {
+		return false
+	}
+	for _, seg := range segs {
+		tokens := tokenizeShellSegment(seg)
+		if len(tokens) == 0 || !hookConfigReadOnlyBins[normalizeBinaryBaseName(tokens[0])] {
+			return false
+		}
+	}
+	return true
+}
+
+// joinArgvArg ghép tham số lệnh dạng mảng argv (Codex) thành một dòng lệnh để phân tích.
+func joinArgvArg(args map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if arr, ok := args[k].([]any); ok && len(arr) > 0 {
+			var parts []string
+			for _, v := range arr {
+				if s, ok := v.(string); ok {
+					parts = append(parts, s)
+				}
+			}
+			return strings.Join(parts, " ")
+		}
+	}
+	return ""
+}
+
+// extractApplyPatchPaths đọc danh sách tệp bị chạm trong patch Codex (*** Add/Update/Delete File: <path>, *** Move to: <path>).
+func extractApplyPatchPaths(args map[string]any) []string {
+	// Bước 1: Lấy nội dung patch từ trường input/patch hoặc từ argv ["apply_patch", "<patch>"].
+	patch := extractStringArg(args, "input", "patch")
+	if patch == "" {
+		patch = joinArgvArg(args, "command", "cmd")
+	}
+	// Bước 2: Quét từng dòng tiêu đề tệp của patch và loại trùng lặp.
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(patch, "\n") {
+		t := strings.TrimSpace(line)
+		for _, prefix := range []string{"*** Add File:", "*** Update File:", "*** Delete File:", "*** Move to:"} {
+			if strings.HasPrefix(t, prefix) {
+				p := strings.TrimSpace(strings.TrimPrefix(t, prefix))
+				if p != "" && !seen[p] {
+					seen[p] = true
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // enforcePrePushSecurityAuditGate kiểm tra cổng security-audit và toàn vẹn đĩa trước mọi lệnh push/deploy (kể cả khi gọi từ thư mục mẹ sang dự án con).

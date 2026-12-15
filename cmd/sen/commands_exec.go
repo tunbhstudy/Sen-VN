@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/developerfs0110/Sen-VN/internal/autonomy"
 	"github.com/developerfs0110/Sen-VN/internal/bridge"
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
@@ -159,13 +160,13 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 
 	// Thực thi cổng kiểm định tổng thể (evidence, requirements, SEO, comments, security) và hoãn đóng P6 của WF_FAST cho tới khi push/CI thành công.
 	opts := verify.DoneOptions{
-		Version:          workspace.CurrentVersion,
-		DomainProfile:    workspace.ResolveDomainProfile(root, cfg.DomainProfile),
-		ExpressMode:      cfg.ExpressMode,
-		Companions:       bridge.DetectCompanions(root).FormatCompact(),
-		SEOStandard:      cfg.SEOStandard,
-		CommentStandard:  cfg.CommentStandard,
-		SecurityStandard: "auto",
+		Version:              workspace.CurrentVersion,
+		DomainProfile:        workspace.ResolveDomainProfile(root, cfg.DomainProfile),
+		ExpressMode:          cfg.ExpressMode,
+		Companions:           bridge.DetectCompanions(root).FormatCompact(),
+		SEOStandard:          cfg.SEOStandard,
+		CommentStandard:      cfg.CommentStandard,
+		SecurityStandard:     "auto",
 		SkipSEO:              *skipSEO,
 		SkipComments:         *skipComments,
 		SkipSecurity:         *skipSecurity,
@@ -234,7 +235,15 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	approveAutoPushMain := fs.Bool("approve-auto-push-main", false, "grant Trust-Once auto-push approval for main/master on this project (requires human force_ask)")
 	revokeAutoPushMain := fs.Bool("revoke-auto-push-main", false, "revoke Trust-Once auto-push approval for main/master on this project")
 	cleanRepo := fs.Bool("clean-repo", false, "untrack CI-CLEAN-01 junk files from git index, remove cache dirs, and harden .gitignore (requires human force_ask)")
-	if err := fs.Parse(args); err != nil {
+	autonomyFlag := fs.String("autonomy", "", "unattended autonomy: on|off (human-only; AI calls are always escalated)")
+	decisionsFlag := fs.Bool("decisions", false, "list the deferred-decision queue and auto-approved audit log")
+	decideFlag := fs.String("decide", "", "approve/reject deferred decisions: D-1=approve,D-2=reject or all=approve (human-only)")
+	setTimeout := fs.Int("set-timeout", 0, "set the signed verify/done subprocess timeout in seconds (30-7200; requires human confirmation)")
+	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"autonomy": true, "decide": true, "set-timeout": true})); err != nil {
+		return err
+	}
+	// Điều khiển tự hành và hàng chờ quyết định trước khi in trạng thái tổng quan.
+	if err := handleAutonomyFlags(root, *autonomyFlag, *decideFlag, *decisionsFlag, stdout); err != nil {
 		return err
 	}
 	// Xử lý các tác vụ bảo mật/quản trị kho mã trước khi nạp và in trạng thái tổng quan.
@@ -243,6 +252,11 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(stdout, "Re-signed .sen/config.hmac and .sen/ledger.hmac cleanly.")
+	}
+	if flagVisited(fs, "set-timeout") {
+		if err := applySetTimeout(root, *setTimeout, stdout); err != nil {
+			return err
+		}
 	}
 	if *approveAutoPushMain {
 		remoteURL, branch, aErr := verify.ApproveAutoPushMain(context.Background(), root)
@@ -315,6 +329,79 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "Re-captured workspace __BASELINE__ snapshot cleanly.")
 	}
 	renderStatusOverview(st, root, cfg, stdout)
+	return nil
+}
+
+// Giới hạn cho `sen status --set-timeout`: đủ cho bộ test lớn nhưng không cho treo tiến trình vô hạn.
+const (
+	minVerifyTimeoutSeconds = 30
+	maxVerifyTimeoutSeconds = 7200
+)
+
+// applySetTimeout ghi timeout_seconds mới vào cấu hình đã ký (chỉ khi cấu hình hiện tại xác minh được), thay cho việc sửa tay .sen/config.json.
+func applySetTimeout(root string, seconds int, stdout io.Writer) error {
+	if seconds < minVerifyTimeoutSeconds || seconds > maxVerifyTimeoutSeconds {
+		return fmt.Errorf("--set-timeout must be between %d and %d seconds, got %d", minVerifyTimeoutSeconds, maxVerifyTimeoutSeconds, seconds)
+	}
+	cfg, err := loadConfig(root)
+	if err != nil {
+		return err
+	}
+	old := cfg.TimeoutSeconds
+	cfg.TimeoutSeconds = seconds
+	if err := saveConfig(root, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Verification timeout changed from %ds to %ds (signed).\n", old, seconds)
+	return nil
+}
+
+// handleAutonomyFlags bật/tắt chế độ tự hành (ghi vào cấu hình ký HMAC), duyệt/từ chối quyết định bị hoãn và in hàng chờ quyết định.
+func handleAutonomyFlags(root, autonomyVal, decideSpec string, listDecisions bool, stdout io.Writer) error {
+	// Bước 1: Bật/tắt tự hành trong .sen/config.json (chữ ký HMAC được cập nhật bởi saveConfig).
+	if v := strings.ToLower(strings.TrimSpace(autonomyVal)); v != "" {
+		if v != "on" && v != "off" {
+			return fmt.Errorf("invalid --autonomy %q (use on|off)", autonomyVal)
+		}
+		cfg, err := loadConfig(root)
+		if err != nil {
+			return err
+		}
+		cfg.Autonomy = v
+		if err := saveConfig(root, cfg); err != nil {
+			return err
+		}
+		// Sao trạng thái ra ngoài workspace (cạnh khóa HMAC) để cấu hình giả trong .sen không hạ được tự hành đã bật.
+		if err := bridge.RecordAutonomyMirror(root, v == "on"); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Autonomy=%s: Sen sẽ %s.\n", v, map[string]string{
+			"on":  "không bao giờ chặn chờ; chỉ hoãn nhóm schema DB/xóa dữ liệu, secret, thanh toán và tự phê duyệt quản trị vào hàng chờ",
+			"off": "hỏi xác nhận trực tiếp như trước (chế độ có người giám sát)",
+		}[v])
+	}
+	// Bước 2: Duyệt/từ chối các quyết định bị hoãn rồi in hàng chờ khi được yêu cầu.
+	if strings.TrimSpace(decideSpec) != "" {
+		q, err := autonomy.Load(root)
+		if err != nil {
+			return err
+		}
+		changed, err := q.Decide(decideSpec)
+		if err != nil {
+			return err
+		}
+		if err := q.Save(root); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Decisions updated: %s\n", strings.Join(changed, ", "))
+	}
+	if listDecisions {
+		q, err := autonomy.Load(root)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(stdout, q.FormatMarkdown())
+	}
 	return nil
 }
 

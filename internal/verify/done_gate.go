@@ -157,13 +157,14 @@ func EvaluateDoneGateWithOpts(
 	}
 
 	// Bước 3.5: Kiểm định chuẩn đồng bộ tài liệu SEN-STD-DOC-001 (README.md & README.vi.md).
-	docRep, docErr := docsync.AuditProject(root)
+	// Chỉ chặn khi CHANGELOG có tính năng mới chưa vào README hiện có; thiếu README.vi.md chỉ là nhắc nhở.
+	docRes, docErr := docsync.AuditForGate(root, true)
 	if docErr != nil {
 		return nil, fmt.Errorf("SEN-STD-DOC-001 audit error: %w", docErr)
 	}
-	if !docRep.Passed {
-		return nil, fmt.Errorf("SEN-STD-DOC-001 documentation sync gate failed (%d violation(s)):\n%s",
-			len(docRep.Findings), docsync.FormatReportMarkdown(docRep))
+	if len(docRes.Blocking) > 0 {
+		return nil, fmt.Errorf("SEN-STD-DOC-001 documentation sync gate failed (%d violation(s)): %s",
+			len(docRes.Blocking), docsync.FormatFindingsInline(docRes.Blocking))
 	}
 
 	// Bước 4: Đóng pha P5/P6 tự động cho WF_FAST, xuất báo cáo .sen/delivery-report.md và đồng bộ tệp trạng thái SSDS.

@@ -20,14 +20,26 @@ var (
 	rePytestPassed = regexp.MustCompile(`(?i)(\d+)\s+passed`)
 	reJestTests    = regexp.MustCompile(`(?im)^\s*Tests:\s+(?:[^\r\n]*?\s)?(\d+)\s+passed`)
 	reGenericPass  = regexp.MustCompile(`(?i)(\d+)\s+passed`)
+	// reNodePass đọc tổng kết của node:test (reporter spec "ℹ pass N" hoặc TAP "# pass N").
+	reNodePass = regexp.MustCompile(`(?m)^\s*(?:ℹ|#)\s*pass\s+(\d+)`)
 )
+
+// countJSPassed đếm số test đạt cho Jest/Vitest và node:test (npm test có thể gọi bất kỳ trình nào).
+func countJSPassed(stdout string) int {
+	for _, re := range []*regexp.Regexp{reJestTests, reGenericPass, reNodePass} {
+		if n := extractFirstInt(re, stdout); n > 0 {
+			return n
+		}
+	}
+	return 0
+}
 
 // DefaultAllowedBinaries trả về danh sách trắng các trình kiểm thử, kiểm định media, tài liệu và biên dịch an toàn mặc định.
 func DefaultAllowedBinaries() []string {
 	return []string{
 		"go", "pytest", "jest", "vitest", "npm", "npx",
 		"pnpm", "tsc", "cargo", "dotnet", "ffprobe", "magick",
-		"markdownlint", "pandoc",
+		"markdownlint", "pandoc", "node",
 	}
 }
 
@@ -83,6 +95,56 @@ func ValidateAllowedBinary(bin string, allowedBins []string) (string, error) {
 	return "", fmt.Errorf("binary %q is not in allowed_binaries %v", norm, allowedBins)
 }
 
+// nodeForbiddenPrefixes là các cờ node cho phép nạp/thực thi mã ngoài tệp test hoặc thay bộ báo cáo kết quả.
+var nodeForbiddenPrefixes = []string{
+	"--import", "--require", "--loader", "--experimental-loader", "--test-reporter", "--test-isolation",
+	"--env-file", "--experimental-test-module-mocks", "--experimental-policy", "--inspect", "--test-shard",
+	// Tệp cấu hình node (node.config.json) có thể chứa nodeOptions.import -> nạp mã giả lập kết quả.
+	"--experimental-config-file", "--experimental-default-config-file",
+}
+
+// nodeForbiddenFlag trả về true nếu đối số node là cờ nạp mã/bộ báo cáo bị cấm (so theo tiền tố để chặn cả biến thể như --env-file-if-exists, --inspect-brk) hoặc chứa data: URL.
+func nodeForbiddenFlag(la string) bool {
+	if la == "-r" || strings.HasPrefix(la, "-r=") || strings.HasPrefix(la, "data:") || strings.Contains(la, "=data:") {
+		return true
+	}
+	// Node coi '_' và '-' trong tên cờ là tương đương (--env_file == --env-file): chuẩn hóa phần tên trước dấu '='.
+	name := la
+	if i := strings.IndexByte(name, '='); i >= 0 {
+		name = name[:i]
+	}
+	if strings.HasPrefix(name, "--") {
+		name = "--" + strings.ReplaceAll(name[2:], "_", "-")
+	}
+	for _, p := range nodeForbiddenPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeAllowedFlags là danh sách cờ node được phép trong sen verify/done: chỉ chọn/giới hạn test, không nạp mã, cấu hình hay script ngoài tệp test.
+var nodeAllowedFlags = []string{
+	"--test", "--test-name-pattern", "--test-concurrency", "--test-timeout", "--test-force-exit",
+	"--no-warnings", "--enable-source-maps", "--experimental-test-coverage",
+	"--experimental-strip-types", "--no-experimental-strip-types", "--experimental-transform-types",
+}
+
+// nodeAllowedFlag báo cờ node (đã chữ thường, dạng `--x` hoặc `--x=v`) nằm trong danh sách cho phép.
+func nodeAllowedFlag(la string) bool {
+	name := la
+	if i := strings.IndexByte(name, '='); i >= 0 {
+		name = name[:i]
+	}
+	for _, f := range nodeAllowedFlags {
+		if name == f {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateCommandArgs chặn các lệnh con cho phép thực thi mã tùy ý hoặc tải gói từ xa trong sen verify/done (như `go run`, `npx` không có `--no-install`).
 func ValidateCommandArgs(normBin string, args []string) error {
 	if len(args) == 0 {
@@ -90,6 +152,29 @@ func ValidateCommandArgs(normBin string, args []string) error {
 	}
 	first := strings.ToLower(strings.TrimSpace(args[0]))
 	switch normBin {
+	case "node":
+		// node chỉ được dùng làm trình chạy test (`node --test`); cấm chạy mã tùy ý qua -e/--eval/-p/--print.
+		hasTest := false
+		for _, a := range args {
+			la := strings.ToLower(strings.TrimSpace(a))
+			if la == "-e" || la == "-p" || strings.HasPrefix(la, "--eval") || strings.HasPrefix(la, "--print") || strings.HasPrefix(la, "--input-type") {
+				return errors.New("`node -e/--eval/-p/--print` is forbidden in sen verify/done (only `node --test` is allowed)")
+			}
+			// Cờ nạp mã ngoài tệp test (preload/loader/reporter tùy biến, data: URL) có thể in kết quả giả mà không cần tệp test nào.
+			if nodeForbiddenFlag(la) {
+				return fmt.Errorf("`node %s` is forbidden in sen verify/done (preload/loader/custom reporter/isolation flags can fake test results)", a)
+			}
+			if la == "--test" || strings.HasPrefix(la, "--test=") {
+				hasTest = true
+			}
+			// Danh sách cho phép: mọi cờ khác (--run, --test-global-setup, --test-skip-pattern, -C/--conditions...) đều bị từ chối.
+			if strings.HasPrefix(la, "-") && !nodeAllowedFlag(la) {
+				return fmt.Errorf("`node %s` is not in the sen verify allowlist for `node --test` (allowed: %s)", a, strings.Join(nodeAllowedFlags, ", "))
+			}
+		}
+		if !hasTest {
+			return errors.New("`node` is only allowed as a test runner in sen verify/done (pass `--test`)")
+		}
 	case "go":
 		if first == "run" {
 			return errors.New("`go run` is forbidden in sen verify/done (use `go test`, `go build`, or `go vet`)")
@@ -234,12 +319,14 @@ func isWithinDir(targetPath, dirPath string) bool {
 
 // classifyRunner phân loại độ mạnh của lệnh kiểm chứng thành TEST, MEDIA, BUILD hoặc RUN kèm tên bộ phân tích.
 func classifyRunner(normBin string, args []string) (string, string) {
+	// Bước 1: Chuẩn hóa lệnh con đầu tiên và toàn bộ tham số để nhận diện trình chạy.
 	first := ""
 	if len(args) > 0 {
 		first = strings.ToLower(strings.TrimSpace(args[0]))
 	}
 	joined := strings.ToLower(strings.Join(args, " "))
 
+	// Bước 2: Ánh xạ từng trình chạy sang độ mạnh TEST/BUILD/MEDIA/RUN (node chỉ là TEST khi có --test).
 	switch normBin {
 	case "ffprobe":
 		return "MEDIA", "ffprobe"
@@ -255,6 +342,11 @@ func classifyRunner(normBin string, args []string) (string, string) {
 		return "TEST", "pytest"
 	case "jest", "vitest":
 		return "TEST", "jest"
+	case "node":
+		if strings.Contains(" "+joined+" ", " --test") {
+			return "TEST", "jest"
+		}
+		return "RUN", "node"
 	case "npm", "pnpm", "npx":
 		if strings.Contains(joined, "pytest") {
 			return "TEST", "pytest"
@@ -304,12 +396,9 @@ func ParseTestRun(bin string, args []string, stdout string, exitCode int) (strin
 	case "pytest":
 		return parsePytestOutput(stdout, exitCode)
 	case "jest":
-		count := extractFirstInt(reJestTests, stdout)
-		if count == 0 {
-			count = extractFirstInt(reGenericPass, stdout)
-		}
+		count := countJSPassed(stdout)
 		if exitCode == 0 && count == 0 {
-			return "TEST", 0, errors.New("zero tests executed: jest/vitest reported 0 passed tests")
+			return "TEST", 0, errors.New("zero tests executed: jest/vitest/node:test reported 0 passed tests")
 		}
 		return "TEST", count, nil
 	default:

@@ -76,7 +76,7 @@ func TestV14_WebSEOStandardGateAndSkipForceAsk(t *testing.T) {
 
 	// Bổ sung đầy đủ robots/sitemap/manifest/404 + metadata + JSON-LD + H1 -> verify và done đều PASS.
 	mustSenOK(t, webDir, "undo", "T-WEB")
-	mustSenOK(t, webDir, "begin", "T-WEB-OK", "--reqs", "R1", "--files", "index.html,public/robots.txt,public/sitemap.xml,public/manifest.json,public/404.html")
+	mustSenOK(t, webDir, "begin", "T-WEB-OK", "--reqs", "R1", "--files", "index.html,build.js,public/robots.txt,public/sitemap.xml,public/manifest.json,public/404.html")
 	writeRepoFile(t, webDir, "public/robots.txt", "User-agent: *\nAllow: /\n")
 	writeRepoFile(t, webDir, "public/sitemap.xml", "<urlset></urlset>\n")
 	writeRepoFile(t, webDir, "public/manifest.json", `{"name":"CheckDL"}`)

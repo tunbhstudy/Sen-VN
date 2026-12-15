@@ -13,7 +13,7 @@
 
 ### 📑 NAVIGATION TABS
 
-| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.4.0**](docs/releases/v1.4.0.md) |
+| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.0**](docs/releases/v1.8.0.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -57,17 +57,14 @@ With Sen, an AI assistant is no longer an erratic solo coder, but an accountable
 
 ## 4. Modular Installation Hub
 
-```text
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                       MODULAR INSTALLATION GUIDES                           │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  • Windows (PowerShell)        ──>  docs/installation/windows.md            │
-│  • Linux & macOS (POSIX)       ──>  docs/installation/linux-macos.md        │
-│  • Google Antigravity IDE      ──>  docs/installation/antigravity.md        │
-│  • VSCode, Cursor & Claude     ──>  docs/installation/vscode.md             │
-│  • Troubleshooting Guide       ──>  docs/installation/troubleshoot.md        │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+| Guide | Document |
+|---|---|
+| Windows (PowerShell) | [docs/installation/windows.md](docs/installation/windows.md) |
+| Linux & macOS (POSIX) | [docs/installation/linux-macos.md](docs/installation/linux-macos.md) |
+| Google Antigravity IDE | [docs/installation/antigravity-ide.md](docs/installation/antigravity-ide.md) |
+| VSCode, Cursor | [docs/installation/vscode-cursor.md](docs/installation/vscode-cursor.md) |
+| Claude Code, Codex, autonomy & missions | [docs/installation/claude-codex-autonomy.md](docs/installation/claude-codex-autonomy.md) |
+| Troubleshooting | [docs/installation/troubleshooting.md](docs/installation/troubleshooting.md) |
 
 ### Quick 1-Liner Installation:
 
@@ -87,6 +84,15 @@ git clone https://github.com/developerfs0110/Sen-VN.git .agents/plugins/sen-vn
 ```
 
 For complete options and detailed environment setup, visit [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).
+
+### Multi-Harness & Unattended Work (v1.8.0)
+
+- **Multi-Harness Hooks:** `sen init` wires Claude Code and Codex hooks by default (`--harness` all|claude|codex|agy|none); one Sen referee for Antigravity, Claude Code and Codex — switch tools any time without losing discipline.
+- **Unattended Autonomy Mode:** `sen status --autonomy on` (human-only) or env `SEN_AUTONOMY` — Sen auto-approves ordinary actions (audited) and never blocks on you. Only 3 categories wait for a human: DB schema change / data deletion, secrets, payments; the agent can never self-approve governance commands either.
+- **Decision Queue:** critical actions are queued instead of a blocking popup; the agent keeps working. Review `sen status --decisions`, resolve `sen status --decide "D-1=approve,D-2=reject"`.
+- **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` splits a goal into a checklist and drives headless Claude Code / Codex item by item; an item is done only when the Sen ledger shows a VERIFIED task. Deadline `--until` 07:00, track `sen mission status`, stop `sen mission stop`, report `sen mission report`.
+- **Verification Timeout Option:** `sen status --set-timeout <seconds>` (30–7200) changes the `sen verify`/`sen done` timeout and re-signs the config; it is a governance command, so a human must confirm it.
+- **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, seven independent security-hardening rounds — see [Release Notes v1.8.0](docs/releases/v1.8.0.md) (Vietnamese) and [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

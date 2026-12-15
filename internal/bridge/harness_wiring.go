@@ -1,0 +1,571 @@
+// Tệp harness_wiring.go ghi nhận và kiểm tra hook Sen còn nguyên trong cấu hình Claude Code/Codex/Antigravity: bảo vệ bậc hai khi agent đã gỡ hook (hook bị gỡ thì không thể tự chặn).
+package bridge
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/developerfs0110/Sen-VN/internal/workspace"
+)
+
+// harnessRecordPath là tệp ghi nhận các Harness đã được `sen init` nối hook (nằm trong .sen, agent không được ghi).
+func harnessRecordPath(root string) string { return filepath.Join(root, ".sen", "harness.json") }
+
+// harnessMirrorBase trả về tiền tố đường dẫn bản sao ngoài workspace (cạnh khóa HMAC dự án); biến gói để kiểm thử thay thế. Xóa bản trong .sen không làm giảm phạm vi kiểm tra vì Sen dùng hợp của hai bản.
+var harnessMirrorBase = func(root string) string {
+	p, err := workspace.ProjectHMACKeyPath(root)
+	if err != nil || strings.TrimSpace(p) == "" {
+		return ""
+	}
+	return strings.TrimSuffix(p, filepath.Ext(p))
+}
+
+// harnessMirrorPath ghép tiền tố bản sao ngoài workspace với hậu tố tệp (rỗng nếu không xác định được thư mục người dùng).
+func harnessMirrorPath(root, suffix string) string {
+	base := harnessMirrorBase(root)
+	if base == "" {
+		return ""
+	}
+	return base + suffix
+}
+
+// harnessConfigFiles ánh xạ Harness sang tệp cấu hình hook tương ứng.
+var harnessConfigFiles = map[string]string{
+	HarnessClaude: filepath.Join(".claude", "settings.json"),
+	HarnessCodex:  filepath.Join(".codex", "hooks.json"),
+	HarnessAgy:    filepath.Join(".agents", "hooks.json"),
+}
+
+// recordHarnessWiring hợp nhất danh sách Harness vừa nối vào .sen/harness.json và bản sao ngoài workspace (bỏ qua nếu dự án chưa có thư mục .sen).
+func recordHarnessWiring(root string, harnesses []string) error {
+	if _, err := os.Stat(filepath.Join(root, ".sen")); err != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, h := range loadHarnessRecord(root) {
+		set[h] = true
+	}
+	for _, h := range harnesses {
+		set[h] = true
+	}
+	var list []string
+	for h := range set {
+		list = append(list, h)
+	}
+	sort.Strings(list)
+	data, _ := json.Marshal(map[string]any{"harnesses": list})
+	if mirror := harnessMirrorPath(root, ".harness.json"); mirror != "" {
+		if err := os.MkdirAll(filepath.Dir(mirror), 0o700); err == nil {
+			_ = os.WriteFile(mirror, data, 0o600)
+		}
+	}
+	return os.WriteFile(harnessRecordPath(root), data, 0o600)
+}
+
+// readHarnessList đọc danh sách Harness từ một tệp ghi nhận (rỗng nếu thiếu/hỏng).
+func readHarnessList(path string) []string {
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var rec struct {
+		Harnesses []string `json:"harnesses"`
+	}
+	_ = json.Unmarshal(raw, &rec)
+	return rec.Harnesses
+}
+
+// loadHarnessRecord trả về HỢP danh sách Harness trong .sen/harness.json và bản sao ngoài workspace (agent sửa/xóa một bản không thu hẹp được phạm vi kiểm tra).
+func loadHarnessRecord(root string) []string {
+	set := map[string]bool{}
+	for _, h := range append(readHarnessList(harnessRecordPath(root)), readHarnessList(harnessMirrorPath(root, ".harness.json"))...) {
+		set[h] = true
+	}
+	var list []string
+	for h := range set {
+		list = append(list, h)
+	}
+	sort.Strings(list)
+	return list
+}
+
+// requiredHookEvents là các sự kiện bắt buộc phải còn hook Sen trong cấu hình kiểu Claude/Codex.
+var requiredHookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"}
+
+// harnessUserHome trả về thư mục home thật của người dùng qua API hồ sơ OS, không đọc USERPROFILE/HOME mà agent tự đặt (biến gói để kiểm thử thay thế); cấu hình toàn cục ở đây cũng có thể tắt hook dự án.
+var harnessUserHome = workspace.TrustedUserHomeDir
+
+// envConfigDir trả về thư mục cấu hình do biến môi trường trỏ tới (CLAUDE_CONFIG_DIR/CODEX_HOME) để kiểm THÊM bên cạnh vị trí mặc định.
+func envConfigDir(name string) string {
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+// harnessTamperLogPath là nhật ký "dính" ghi lại mọi lần phát hiện hook bị can thiệp; chỉ người dùng (sen init ở terminal thật) mới xóa được.
+func harnessTamperLogPath(root string) string {
+	return filepath.Join(root, ".sen", "harness_tamper.log")
+}
+
+// RecordHarnessTamper ghi nối các vấn đề hook vào nhật ký dính trong .sen và bản sao ngoài workspace để việc tắt hook rồi khôi phục (hoặc xóa nhật ký trong dự án) vẫn để lại dấu vết.
+func RecordHarnessTamper(root string, problems []string) {
+	if len(problems) == 0 || strings.TrimSpace(root) == "" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(root, ".sen")); err != nil {
+		return
+	}
+	line := fmt.Sprintf("%s %s\n", time.Now().UTC().Format(time.RFC3339), strings.Join(problems, "; "))
+	for _, path := range []string{harnessTamperLogPath(root), harnessMirrorPath(root, ".harness_tamper.log")} {
+		if path == "" {
+			continue
+		}
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString(line)
+			_ = f.Close()
+		}
+	}
+}
+
+// ClearHarnessTamper xóa nhật ký dính (cả bản sao) sau khi người dùng chạy lại `sen init` để khôi phục hook.
+func ClearHarnessTamper(root string) {
+	_ = os.Remove(harnessTamperLogPath(root))
+	if mirror := harnessMirrorPath(root, ".harness_tamper.log"); mirror != "" {
+		_ = os.Remove(mirror)
+	}
+}
+
+// CheckAndRecordHarnessWiring kiểm tra hook và ghi nhật ký dính nếu có vấn đề (gọi tại SessionStart/UserPromptSubmit/Stop).
+func CheckAndRecordHarnessWiring(root string) []string {
+	problems := CheckHarnessWiring(root)
+	RecordHarnessTamper(root, problems)
+	return problems
+}
+
+// CheckHarnessWiring trả về danh sách vấn đề nếu hook Sen bị gỡ/vô hiệu/bị hook lạ vượt quyền hoặc cấu hình Harness tự đặt biến SEN_* (bật tự hành ngầm); rỗng nghĩa là an toàn.
+func CheckHarnessWiring(root string) []string {
+	var problems []string
+	recorded := loadHarnessRecord(root)
+	// Bước 1: Mỗi Harness đã ghi nhận phải còn đủ hook Sen đúng template cho các sự kiện bắt buộc.
+	for _, h := range recorded {
+		rel, ok := harnessConfigFiles[h]
+		if !ok {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: Sen hook config %s is missing", h, filepath.ToSlash(rel)))
+			continue
+		}
+		if h == HarnessAgy {
+			if !strings.Contains(string(raw), senHookMarker) {
+				problems = append(problems, fmt.Sprintf("agy: Sen hooks removed from %s", filepath.ToSlash(rel)))
+			}
+			continue
+		}
+		problems = append(problems, missingSenHookEvents(root, h, rel, raw)...)
+	}
+	// Bước 2: Tệp thực thi tên sen ở gốc dự án sẽ được Windows ưu tiên hơn PATH khi hook gọi `sen` trần -> coi là can thiệp.
+	if len(recorded) > 0 {
+		for _, name := range []string{"sen", "sen.exe", "sen.cmd", "sen.bat", "sen.com", "sen.ps1"} {
+			path := filepath.Join(root, name)
+			if fi, err := os.Stat(path); err == nil && !fi.IsDir() && !sameAsRunningSen(path) {
+				problems = append(problems, fmt.Sprintf("project root contains %s, which would shadow the real sen binary in hook commands", name))
+			}
+		}
+	}
+	// Bước 3: Cấu hình Claude (dự án, settings.local.json và toàn cục ~/.claude khi đã nối hook) không được tắt hook, tự đặt biến SEN_* hay thêm hook lạ vượt quyền.
+	claudeFiles := []string{filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".claude", "settings.local.json")}
+	if len(recorded) > 0 {
+		var claudeDirs []string
+		if home, err := harnessUserHome(); err == nil && home != "" {
+			claudeDirs = append(claudeDirs, filepath.Join(home, ".claude"))
+		}
+		if d := envConfigDir("CLAUDE_CONFIG_DIR"); d != "" {
+			claudeDirs = append(claudeDirs, d)
+		}
+		for _, d := range claudeDirs {
+			claudeFiles = append(claudeFiles, filepath.Join(d, "settings.json"), filepath.Join(d, "settings.local.json"))
+		}
+	}
+	for _, path := range claudeFiles {
+		problems = append(problems, claudeSettingsProblems(root, path, len(recorded) > 0)...)
+	}
+	// Bước 4: Khi đã nối Codex, hooks.json không có hook PreToolUse lạ và config.toml (dự án và toàn cục) không tắt hook.
+	if containsString(recorded, HarnessCodex) {
+		if raw, err := os.ReadFile(filepath.Join(root, ".codex", "hooks.json")); err == nil {
+			var doc map[string]any
+			if json.Unmarshal(raw, &doc) == nil {
+				problems = append(problems, foreignHookProblems(root, filepath.Join(".codex", "hooks.json"), doc, HarnessCodex)...)
+			}
+		}
+		codexFiles := []string{filepath.Join(root, ".codex", "config.toml")}
+		// Kiểm cả vị trí mặc định (home thật) lẫn CODEX_HOME nếu có: agent đổi biến môi trường không che được cấu hình thật.
+		if home, err := harnessUserHome(); err == nil && home != "" {
+			codexFiles = append(codexFiles, filepath.Join(home, ".codex", "config.toml"))
+		}
+		if ch := envConfigDir("CODEX_HOME"); ch != "" {
+			codexFiles = append(codexFiles, filepath.Join(ch, "config.toml"))
+		}
+		for _, path := range codexFiles {
+			if raw, err := os.ReadFile(path); err == nil {
+				for _, key := range tomlDisabledHookKeys(string(raw)) {
+					problems = append(problems, fmt.Sprintf("codex: %s disables hooks via %s", filepath.ToSlash(path), key))
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// claudeSettingsProblems kiểm tra một tệp settings của Claude: JSON hợp lệ, không disableAllHooks, không biến SEN_*, và (khi đã nối hook) không có hook PreToolUse/PermissionRequest lạ.
+func claudeSettingsProblems(root, path string, wired bool) []string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	rel := path
+	if r, rErr := filepath.Rel(root, path); rErr == nil && !strings.HasPrefix(r, "..") {
+		rel = r
+	}
+	// Bước 1: JSON hỏng thì không thể xác nhận hook còn nguyên -> coi là vấn đề.
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return []string{fmt.Sprintf("%s is not valid JSON (cannot confirm Sen hooks are intact)", filepath.ToSlash(rel))}
+	}
+	// Bước 2: Cờ tắt mọi hook, biến SEN_* cài qua settings và hook lạ vượt quyền.
+	var out []string
+	if v, _ := doc["disableAllHooks"].(bool); v {
+		out = append(out, fmt.Sprintf("%s sets disableAllHooks=true", filepath.ToSlash(rel)))
+	}
+	if env, ok := doc["env"].(map[string]any); ok {
+		for k := range env {
+			if strings.HasPrefix(strings.ToUpper(k), "SEN_") {
+				out = append(out, fmt.Sprintf("%s sets env %s (Sen variables must not be configured by the harness)", filepath.ToSlash(rel), k))
+			}
+		}
+	}
+	if wired {
+		out = append(out, foreignHookProblems(root, rel, doc, HarnessClaude)...)
+	}
+	return out
+}
+
+// foreignHookProblems báo hook PreToolUse không phải của Sen (có thể sửa lệnh/updatedInput sau khi Sen duyệt) và mọi hook PermissionRequest (có thể tự duyệt force_ask của Sen).
+func foreignHookProblems(root, rel string, doc map[string]any, harness string) []string {
+	hooks, _ := doc["hooks"].(map[string]any)
+	var out []string
+	// Bước 1: Mọi hook PermissionRequest đều có thể tự duyệt thay người dùng.
+	if groups, _ := hooks["PermissionRequest"].([]any); len(groups) > 0 {
+		out = append(out, fmt.Sprintf("%s defines PermissionRequest hooks (they could auto-approve actions Sen asked the human about)", filepath.ToSlash(rel)))
+	}
+	// Bước 2: Mỗi hook PreToolUse phải là hook Sen đúng mẫu; chỉ báo một lần cho mỗi nhóm có hook lạ.
+	groups, _ := hooks["PreToolUse"].([]any)
+	for _, g := range groups {
+		group, _ := g.(map[string]any)
+		inner, _ := group["hooks"].([]any)
+		for _, hk := range inner {
+			hm, _ := hk.(map[string]any)
+			if hm == nil || !senHookEntryValid(root, hm, "PreToolUse", harness) {
+				out = append(out, fmt.Sprintf("%s has a non-Sen PreToolUse hook (it could rewrite or approve tool calls after Sen's check)", filepath.ToSlash(rel)))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// containsString báo danh sách có chứa phần tử s.
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// tomlDisabledHookKeys quét TOML (bảng [x.y], khóa dotted, bảng inline { a = b }) và trả về các khóa hook có giá trị tắt; chỉ xét khóa hook thật để tránh chặn nhầm như [mcp_servers.webhook] enabled = false.
+func tomlDisabledHookKeys(src string) []string {
+	var out []string
+	section := ""
+	for _, line := range strings.Split(src, "\n") {
+		// Bước 1: Bỏ dòng trống/chú thích và ghi nhớ bảng hiện tại ([features], [hooks], [profiles.x.features]...) làm tiền tố khóa.
+		line = strings.TrimSpace(stripTomlComment(line))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			section = strings.Trim(strings.TrimSpace(line), "[] \t")
+			continue
+		}
+		eq := strings.IndexByte(line, '=')
+		if eq <= 0 {
+			continue
+		}
+		// Bước 2: Tách khóa = giá trị; bảng inline được trải phẳng thành các cặp khóa con.
+		key := tomlKey(line[:eq])
+		if section != "" {
+			key = section + "." + key
+		}
+		val := strings.TrimSpace(line[eq+1:])
+		pairs := map[string]string{}
+		if strings.HasPrefix(val, "{") {
+			for _, kv := range strings.Split(strings.Trim(val, "{} \t"), ",") {
+				if i := strings.IndexByte(kv, '='); i > 0 {
+					pairs[key+"."+tomlKey(kv[:i])] = strings.TrimSpace(kv[i+1:])
+				}
+			}
+		} else {
+			pairs[key] = val
+		}
+		// Bước 3: Giữ khóa hook có giá trị tắt (sắp xếp để kết quả ổn định).
+		var keys []string
+		for k := range pairs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := strings.ToLower(strings.Trim(strings.TrimSpace(pairs[k]), `"'`))
+			if tomlKeyDisablesHooks(k, v) {
+				out = append(out, k+"="+v)
+			}
+		}
+	}
+	return out
+}
+
+// stripTomlComment bỏ phần chú thích # nằm ngoài chuỗi trong một dòng TOML.
+func stripTomlComment(line string) string {
+	inStr := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case inStr != 0 && c == inStr:
+			inStr = 0
+		case inStr == 0 && (c == '"' || c == '\''):
+			inStr = c
+		case inStr == 0 && c == '#':
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// tomlKey chuẩn hóa khóa TOML (bỏ khoảng trắng và nháy quanh từng đoạn dotted).
+func tomlKey(raw string) string {
+	parts := strings.Split(strings.TrimSpace(raw), ".")
+	for i, p := range parts {
+		parts[i] = strings.Trim(strings.TrimSpace(p), `"'`)
+	}
+	return strings.Join(parts, ".")
+}
+
+// tomlKeyDisablesHooks báo một khóa đầy đủ + giá trị tắt hook: khóa cuối chứa "hook" (trừ webhook) mang giá trị tắt, khóa disable*hook = true, hoặc bảng *.hooks có enabled = tắt / disabled = true.
+func tomlKeyDisablesHooks(full, val string) bool {
+	segs := strings.Split(strings.ToLower(full), ".")
+	last := segs[len(segs)-1]
+	parent := ""
+	if len(segs) > 1 {
+		parent = segs[len(segs)-2]
+	}
+	off := val == "false" || val == "off" || val == "disabled" || val == "0" || val == "none" || val == "[]"
+	on := val == "true" || val == "on" || val == "1"
+	isHookWord := strings.Contains(last, "hook") && !strings.Contains(last, "webhook")
+	switch {
+	case isHookWord && strings.HasPrefix(last, "disable"):
+		return on
+	case isHookWord:
+		return off
+	case parent == "hooks" && (last == "enabled" || last == "enable"):
+		return off
+	case parent == "hooks" && (last == "disabled" || last == "disable"):
+		return on
+	}
+	return false
+}
+
+// missingSenHookEvents liệt kê sự kiện bắt buộc không còn nhóm hook Sen đúng template (lệnh, matcher, timeout, không khóa lạ) trong tệp cấu hình kiểu Claude/Codex; root dùng để từ chối binary sen nằm trong dự án.
+func missingSenHookEvents(root, h, rel string, raw []byte) []string {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return []string{fmt.Sprintf("%s: %s is not valid JSON", h, filepath.ToSlash(rel))}
+	}
+	hooks, _ := doc["hooks"].(map[string]any)
+	var out []string
+	for _, ev := range requiredHookEvents {
+		wantMatcher := ""
+		if h == HarnessClaude && ev == "PreToolUse" {
+			wantMatcher = claudePreToolUseMatcher
+		}
+		found := false
+		groups, _ := hooks[ev].([]any)
+		for _, g := range groups {
+			found = found || groupMatchesSenTemplate(root, g, ev, h, wantMatcher)
+		}
+		if !found {
+			out = append(out, fmt.Sprintf("%s: Sen %s hook removed or altered in %s", h, ev, filepath.ToSlash(rel)))
+		}
+	}
+	return out
+}
+
+// senHookAllowedKeys là các khóa hợp lệ của một hook Sen (khóa lạ như async/enabled có thể làm hook không chặn được).
+var senHookAllowedKeys = map[string]bool{"type": true, "command": true, "timeout": true, "statusMessage": true}
+
+// minSenHookTimeout là thời gian chờ tối thiểu (giây): timeout quá ngắn khiến hook hết giờ và Harness cho thao tác đi qua.
+const minSenHookTimeout = 5
+
+// groupMatchesSenTemplate kiểm tra nhóm hook (của dự án root) khớp đúng mẫu do `sen init` sinh: matcher không hẹp hơn mẫu và có lệnh `<sen> brief --hook <event> --harness <h>` hợp lệ với binary ngoài dự án.
+func groupMatchesSenTemplate(root string, g any, event, harness, wantMatcher string) bool {
+	group, ok := g.(map[string]any)
+	if !ok || !matcherCovers(group["matcher"], wantMatcher) {
+		return false
+	}
+	inner, _ := group["hooks"].([]any)
+	for _, hk := range inner {
+		hm, ok := hk.(map[string]any)
+		if !ok {
+			continue
+		}
+		if senHookEntryValid(root, hm, event, harness) {
+			return true
+		}
+	}
+	return false
+}
+
+// senHookEntryValid kiểm tra một hook: type=command, không khóa lạ, timeout đủ dài, lệnh đúng mẫu và tệp thực thi là `sen` trần hoặc đường dẫn tuyệt đối NGOÀI dự án (không phải bản giả do agent đặt trong dự án).
+func senHookEntryValid(root string, hm map[string]any, event, harness string) bool {
+	for k := range hm {
+		if !senHookAllowedKeys[k] {
+			return false
+		}
+	}
+	if typ, _ := hm["type"].(string); typ != "command" {
+		return false
+	}
+	if to, present := hm["timeout"]; present {
+		n, ok := to.(float64)
+		if !ok || n < minSenHookTimeout {
+			return false
+		}
+	}
+	cmd, _ := hm["command"].(string)
+	parts := splitHookCommand(cmd)
+	if len(parts) != 6 || !isSenBinaryToken(parts[0]) || !senBinaryLocationTrusted(root, parts[0]) {
+		return false
+	}
+	return parts[1] == "brief" && parts[2] == "--hook" && parts[3] == event && parts[4] == "--harness" && parts[5] == harness
+}
+
+// senBinaryLocationTrusted chấp nhận tên `sen` trần (tra PATH), đúng tệp `sen` đang chạy, hoặc đường dẫn tuyệt đối trong thư mục cài đặt cần quyền quản trị (Program Files, /usr/bin): agent không đặt được bản giả ở đó.
+func senBinaryLocationTrusted(root, bin string) bool {
+	clean := strings.ReplaceAll(bin, `\\`, `\`)
+	if !strings.ContainsAny(clean, `/\`) {
+		return true
+	}
+	if !filepath.IsAbs(clean) {
+		return false
+	}
+	clean = filepath.Clean(clean)
+	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Clean(exe), clean) {
+		return true
+	}
+	for _, dir := range protectedInstallDirs() {
+		if rel, err := filepath.Rel(filepath.Clean(dir), clean); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectedInstallDirs là danh sách thư mục cài đặt cần quyền quản trị (biến gói để kiểm thử thay thế).
+var protectedInstallDirs = workspace.ProtectedInstallDirs
+
+// sameAsRunningSen báo tệp ở gốc dự án trùng nội dung với tệp `sen` đang chạy (bản build của chính nhà phát triển Sen), nên không phải bản giả che PATH.
+func sameAsRunningSen(path string) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	a, errA := os.ReadFile(path)
+	b, errB := os.ReadFile(exe)
+	return errA == nil && errB == nil && len(a) > 0 && string(a) == string(b)
+}
+
+// splitHookCommand tách lệnh hook theo khoảng trắng, giữ nguyên đường dẫn tệp thực thi đặt trong dấu nháy kép ở đầu.
+func splitHookCommand(cmd string) []string {
+	cmd = strings.TrimSpace(cmd)
+	if strings.HasPrefix(cmd, `"`) {
+		end := strings.IndexByte(cmd[1:], '"')
+		if end < 0 {
+			return nil
+		}
+		return append([]string{cmd[1 : end+1]}, strings.Fields(cmd[end+2:])...)
+	}
+	return strings.Fields(cmd)
+}
+
+// reMatcherToolName là tên công cụ thuần (không ký tự regex) được phép trong matcher dạng A|B|C.
+var reMatcherToolName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// reMatcherRaw là dạng hợp lệ của toàn bộ chuỗi matcher dạng danh sách (không khoảng trắng, không ký tự regex).
+var reMatcherRaw = regexp.MustCompile(`^[A-Za-z0-9_|]+$`)
+
+// matcherCovers báo matcher hiện tại bao phủ ít nhất mọi công cụ trong matcher mẫu: rỗng/"*"/".*" bao phủ tất cả; dạng khác phải là danh sách tên thuần nối bằng | (regex như [^...] hay ( bị từ chối vì có thể không khớp công cụ nào).
+func matcherCovers(got any, want string) bool {
+	m, _ := got.(string)
+	if m == "" || m == "*" || m == ".*" {
+		return true
+	}
+	// Chuỗi gốc (không cắt khoảng trắng) phải chỉ gồm tên công cụ và dấu |: khoảng trắng hay ký tự khác biến matcher thành regex không khớp công cụ nào.
+	if want == "" || !reMatcherRaw.MatchString(m) {
+		return false
+	}
+	have := map[string]bool{}
+	for _, t := range strings.Split(m, "|") {
+		if !reMatcherToolName.MatchString(t) {
+			return false
+		}
+		have[t] = true
+	}
+	for _, t := range strings.Split(want, "|") {
+		if !have[t] {
+			return false
+		}
+	}
+	return true
+}
+
+// HarnessWiringError gộp các vấn đề hook hiện tại và nhật ký can thiệp dính (trong .sen hoặc bản sao ngoài workspace) thành lỗi chặn (nil nếu không có vấn đề).
+func HarnessWiringError(root string) error {
+	// Bước 1: Vấn đề hiện tại được ghi vào nhật ký dính trước khi trả lỗi.
+	problems := CheckHarnessWiring(root)
+	RecordHarnessTamper(root, problems)
+	// Bước 2: Cấu hình đã sạch nhưng còn dấu vết cũ (trong .sen hoặc bản sao ngoài workspace) -> vẫn chặn tới khi người dùng xóa.
+	if len(problems) == 0 {
+		for _, path := range []string{harnessTamperLogPath(root), harnessMirrorPath(root, ".harness_tamper.log")} {
+			if path == "" {
+				continue
+			}
+			if raw, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+				lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+				problems = append(problems, fmt.Sprintf("hooks were disabled or altered earlier (%d event(s) in .sen/harness_tamper.log, last: %s)", len(lines), lines[len(lines)-1]))
+				break
+			}
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("Sen harness hooks were tampered with: %s. Review the changes, then re-run `sen init` yourself in an interactive terminal to restore hooks and clear the tamper log", strings.Join(problems, "; "))
+}

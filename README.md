@@ -13,7 +13,7 @@
 
 ### 📑 ĐIỀU HƯỚNG / NAVIGATION TABS
 
-| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.4.0**](docs/releases/v1.4.0.md) |
+| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.0**](docs/releases/v1.8.0.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -57,17 +57,14 @@ Với Sen, AI không còn là một tay thợ code chạy rông, mà là một t
 
 ## 4. Menu Cài Đặt Nhanh & Điều Hướng
 
-```text
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                       DANH MỤC HƯỚNG DẪN CÀI ĐẶT                            │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  • Hướng dẫn Windows (PowerShell)      ──>  docs/installation/windows.md    │
-│  • Hướng dẫn Linux & macOS (POSIX)     ──>  docs/installation/linux-macos.md│
-│  • Tích hợp Google Antigravity IDE     ──>  docs/installation/antigravity.md│
-│  • Dùng với VSCode, Cursor & Claude    ──>  docs/installation/vscode.md     │
-│  • Sổ tay Xử lý Sự cố (Troubleshooting)──> docs/installation/troubleshoot.md│
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+| Hướng dẫn | Tài liệu |
+|---|---|
+| Windows (PowerShell) | [docs/installation/windows.md](docs/installation/windows.md) |
+| Linux & macOS (POSIX) | [docs/installation/linux-macos.md](docs/installation/linux-macos.md) |
+| Google Antigravity IDE | [docs/installation/antigravity-ide.md](docs/installation/antigravity-ide.md) |
+| VSCode, Cursor | [docs/installation/vscode-cursor.md](docs/installation/vscode-cursor.md) |
+| Claude Code, Codex & chế độ tự hành / mission | [docs/installation/claude-codex-autonomy.md](docs/installation/claude-codex-autonomy.md) |
+| Xử lý sự cố (Troubleshooting) | [docs/installation/troubleshooting.md](docs/installation/troubleshooting.md) |
 
 ### Cài đặt nhanh 1 lệnh duy nhất:
 
@@ -90,6 +87,15 @@ setup          # Trên Windows (tự động build & link plugin vào ~/.gemini/
 ```
 
 Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).
+
+### Đa Harness & Làm Việc Không Người Trực (v1.8.0)
+
+- **Multi-Harness Hooks:** `sen init` mặc định nối hook cho Claude Code và Codex (`--harness` all|claude|codex|agy|none); cùng một trọng tài Sen cho Antigravity, Claude Code và Codex — đổi công cụ bất kỳ lúc nào mà không mất kỷ luật.
+- **Unattended Autonomy Mode:** `sen status --autonomy on` (chỉ người dùng được bật) hoặc biến môi trường `SEN_AUTONOMY` — Sen tự duyệt thao tác thường (có ghi vết) và không bao giờ đứng chờ bạn. Chỉ 3 nhóm phải chờ người: đổi schema DB / xóa dữ liệu, secret, thanh toán; agent cũng không bao giờ được tự duyệt lệnh quản trị.
+- **Decision Queue:** thao tác quan trọng được xếp hàng thay vì bật hộp thoại chặn; agent làm tiếp phần còn lại. Xem `sen status --decisions`, duyệt `sen status --decide "D-1=approve,D-2=reject"`.
+- **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` tách mục tiêu thành checklist và giao lần lượt cho Claude Code / Codex chạy headless; mục chỉ tính là xong khi sổ cái Sen có task VERIFIED. Hạn dừng `--until` 07:00, theo dõi `sen mission status`, dừng `sen mission stop`, báo cáo `sen mission report`.
+- **Verification Timeout Option:** `sen status --set-timeout <giây>` (30–7200) đổi thời gian chờ của `sen verify`/`sen done` và tự ký lại cấu hình; là lệnh quản trị nên cần người xác nhận.
+- **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, 7 vòng gia cố bảo mật độc lập — xem [Release Notes v1.8.0](docs/releases/v1.8.0.md) và [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

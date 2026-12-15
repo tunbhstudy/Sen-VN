@@ -64,3 +64,27 @@ Mở `%USERPROFILE%\.gemini\config\hooks.json` (và `.agents/hooks.json` trong w
 - **Windows**: Xóa thư mục `%LOCALAPPDATA%\Programs\sen`.
 - **Linux/macOS**: Xóa tệp `~/.local/bin/sen`.
 
+---
+
+## 5. Lỗi: `sen verify`/`sen done` báo `exited with code 124`
+
+### Nguyên nhân:
+Mã 124 nghĩa là bộ test chạy quá thời gian chờ trong cấu hình đã ký (mặc định 120 giây), nên Sen dừng cả cây tiến trình (`[SEN WATCHDOG TIMEOUT]`).
+
+### Cách xử lý:
+Nếu bộ test của bạn vốn chạy lâu, hãy tự chạy lệnh sau trong terminal:
+```powershell
+sen status --set-timeout 1200
+```
+Đừng sửa tay `timeout_seconds` trong `.sen/config.json`. Làm vậy sẽ phá chữ ký cấu hình, và `sen status --rekey-hmac` không ký lại một cấu hình đã bị sửa tay.
+
+---
+
+## 6. Lỗi: `'...' is not recognized as an internal or external command` khi đối số chứa `|`
+
+### Nguyên nhân:
+Gọi `bin\sen.cmd` từ PowerShell với đối số như `-skip 'TestA|TestB'`: `cmd.exe` coi `|` là ống dẫn lệnh trước khi `sen` kịp chạy.
+
+### Cách xử lý:
+Gọi thẳng `sen.exe` (hoặc `.\.cache\bin\sen.exe` trong repo), hoặc dùng `--%`. Xem mục 5 của [windows.md](windows.md).
+

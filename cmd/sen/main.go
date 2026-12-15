@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/developerfs0110/Sen-VN/internal/bridge"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/verify"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
@@ -40,8 +41,10 @@ Usage:
   sen [--project <dir>] verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]
   sen [--project <dir>] undo [task_id]
   sen [--project <dir>] done [--skip-seo] [--skip-comments] [--skip-security] [--skip-hygiene] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]
-  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--approve-auto-push-main] [--revoke-auto-push-main] [--clean-repo]
+  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--set-timeout <seconds>] [--approve-auto-push-main] [--revoke-auto-push-main] [--clean-repo]
   sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]
+  sen [--project <dir>] mission start --goal "..." [--spec plan.md] [--agents claude,codex] [--until 07:00|8h] [--detach] [--permission safe|bypass] [--max-items 20] [--agent-timeout 45m] [--no-branch]
+  sen [--project <dir>] mission <run|status|report|stop|list> [mission_id]
 `, workspace.CurrentVersion)
 }
 
@@ -76,12 +79,27 @@ func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writ
 
 	// Bước 2: In nhãn phiên bản [Sen-VN v<version>] cho mọi lệnh CLI thông thường (bỏ qua --hook JSON để giữ giao thức Antigravity).
 	validCmd := cmd == "init" || cmd == "brief" || cmd == "intake" || cmd == "begin" ||
-		cmd == "verify" || cmd == "undo" || cmd == "done" || cmd == "status" || cmd == "sdlc"
+		cmd == "verify" || cmd == "undo" || cmd == "done" || cmd == "status" || cmd == "sdlc" || cmd == "mission"
 	if validCmd && !isHookBriefInvocation(cmd, rest) {
 		fmt.Fprintf(stdout, "[Sen-VN v%s]\n", workspace.CurrentVersion)
 	}
 
-	// Bước 3: Định tuyến thực thi đúng lệnh con và báo lỗi chuẩn ra stderr nếu thất bại.
+	// Bước 3: Cưỡng chế cổng người dùng ngay trong tiến trình (chống agent gọi sen gián tiếp lách hook) và kiểm tra hook Harness còn nguyên trước verify/done.
+	if validCmd {
+		gateRoot := resolveProjectRoot(effCwd)
+		if gateErr := enforceHumanGate(gateRoot, cmd, rest); gateErr != nil {
+			fmt.Fprintf(stderr, "sen %s error: %v\n", cmd, gateErr)
+			return 1
+		}
+		if cmd == "verify" || cmd == "done" {
+			if wErr := bridge.HarnessWiringError(gateRoot); wErr != nil {
+				fmt.Fprintf(stderr, "sen %s error: %v\n", cmd, wErr)
+				return 1
+			}
+		}
+	}
+
+	// Bước 4: Định tuyến thực thi đúng lệnh con và báo lỗi chuẩn ra stderr nếu thất bại.
 	var err error
 	switch cmd {
 	case "init":
@@ -102,6 +120,8 @@ func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writ
 		err = cmdStatus(effCwd, rest, stdout)
 	case "sdlc":
 		err = cmdSDLC(effCwd, rest, stdout)
+	case "mission":
+		err = cmdMission(effCwd, rest, stdout)
 	default:
 		fmt.Fprintf(stderr, "sen: unknown command %q\n\n", cmd)
 		printUsage(stderr)
@@ -191,6 +211,9 @@ func loadConfig(root string) (Config, error) {
 	}
 	if len(cfg.AllowedBinaries) == 0 {
 		cfg.AllowedBinaries = verify.DefaultAllowedBinaries()
+	} else if !containsFold(cfg.AllowedBinaries, "node") {
+		// Cấu hình ký từ bản cũ chưa có `node`; bổ sung vì verify chỉ cho phép `node --test` (cấm -e/--eval).
+		cfg.AllowedBinaries = append(cfg.AllowedBinaries, "node")
 	}
 	if cfg.TimeoutSeconds <= 0 {
 		cfg.TimeoutSeconds = 120
@@ -246,6 +269,16 @@ func detectDefaultVerifyCmd(root, resolvedProfile string) []string {
 	default:
 		return nil
 	}
+}
+
+// containsFold kiểm tra danh sách có chứa phần tử bằng target (không phân biệt hoa thường).
+func containsFold(items []string, target string) bool {
+	for _, it := range items {
+		if strings.EqualFold(strings.TrimSpace(it), target) {
+			return true
+		}
+	}
+	return false
 }
 
 // fileExists kiểm tra đường dẫn tồn tại và là tệp thông thường (không phải thư mục).

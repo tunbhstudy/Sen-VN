@@ -2,6 +2,31 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.8.0] - 2026-12-15
+
+Spec: [docs/specs/2026-12-14-sen-v1.8-autonomy-multi-harness.md](docs/specs/2026-12-14-sen-v1.8-autonomy-multi-harness.md). Release notes: [docs/releases/v1.8.0.md](docs/releases/v1.8.0.md).
+
+### Added
+- **Multi-Harness Hooks:** `sen init` now wires Claude Code (.claude/settings.json + CLAUDE.md importing AGENTS.md) and Codex (.codex/hooks.json) by default via `--harness` (all|claude|codex|agy|none). One referee, three protocols: `sen brief --hook <Event> --harness <h>` translates Sen decisions to each harness's schema (Antigravity camelCase, Claude/Codex hookSpecificOutput). PreToolUse covers Bash, PowerShell, apply_patch and shell argv; agents can no longer rewrite hook configs.
+- **Unattended Autonomy Mode:** `sen status --autonomy on` (human-only) or env `SEN_AUTONOMY` makes Sen auto-approve ordinary actions (with an audit trail) and never block on the user. Only 3 categories wait for a human: DB schema change / data deletion, secrets, payments. Governance self-approval stays denied.
+- **Decision Queue:** critical actions are deferred into a queue instead of a blocking popup; the agent keeps working on everything else. Review with `sen status --decisions`, resolve with `sen status --decide "D-1=approve,D-2=reject"`.
+- **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` splits a goal into a checklist and drives headless Claude Code / Codex (or a custom agent) item by item. An item counts as done only when the Sen ledger shows a VERIFIED task; rate limits rotate agents, failing items are undone and quarantined after 3 attempts, `sen mission stop` / `--until` stop safely, and `sen mission report` writes REPORT.md.
+
+### Fixed
+- **Windows CRLF-Safe Integrity** — LF/CRLF-only differences (git `core.autocrlf`) no longer count as drift; ignored build/IDE folders (.wrangler, .claude, .codex, ...) are excluded from the baseline; begin errors now explain how to recover.
+- **Node Test Runner Support** — `node --test` is an allowed verify command (eval flags forbidden) and its pass count is parsed.
+- **Proportional DOC-001 Gate** — missing README is advisory; CHANGELOG/README mismatch blocks only at `sen done`.
+- Umbrella prompt cache stores only a SHA-256 hash (no plaintext prompt in the temp folder).
+- Security hardening (independent review rounds 1-4): the in-process human gate checks argv directly, so shell metacharacters in earlier arguments cannot hide later flags; Sen hooks must match the generated template exactly (command, matcher, timeout, no extra keys); Claude global settings and Codex config.toml cannot disable hooks; a disable-then-restore leaves a sticky tamper log that only a human sen init can clear; the decision queue is HMAC-signed and hand-edited approvals are downgraded to pending; node verify rejects every env-file, config-file, preload and inspect flag variant.
+- Security hardening round 5: the governance gate always applies the strongest reason (a routine flag can no longer mask a human-only flag) and ignores free-text values such as quotes and notes; an environment variable can only raise autonomy and a parent project's signed autonomy applies to nested projects; a tampered decision queue is re-fingerprinted from what the human sees and keeps a signed tamper warning; hook checks require plain tool-name matchers, a sen binary outside the project, no foreign PreToolUse or PermissionRequest hooks, and keep a copy of the harness record and tamper log outside the workspace; Codex TOML inline tables are understood without flagging unrelated webhook settings; nested Claude/Codex launches with alternate settings or permission bypass are blocked; node verify uses a flag allowlist and strips NODE_* variables.
+- Security hardening round 6: the autonomy state is mirrored next to the project key outside the workspace, so a forged config cannot switch autonomy off; the key directory and home folder are resolved through the OS profile API instead of environment variables, with no in-workspace key fallback; hook matchers must be a raw tool-name list and the hook binary must be bare sen, the running sen, or live in an admin-only install folder; inherited autonomy stops at the git root; reading Claude/Codex config-directory variables is allowed while assigning them stays blocked.
+- Security hardening round 7: project paths are canonicalized through the operating system's final-path lookup, so a subst drive or mapped-drive alias of a project resolves to the same key, autonomy state and harness record as the real path.
+- Follow-ups after round 7: a new status option sets the signed verify/done timeout (30 to 7200 seconds, human confirmation required) instead of hand-editing the config; governance commands without a terminal are refused when the signed config or project key cannot be verified (fail-closed instead of treating autonomy as off); the Windows install guide explains why pipe characters in arguments break the cmd wrapper and how to call sen safely from PowerShell; the web SEO end-to-end test now declares its build script in the task scope.
+- Pre-release review: a .senignore file written after the baseline can no longer hide edits to files already in the baseline (the deleted-file check now skips only Sen's built-in excluded folders and build artifacts); the release notes and autonomy guide state the remaining limits more precisely.
+
+### Changed
+- Version banner, plugin manifest and the generated AGENTS.md rules are now 1.8.0; the rules list the new timeout option of sen status.
+
 ## [1.7.1] - 2026-11-30
 
 ### Added

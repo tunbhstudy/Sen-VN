@@ -117,6 +117,57 @@ func AuditProject(root string) (*DocSyncReport, error) {
 	return rep, nil
 }
 
+// GateResult là kết quả cổng DOC-001 dùng trong sen verify/done: Blocking chặn tiến trình, Advisories chỉ nhắc nhở không chặn.
+type GateResult struct {
+	Blocking   []DocSyncFinding
+	Advisories []DocSyncFinding
+}
+
+// AuditForGate áp dụng DOC-001 theo mức độ tương xứng: thiếu README chỉ là nhắc nhở (dự án nhỏ/không có tài liệu không bị chặn), lệch CHANGELOG<->README chỉ chặn ở bước bàn giao (delivery=true khi sen done).
+func AuditForGate(root string, delivery bool) (*GateResult, error) {
+	rep, err := AuditProject(root)
+	if err != nil {
+		return nil, err
+	}
+	res := &GateResult{}
+	for _, f := range rep.Findings {
+		missingFile := f.RuleID == "DOC-MISSING-README" || f.RuleID == "DOC-MISSING-README-VI"
+		if missingFile || !delivery {
+			res.Advisories = append(res.Advisories, f)
+			continue
+		}
+		res.Blocking = append(res.Blocking, f)
+	}
+	// Khi chỉ có README.md (chưa có bản tiếng Việt) vẫn kiểm tra đồng bộ CHANGELOG với README.md ở bước bàn giao.
+	if delivery && fileExists(filepath.Join(root, "README.md")) && !fileExists(filepath.Join(root, "README.vi.md")) {
+		if clBytes, clErr := os.ReadFile(filepath.Join(root, "CHANGELOG.md")); clErr == nil {
+			enBytes, _ := os.ReadFile(filepath.Join(root, "README.md"))
+			enLower := strings.ToLower(string(enBytes))
+			for _, topic := range extractKeyTopicsFromChangelog(string(clBytes)) {
+				norm := strings.ToLower(strings.TrimSpace(topic))
+				if len(norm) >= 3 && !strings.Contains(enLower, norm) {
+					res.Blocking = append(res.Blocking, DocSyncFinding{
+						RuleID:  "DOC-SYNC-README-EN",
+						File:    "README.md",
+						Topic:   topic,
+						Message: fmt.Sprintf("Tính năng mới %q trong CHANGELOG chưa được cập nhật vào README.md", topic),
+					})
+				}
+			}
+		}
+	}
+	return res, nil
+}
+
+// FormatFindingsInline nén danh sách phát hiện thành một dòng ngắn để in kèm marker kiểm định.
+func FormatFindingsInline(items []DocSyncFinding) string {
+	var parts []string
+	for _, f := range items {
+		parts = append(parts, fmt.Sprintf("%s (%s): %s", f.RuleID, f.File, f.Message))
+	}
+	return strings.Join(parts, "; ")
+}
+
 // extractKeyTopicsFromChangelog bóc tách các từ khóa tính năng quan trọng trong khối phiên bản gần nhất hoặc [Unreleased].
 func extractKeyTopicsFromChangelog(content string) []string {
 	var topics []string

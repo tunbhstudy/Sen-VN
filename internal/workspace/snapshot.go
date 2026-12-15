@@ -49,6 +49,52 @@ var ignoredDirs = map[string]bool{
 	".terraform":    true,
 	"pods":          true,
 	"out":           true,
+	// Bộ nhớ đệm/cấu hình cục bộ của công cụ triển khai, IDE và AI harness (không phải mã nguồn, tránh báo nhầm out-of-scope).
+	".wrangler":     true,
+	".turbo":        true,
+	".parcel-cache": true,
+	".vercel":       true,
+	".netlify":      true,
+	".serverless":   true,
+	".expo":         true,
+	".angular":      true,
+	".dart_tool":    true,
+	".tox":          true,
+	".ruff_cache":   true,
+	".nyc_output":   true,
+	".idea":         true,
+	".vscode":       true,
+	".claude":       true,
+	".codex":        true,
+	".cursor":       true,
+	".windsurf":     true,
+}
+
+// IsScanExcludedPath trả về true nếu đường dẫn tương đối nằm trong thư mục bị loại trừ, khớp .senignore hoặc là sản phẩm biên dịch (bộ quét không bao giờ thấy các tệp này).
+func IsScanExcludedPath(root, rel string) bool {
+	slash := filepath.ToSlash(rel)
+	parts := strings.Split(slash, "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if IsIgnoredDir(dir) {
+			return true
+		}
+	}
+	if IsIgnoredArtifactFile(slash) {
+		return true
+	}
+	return matchesSenIgnore(slash, loadSenIgnorePatterns(root))
+}
+
+// IsBuiltinExcludedPath giống IsScanExcludedPath nhưng chỉ xét danh sách thư mục/tệp biên dịch cố định của Sen, bỏ qua .senignore (tệp mà agent có thể tự sửa để che thay đổi ngoài phạm vi).
+func IsBuiltinExcludedPath(rel string) bool {
+	slash := filepath.ToSlash(rel)
+	parts := strings.Split(slash, "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if IsIgnoredDir(dir) {
+			return true
+		}
+	}
+	return IsIgnoredArtifactFile(slash)
 }
 
 // IsIgnoredDir trả về true nếu tên thư mục nằm trong danh sách thư mục hệ thống/build/cache chuẩn của Sen.
@@ -348,8 +394,9 @@ func BeginTaskSnapshotWithFlags(st *storage.Store, root, taskID string, scopeFil
 		}
 	}
 	if baseSnaps, bErr := st.GetSnapshots(BaselineTaskID); bErr == nil && len(baseSnaps) > 0 {
+		// Giữ bảo đảm undo từng byte: mọi chỉnh sửa trước sen begin đều bị chặn; thông báo chỉ rõ cách khắc phục hợp lệ (không cần --sync-baseline).
 		if err := CheckIntegrity(st, root, "", nil); err != nil {
-			return fmt.Errorf("pre-begin workspace integrity violation (unauthorized edit before sen begin): %w", err)
+			return fmt.Errorf("pre-begin workspace integrity violation (unauthorized edit before sen begin): %w — fix: save your change aside, restore the file (e.g. `git checkout -- <file>` or `git stash`), run `sen begin` with the file in --files, then re-apply the change inside the task", err)
 		}
 	}
 
@@ -475,6 +522,11 @@ func AdvanceBaseline(st *storage.Store, root string, scopeFiles []string) error 
 		}
 		if err := ensureNoSymlinkChain(root, rel); err != nil {
 			return err
+		}
+		// Không đưa tệp thuộc thư mục bị loại trừ vào mốc nền (bộ quét không thấy chúng nên sẽ báo nhầm "deleted").
+		if IsScanExcludedPath(root, rel) {
+			_ = st.DeleteSnapshotEntry(BaselineTaskID, rel)
+			continue
 		}
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		info, err := os.Lstat(full)

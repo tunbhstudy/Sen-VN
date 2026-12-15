@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,9 +23,10 @@ import (
 func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"packs": true, "profile": true, "install-toolchain": true,
-		"mode": true, "seo": true, "comments": true, "lang": true,
+		"mode": true, "seo": true, "comments": true, "lang": true, "harness": true,
 	})
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	harnessFlag := fs.String("harness", "all", "write hook wiring for: all|agy|claude|codex|none (comma-separated allowed)")
 	fs.SetOutput(io.Discard)
 	withCompanions := fs.Bool("with-companions", false, "report companion discovery")
 	installCompanions := fs.Bool("install-companions", false, "install default companion skills")
@@ -118,6 +118,27 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 		if err := bridge.WriteAntigravityHooksFile(filepath.Join(root, ".agents", "hooks.json")); err != nil {
 			return err
 		}
+	}
+	// Nối Sen vào các Harness AI (Claude Code, Codex, Antigravity) để chuyển đổi qua lại không cần cấu hình lại.
+	wired, touched, hErr := bridge.WriteHarnessWiring(root, *harnessFlag)
+	if hErr != nil {
+		return hErr
+	}
+	// Chỉ người dùng ở terminal thật (ngoài mission) mới xóa được nhật ký can thiệp hook; agent chạy lại init chỉ khôi phục hook, không xóa dấu vết.
+	if len(wired) > 0 && stdinIsTerminal() && !insideMission() {
+		bridge.ClearHarnessTamper(root)
+	}
+	if len(touched) > 0 {
+		// CLAUDE.md do chính sen init sinh ra -> nâng __BASELINE__ để không bị coi là tệp lạ ngoài phạm vi.
+		if st, oErr := storage.Open(filepath.Join(root, ".sen", "state.db")); oErr == nil {
+			if snaps, _ := st.GetSnapshots(workspace.BaselineTaskID); len(snaps) > 0 {
+				_ = workspace.AdvanceBaseline(st, root, touched)
+			}
+			_ = st.Close()
+		}
+	}
+	if len(wired) > 0 {
+		fmt.Fprintf(stdout, "Harness hooks: %s\n", strings.Join(wired, ", "))
 	}
 	resolvedProf := workspace.ResolveDomainProfile(root, cfg.DomainProfile)
 	fmt.Fprintf(stdout, "Initialized Sen-VN v%s in %s [profile=%s ssds=%s express=%t]\n",
@@ -340,22 +361,24 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 
 // cmdBrief xuất bản tóm tắt ngắn (<250 token) cho đầu phiên làm việc hoặc chạy bộ chuyển đổi JSON hook của Antigravity.
 func cmdBrief(cwd string, args []string, stdin io.Reader, stdout io.Writer) error {
-	reordered := reorderFlagsFirst(args, map[string]bool{"path": true})
+	reordered := reorderFlagsFirst(args, map[string]bool{"path": true, "harness": true})
 	fs := flag.NewFlagSet("brief", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	targetPath := fs.String("path", "", "filter rules by path")
-	hookMode := fs.Bool("hook", false, "run Antigravity JSON hook mode")
+	hookMode := fs.Bool("hook", false, "run JSON hook mode (Antigravity / Claude Code / Codex)")
+	harnessFlag := fs.String("harness", "auto", "hook protocol: auto|agy|claude|codex")
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
 
+	// Chế độ hook: chuyển tiếp payload JSON sang bộ chuyển đổi đa Harness; ngược lại in bản tóm tắt cho người/AI đọc.
 	root := resolveProjectRoot(cwd)
 	if *hookMode {
 		fallbackEvent := ""
 		if len(fs.Args()) > 0 {
 			fallbackEvent = fs.Args()[0]
 		}
-		return runHookBrief(root, fallbackEvent, stdin, stdout)
+		return runHookBrief(root, fallbackEvent, *harnessFlag, stdin, stdout)
 	}
 
 	var st *storage.Store
@@ -371,8 +394,9 @@ func cmdBrief(cwd string, args []string, stdin io.Reader, stdout io.Writer) erro
 	return nil
 }
 
-// runHookBrief chuyển tiếp dữ liệu JSON stdin sang bộ định tuyến đa dự án HandleAntigravityHookWithEvent (kèm fast-path bỏ qua SQLite cho tool chỉ đọc).
-func runHookBrief(root, fallbackEvent string, stdin io.Reader, stdout io.Writer) error {
+// runHookBrief nhận diện Harness (cờ --harness hoặc payload), trả nhanh "cho qua" đúng schema với tool chỉ đọc và chuyển payload còn lại sang HandleHarnessHook trên dự án gần nhất.
+func runHookBrief(root, fallbackEvent, harnessFlag string, stdin io.Reader, stdout io.Writer) error {
+	// Bước 1: Đọc toàn bộ payload stdin một lần (dùng lại cho cả fast-path lẫn bộ xử lý đầy đủ).
 	var rawBuf []byte
 	if stdin != nil {
 		rawBuf, _ = io.ReadAll(stdin)
@@ -388,6 +412,8 @@ func runHookBrief(root, fallbackEvent string, stdin io.Reader, stdout io.Writer)
 			Name string `json:"name"`
 		} `json:"toolCall"`
 	}
+	// Bước 2: Nhận diện Harness, fast-path cho công cụ chỉ đọc và xác định thư mục dự án từ cwd/workspacePaths.
+	harness := bridge.DetectHarness(harnessFlag, rawBuf)
 	if len(rawBuf) > 0 {
 		if err := json.Unmarshal(rawBuf, &probe); err == nil {
 			ev := strings.TrimSpace(probe.HookEventName)
@@ -406,8 +432,7 @@ func runHookBrief(root, fallbackEvent string, stdin io.Reader, stdout io.Writer)
 					tName = strings.TrimSpace(probe.ToolCall.Name)
 				}
 				if tName != "" && !bridge.IsGuardedPreToolUseTool(tName) {
-					_, _ = io.WriteString(stdout, "{\"decision\":\"allow\"}\n")
-					return nil
+					return json.NewEncoder(stdout).Encode(bridge.AllowResponseFor(harness))
 				}
 			}
 		}
@@ -417,6 +442,7 @@ func runHookBrief(root, fallbackEvent string, stdin io.Reader, stdout io.Writer)
 			root = strings.TrimSpace(probe.WorkspacePaths[0])
 		}
 	}
+	// Bước 3: Mở sổ cái của dự án gần nhất (nếu có) rồi chạy lõi quyết định + lớp dịch Harness.
 	effRoot, hasDB := workspace.ResolveNearestProjectRoot("", root)
 	var st *storage.Store
 	if hasDB {
@@ -425,7 +451,7 @@ func runHookBrief(root, fallbackEvent string, stdin io.Reader, stdout io.Writer)
 			defer st.Close()
 		}
 	}
-	return bridge.HandleAntigravityHookWithEvent(st, effRoot, fallbackEvent, bytes.NewReader(rawBuf), stdout)
+	return bridge.HandleHarnessHook(st, effRoot, fallbackEvent, harness, rawBuf, stdout)
 }
 
 // cmdIntake ghi nhận nguyên văn yêu cầu của người dùng (R1..Rn, R_sec, R_law), bật/tắt --express hoặc quản lý <= 20 luật dự án.
