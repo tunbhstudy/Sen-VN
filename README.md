@@ -13,7 +13,7 @@
 
 ### 📑 ĐIỀU HƯỚNG / NAVIGATION TABS
 
-| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.0**](docs/releases/v1.8.0.md) |
+| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -96,6 +96,7 @@ Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.m
 - **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` tách mục tiêu thành checklist và giao lần lượt cho Claude Code / Codex chạy headless; mục chỉ tính là xong khi sổ cái Sen có task VERIFIED. Hạn dừng `--until` 07:00, theo dõi `sen mission status`, dừng `sen mission stop`, báo cáo `sen mission report`.
 - **Verification Timeout Option:** `sen status --set-timeout <giây>` (30–7200) đổi thời gian chờ của `sen verify`/`sen done` và tự ký lại cấu hình; là lệnh quản trị nên cần người xác nhận.
 - **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, 7 vòng gia cố bảo mật độc lập — xem [Release Notes v1.8.0](docs/releases/v1.8.0.md) và [CHANGELOG.md](CHANGELOG.md).
+- **Human Confirmation Code (v1.8.1):** lệnh chỉ dành cho người (`--decide`, `--autonomy`, `sen mission start`, `--rekey-hmac`) yêu cầu gõ lại mã 6 ký tự hiện trên console hiển thị; agent tự mở console ẩn không duyệt được — xem [Release Notes v1.8.1](docs/releases/v1.8.1.md).
 
 ---
 

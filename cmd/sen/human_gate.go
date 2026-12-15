@@ -28,7 +28,7 @@ func insideMission() bool {
 	return strings.TrimSpace(os.Getenv("SEN_MISSION")) != ""
 }
 
-// enforceHumanGate chặn lệnh cần người dùng thật trước khi định tuyến: lệnh chỉ-dành-cho-người cần terminal và không ở trong mission; lệnh quản trị khi tự hành đang bật cũng cần terminal.
+// enforceHumanGate chặn lệnh cần người dùng thật trước khi định tuyến: lệnh chỉ-dành-cho-người, ký lại HMAC và lệnh quản trị khi tự hành bật đều cần terminal ngoài mission VÀ vượt qua thử thách gõ lại mã ngẫu nhiên trên console hiển thị (console ẩn do agent tự mở không qua được).
 func enforceHumanGate(root, cmd string, rest []string) error {
 	if cmd == "brief" {
 		return nil
@@ -45,19 +45,42 @@ func enforceHumanGate(root, cmd string, rest []string) error {
 			return nil
 		}
 		if !interactive {
-			return fmt.Errorf("refused: this command must be typed by the human in an interactive terminal (not by an AI agent, script, or mission; on Git Bash/mintty use `winpty sen ...` or a real console such as Windows Terminal/PowerShell). %s", reason)
+			return fmt.Errorf("refused: this command must be typed by the human in an interactive terminal (not by an AI agent, script, or mission). %s", reason)
 		}
-		return nil
+		return confirmHuman(reason)
+	}
+	// Ký lại HMAC (kể cả cấu hình kiểu cũ thiếu config.hmac) luôn cần người ở terminal: agent không được tự hợp thức hóa một config đã sửa.
+	if requestsRekey(cmd, rest) {
+		if !interactive {
+			return fmt.Errorf("refused: `sen status --rekey-hmac` re-signs the project config and must be typed by the human in an interactive terminal. %s", reason)
+		}
+		return confirmHuman(reason)
 	}
 	// Lệnh quản trị khác: khi tự hành bật không có người duyệt từng lệnh, nên agent không được tự chạy.
-	if !interactive && bridge.AutonomyEnabled(root) {
-		return fmt.Errorf("refused while unattended autonomy is on: run this governance command yourself in a terminal. %s", reason)
+	if bridge.AutonomyEnabled(root) {
+		if !interactive {
+			return fmt.Errorf("refused while unattended autonomy is on: run this governance command yourself in a terminal. %s", reason)
+		}
+		return confirmHuman(reason)
 	}
 	// Fail-closed: cấu hình ký bị sửa hoặc khóa OS bị xóa thì không biết tự hành đang bật hay tắt, nên xử lý như đang bật.
-	if !interactive && bridge.AutonomyStateUnverifiable(root) {
-		return fmt.Errorf("refused: the signed Sen config or project key cannot be verified, so unattended autonomy cannot be ruled out; run this governance command yourself in a terminal. %s", reason)
+	if bridge.AutonomyStateUnverifiable(root) {
+		if !interactive {
+			return fmt.Errorf("refused: the signed Sen config or project key cannot be verified, so unattended autonomy cannot be ruled out; run this governance command yourself in a terminal. %s", reason)
+		}
+		return confirmHuman(reason)
 	}
 	return nil
+}
+
+// requestsRekey báo argv có cờ --rekey-hmac ở bất kỳ dạng viết nào (dựa trên bộ quét cổng, nên giá trị của cờ văn bản tự do không bị tính).
+func requestsRekey(cmd string, rest []string) bool {
+	for _, r := range bridge.SenArgsGateReasons(append([]string{cmd}, rest...)) {
+		if strings.Contains(r, "`--rekey-hmac`") {
+			return true
+		}
+	}
+	return false
 }
 
 // runnerNoncePath trả về đường dẫn tệp mã một lần của runner nền cho mission.

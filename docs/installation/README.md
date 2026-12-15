@@ -2,7 +2,7 @@
 
 <div align="center">
 
-| 🇻🇳 [**README (Tiếng Việt)**](../../README.md) | 🚀 [**Cài Đặt (Setup)**](README.md) | 🇬🇧 [**English Documentation**](../../README.en.md) | 📋 [**Release Notes v1.8.0**](../releases/v1.8.0.md) |
+| 🇻🇳 [**README (Tiếng Việt)**](../../README.md) | 🚀 [**Cài Đặt (Setup)**](README.md) | 🇬🇧 [**English Documentation**](../../README.en.md) | 📋 [**Release Notes v1.8.1**](../releases/v1.8.1.md) |
 |:---:|:---:|:---:|:---:|
 
 </div>

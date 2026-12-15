@@ -101,8 +101,10 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 			best, bestRank = reason, r
 		}
 	}
+	// Lệnh mở sen trong console mới/ẩn/giả (Start-Process -WindowStyle Hidden, start, conhost, winpty, CREATE_NEW_CONSOLE) là đường vòng qua cổng console nên chỉ người được chạy.
+	consider(consoleLaunchGateReason(cmdLine))
 	for _, seg := range splitShellCommandSegments(cmdLine) {
-		tokens := tokenizeShellSegment(seg)
+		tokens := expandArgumentArrays(tokenizeShellSegment(seg))
 		for i, tok := range tokens {
 			if strings.ContainsAny(tok, " \t\r\n;|&") {
 				if hit, reason := commandRequiresHumanGovernanceConfirmationDepth(tok, depth+1); hit {
@@ -118,6 +120,78 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 		}
 	}
 	return best != "", best
+}
+
+// consoleLaunchReason là lý do cổng chỉ-dành-cho-người khi agent mở sen trong console riêng (chứa "Autonomy Gate" nên được xếp hạng cao nhất).
+const consoleLaunchReason = "Sen Autonomy Gate: Human confirmation required — AI agent cannot launch `sen` in a new, hidden, or pseudo console (Start-Process, start, conhost, winpty, CREATE_NEW_CONSOLE)."
+
+// consoleLauncherBinaries là các lệnh mở tiến trình trong console/cửa sổ mới hoặc console giả.
+var consoleLauncherBinaries = map[string]bool{
+	"start-process": true, "saps": true, "start": true, "conhost": true, "winpty": true, "wt": true, "mintty": true, "openconsole": true,
+}
+
+// reConsoleSpawnMarker nhận diện API tạo console mới/ẩn/giả khi gọi qua mã nội tuyến (Python, Node, .NET, PowerShell).
+var reConsoleSpawnMarker = regexp.MustCompile(`(?i)create_new_console|creationflags|detached_process|createpseudoconsole|pywinpty|winpty|node-pty|conpty|windowstyle|createnowindow|shellexecute|startupinfo`)
+
+// consoleLaunchGateReason trả về lý do cổng nếu dòng lệnh vừa mở console riêng vừa gọi sen (kể cả sen nằm trong mảng đối số hoặc mã nội tuyến).
+func consoleLaunchGateReason(cmdLine string) string {
+	unescaped := shellEscapeStripper.Replace(cmdLine)
+	sawSen := false
+	// Bước 1: Trong từng đoạn lệnh, một lệnh mở console (Start-Process, start, conhost, winpty...) đứng trước lời gọi sen là đủ để cần người.
+	for _, seg := range splitShellCommandSegments(unescaped) {
+		tokens := expandArgumentArrays(tokenizeShellSegment(seg))
+		launcherAt := -1
+		for i, tok := range tokens {
+			if launcherAt < 0 && consoleLauncherBinaries[normalizeBinaryBaseName(tok)] {
+				launcherAt = i
+			}
+			goRunSen := i > 0 && normalizeShellToken(tokens[i-1]) == "run" && isCmdSenPackageToken(tok)
+			if isSenBinaryToken(tok) || goRunSen || senInsideToken(tok) {
+				sawSen = true
+				if launcherAt >= 0 && launcherAt < i {
+					return consoleLaunchReason
+				}
+			}
+		}
+	}
+	// Bước 2: Mã nội tuyến (Python/Node/.NET) gọi sen kèm API tạo console mới/ẩn/giả ở bất kỳ đâu trong dòng lệnh.
+	if sawSen && reConsoleSpawnMarker.MatchString(unescaped) {
+		return consoleLaunchReason
+	}
+	return ""
+}
+
+// senInsideToken báo một token có khoảng trắng (chuỗi lệnh bọc trong -ArgumentList "..." hay -c "...") có chứa tên tệp thực thi sen.
+func senInsideToken(tok string) bool {
+	if !strings.ContainsAny(tok, " \t") {
+		return false
+	}
+	subs := expandArgumentArrays(tokenizeShellSegment(tok))
+	for j, sub := range subs {
+		if isSenBinaryToken(sub) || (j > 0 && normalizeShellToken(subs[j-1]) == "run" && isCmdSenPackageToken(sub)) {
+			return true
+		}
+	}
+	return false
+}
+
+// expandArgumentArrays tách token không có khoảng trắng theo dấu phẩy và ngoặc (mảng đối số PowerShell `a,b`, danh sách Python `['sen','x']`) để mỗi phần tử được quét như một đối số.
+func expandArgumentArrays(tokens []string) []string {
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		// Token có khoảng trắng là chuỗi lệnh bọc (được quét đệ quy riêng), token không có dấu phân cách mảng thì giữ nguyên.
+		if strings.ContainsAny(tok, " \t") || !strings.ContainsAny(tok, ",[](){}") {
+			out = append(out, tok)
+			continue
+		}
+		// Tách phần tử mảng và bỏ dấu nháy còn sót quanh từng phần tử.
+		for _, part := range strings.FieldsFunc(tok, func(r rune) bool { return strings.ContainsRune(",[](){}", r) }) {
+			if p := strings.Trim(part, `"'`); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }
 
 // SenArgsGateReason trả về lý do cổng quản trị NẶNG NHẤT cho danh sách đối số đứng sau tên lệnh sen (argv thật hoặc token đã tách), rỗng nếu không cần người duyệt; dùng chung cho hook và cưỡng chế trong tiến trình. Cờ "thường" đặt trước không thể che cờ chỉ-dành-cho-người hay cờ quản trị phía sau.

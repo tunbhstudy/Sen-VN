@@ -68,7 +68,8 @@ func TestGovernanceGateFailsClosedOnTamperedConfig(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--set-timeout", "600"}, {"--rekey-hmac"}, {"--approve"}} {
 		err := enforceHumanGate(dir, "status", args)
-		if err == nil || !strings.Contains(err.Error(), "cannot be verified") {
+		// --rekey-hmac bị cổng terminal chặn trước; các cờ quản trị khác bị chặn bởi cổng fail-closed.
+		if err == nil || !(strings.Contains(err.Error(), "cannot be verified") || strings.Contains(err.Error(), "interactive terminal")) {
 			t.Fatalf("expected fail-closed refusal for status %v on tampered config, got %v", args, err)
 		}
 	}
@@ -83,15 +84,20 @@ func TestGovernanceGateFailsClosedOnTamperedConfig(t *testing.T) {
 	}
 }
 
-// TestGovernanceGateLegacyConfigNeedsKey xác minh cấu hình kiểu cũ thiếu config.hmac vẫn được --rekey-hmac khi khóa OS còn, nhưng bị từ chối khi khóa OS đã bị xóa.
+// TestGovernanceGateLegacyConfigNeedsKey xác minh cấu hình kiểu cũ thiếu config.hmac chỉ được --rekey-hmac từ terminal của người dùng (agent bị từ chối), và bị từ chối khi khóa OS đã bị xóa.
 func TestGovernanceGateLegacyConfigNeedsKey(t *testing.T) {
 	dir := initFollowupProject(t)
 	if err := os.Remove(filepath.Join(dir, ".sen", "config.hmac")); err != nil {
 		t.Fatal(err)
 	}
-	if err := enforceHumanGate(dir, "status", []string{"--rekey-hmac"}); err != nil {
-		t.Fatalf("legacy config with intact key should allow --rekey-hmac, got %v", err)
+	if err := enforceHumanGate(dir, "status", []string{"--rekey-hmac"}); err == nil {
+		t.Fatalf("legacy rekey without a terminal must be refused (agent could re-sign a forged config)")
 	}
+	stdinIsTerminal = func() bool { return true }
+	if err := enforceHumanGate(dir, "status", []string{"--rekey-hmac"}); err != nil {
+		t.Fatalf("legacy config with intact key should allow --rekey-hmac from a human terminal, got %v", err)
+	}
+	stdinIsTerminal = func() bool { return false }
 	keyPath, err := workspace.ProjectHMACKeyPath(dir)
 	if err != nil {
 		t.Fatal(err)

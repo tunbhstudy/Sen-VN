@@ -13,7 +13,7 @@
 
 ### 📑 NAVIGATION TABS
 
-| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.0**](docs/releases/v1.8.0.md) |
+| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -93,6 +93,7 @@ For complete options and detailed environment setup, visit [**Setup Hub (docs/in
 - **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` splits a goal into a checklist and drives headless Claude Code / Codex item by item; an item is done only when the Sen ledger shows a VERIFIED task. Deadline `--until` 07:00, track `sen mission status`, stop `sen mission stop`, report `sen mission report`.
 - **Verification Timeout Option:** `sen status --set-timeout <seconds>` (30–7200) changes the `sen verify`/`sen done` timeout and re-signs the config; it is a governance command, so a human must confirm it.
 - **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, seven independent security-hardening rounds — see [Release Notes v1.8.0](docs/releases/v1.8.0.md) (Vietnamese) and [CHANGELOG.md](CHANGELOG.md).
+- **Human Confirmation Code (v1.8.1):** human-only commands (`--decide`, `--autonomy`, `sen mission start`, `--rekey-hmac`) ask you to type back a 6-character code shown on a visible console; an agent launching sen in a hidden console cannot approve — see [Release Notes v1.8.1](docs/releases/v1.8.1.md) (Vietnamese).
 
 ---
 

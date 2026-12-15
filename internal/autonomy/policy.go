@@ -134,8 +134,11 @@ var (
 	reGovernance = regexp.MustCompile(`(?i)(^|[\s"'])--?(approve|approve-auto-push-main|allow-main|rekey-hmac|set-timeout|skip-seo|skip-comments|skip-security|skip-hygiene|sync-baseline|express)(=\S*)?([\s"']|$)|` +
 		`\bsdlc\s+(approve|exception|impact)\b|human_approval|--seo[=\s]+off\b|--comments[=\s]+off\b|--mode[=\s]+personal\b`)
 	// reHumanControl gồm lệnh duyệt quyết định/bật tự hành và việc khởi chạy mission (chặn agent tự sinh mission lồng nhau).
-	reHumanControl  = regexp.MustCompile(`(?i)(^|[\s"'])--?(decide|autonomy)(=\S*)?([\s"']|$)|\bmission\s+(start|run)\b`)
-	reSenInvocation = regexp.MustCompile(`(?i)(^|[\s/\\&;|("'])sen(\.exe|\.cmd|\.bat|\.ps1)?(\s|$)|go\s+run\s+\S*cmd[/\\]sen`)
+	// Ranh giới gồm cả dấu phẩy/ngoặc để bắt mảng đối số PowerShell (`status,--decide`) và danh sách Python (`['sen','--decide']`).
+	reHumanControl  = regexp.MustCompile(`(?i)(^|[\s"',\[(])--?(decide|autonomy)(=[^\s,\])]*)?([\s"',\])]|$)|\bmission\s+(start|run)\b`)
+	reSenInvocation = regexp.MustCompile(`(?i)(^|[\s/\\&;|("',\[])sen(\.exe|\.cmd|\.bat|\.ps1)?([\s"',\])]|$)|go\s+run\s+\S*cmd[/\\]sen`)
+	// reConsoleLaunch nhận diện việc mở tiến trình trong console mới/ẩn/giả: đi kèm lời gọi sen thì là đường vòng qua cổng console nên chỉ người được chạy.
+	reConsoleLaunch = regexp.MustCompile(`(?i)start-process|\bsaps\b|\bconhost(\.exe)?\b|\bwinpty(\.exe)?\b|\bopenconsole(\.exe)?\b|create_new_console|creationflags|detached_process|createpseudoconsole|node-pty|\bstart\s+(""\s+|/\w+\s+)*\S*\bsen\b`)
 )
 
 // ClassifyCommand phân loại một dòng lệnh shell (kể cả lệnh bọc powershell -c / sh -c vì so khớp trên toàn chuỗi).
@@ -147,7 +150,7 @@ func ClassifyCommand(cmdLine string) string {
 	// Bước 1: Lệnh Sen điều khiển/tự phê duyệt — phân biệt lệnh dành riêng cho người với tự phê duyệt quản trị (so khớp cả bản đã gỡ nháy/backtick/caret).
 	if reSenInvocation.MatchString(cmd) || reSenInvocation.MatchString(unescapeShell(cmd)) {
 		cmd = unescapeShell(cmd)
-		if reHumanControl.MatchString(cmd) {
+		if reHumanControl.MatchString(cmd) || reConsoleLaunch.MatchString(cmd) {
 			return CatHumanControl
 		}
 		if reGovernance.MatchString(cmd) {

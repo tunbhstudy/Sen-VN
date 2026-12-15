@@ -42,11 +42,11 @@ func TestHumanGateArgvGovernanceUnderAutonomy(t *testing.T) {
 	}
 }
 
-// TestHumanGateRefusalMentionsRealConsole kiểm tra thông báo từ chối hướng dẫn dùng console thật (Git Bash/mintty không phải terminal).
+// TestHumanGateRefusalMentionsRealConsole kiểm tra thông báo từ chối yêu cầu người tự gõ ở terminal tương tác (không gợi ý công cụ mở console mà agent có thể lạm dụng).
 func TestHumanGateRefusalMentionsRealConsole(t *testing.T) {
 	withTerminal(t, false)
 	err := enforceHumanGate(t.TempDir(), "status", []string{"--decide", "all=approve"})
-	if err == nil || !strings.Contains(err.Error(), "winpty") {
-		t.Fatalf("refusal must explain how to use a real console, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "interactive terminal") || strings.Contains(err.Error(), "winpty") {
+		t.Fatalf("refusal must ask for an interactive terminal without suggesting winpty, got %v", err)
 	}
 }

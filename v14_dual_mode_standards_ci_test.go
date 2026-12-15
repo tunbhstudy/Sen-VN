@@ -156,15 +156,19 @@ func TestV14_TrustOnceMainPushAndRekeyHMACCLI(t *testing.T) {
 		t.Fatalf("expected Trust-Once auto-push output, got:\n%s", pushOut)
 	}
 
-	// 3. Mô phỏng mất .sen/config.hmac (legacy v1.2) -> `sen status --rekey-hmac` phục hồi sạch.
+	// 3. Mô phỏng mất .sen/config.hmac (legacy v1.2) -> `sen status` bị chặn; `--rekey-hmac` từ tiến trình không có terminal (agent/script) cũng bị từ chối.
+	// Luồng ký lại thành công từ terminal người dùng được kiểm trong cmd/sen (TestInitV14FlagsAndRekeyHMACCLI) và internal/workspace (RekeyLegacyHMAC).
 	if err := os.Remove(filepath.Join(localDir, ".sen", "config.hmac")); err != nil {
 		t.Fatal(err)
 	}
 	if out, code := runSen(t, localDir, "", nil, "status"); code == 0 {
 		t.Fatalf("expected missing config.hmac rejected, got:\n%s", out)
 	}
-	rekeyOut := mustSenOK(t, localDir, "status", "--rekey-hmac")
-	if !strings.Contains(rekeyOut, "Re-signed .sen/config.hmac") {
-		t.Fatalf("expected rekey confirmation, got:\n%s", rekeyOut)
+	rekeyOut, rekeyCode := runSen(t, localDir, "", nil, "status", "--rekey-hmac")
+	if rekeyCode == 0 || !strings.Contains(rekeyOut, "interactive terminal") {
+		t.Fatalf("expected non-interactive rekey to be refused, got code=%d:\n%s", rekeyCode, rekeyOut)
+	}
+	if _, err := os.Stat(filepath.Join(localDir, ".sen", "config.hmac")); err == nil {
+		t.Fatalf("refused rekey must not re-create config.hmac")
 	}
 }

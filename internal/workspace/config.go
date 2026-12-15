@@ -132,11 +132,24 @@ func ProjectHMACKeyPath(root string) (string, error) {
 
 // TrustedUserConfigDir trả về thư mục cấu hình người dùng phân giải qua API hồ sơ của hệ điều hành (không đọc APPDATA/XDG_CONFIG_HOME do tiến trình con tự đặt); lỗi nếu không xác định được.
 func TrustedUserConfigDir() (string, error) {
+	if trustedConfigDirOverride != "" {
+		return trustedConfigDirOverride, nil
+	}
 	dir, err := osTrustedConfigDir()
 	if err != nil || strings.TrimSpace(dir) == "" {
 		return "", fmt.Errorf("cannot resolve the user config directory from the OS profile (refusing in-workspace key fallback): %v", err)
 	}
 	return dir, nil
+}
+
+// trustedConfigDirOverride chỉ được đặt từ bên trong tiến trình (test qua SetTrustedConfigDirForTesting, hoặc bản build -tags=sentest); bản phát hành không đọc biến môi trường nào để đổi thư mục khóa.
+var trustedConfigDirOverride string
+
+// SetTrustedConfigDirForTesting trỏ thư mục khóa/bản sao vào thư mục tạm của bộ test (không ghi rác vào thư mục khóa thật) và trả về hàm khôi phục.
+func SetTrustedConfigDirForTesting(dir string) (restore func()) {
+	prev := trustedConfigDirOverride
+	trustedConfigDirOverride = dir
+	return func() { trustedConfigDirOverride = prev }
 }
 
 // TrustedUserHomeDir trả về thư mục home phân giải qua API hồ sơ của hệ điều hành (không đọc USERPROFILE/HOME do tiến trình con tự đặt).

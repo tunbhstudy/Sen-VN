@@ -1,4 +1,4 @@
-# Claude Code, Codex, chế độ tự hành & `sen mission` (v1.8.0)
+# Claude Code, Codex, chế độ tự hành & `sen mission` (v1.8.1)
 
 Tài liệu này dành cho người dùng Sen-VN muốn:
 
@@ -112,7 +112,7 @@ Rồi chạy `sen mission start --agents mycli,claude ...`.
 ## 4. Lưu ý bảo mật
 
 - **Lệnh chỉ dành cho người** — `sen status --decide`, `sen status --autonomy`, `sen mission start|run` — được chính `sen` từ chối nếu không chạy từ **terminal tương tác** hoặc nếu đang ở trong một mission. Bạn phải tự gõ trong terminal; agent không thể chạy thay, kể cả khi đã được bạn bấm "cho phép" trong IDE.
-  - Git Bash/mintty trên Windows không được coi là terminal (stdin là pipe): hãy dùng `winpty sen ...`, Windows Terminal hoặc PowerShell. Vì lý do này, `sen mission start` cũng không chạy được từ Task Scheduler hay CI. Hãy tự khởi động mission trong terminal với `--detach`.
+  - Git Bash/mintty trên Windows không được coi là terminal (stdin là pipe): hãy gõ lệnh trong Windows Terminal, PowerShell, cmd hoặc terminal tích hợp của IDE. Vì lý do này, `sen mission start` cũng không chạy được từ Task Scheduler hay CI. Hãy tự khởi động mission trong terminal với `--detach`.
 - `.sen/decisions.json` được **ký HMAC** bằng khóa dự án lưu ngoài workspace (cùng khóa với `.sen/config.hmac`). Nếu tệp bị sửa tay hoặc mất chữ ký, mọi quyết định đã duyệt bị hạ về PENDING, và `sen status --decisions` hiện cảnh báo để bạn duyệt lại.
 - Khi tự hành đang bật, các cờ quản trị (`--approve`, `--skip-*`, `--sync-baseline`, `--allow-main`…) cũng phải do bạn tự gõ trong terminal. Quyết định loại này trong hàng đợi chỉ là lời nhắc: hãy tự chạy lệnh đó.
 - `sen verify`, `sen done` và mỗi lượt mission đều kiểm tra hook Sen còn nguyên trong `.claude/settings.json`, `.codex/hooks.json` (và `.agents/hooks.json` nếu đã nối), đồng thời kiểm tra cấu hình Claude không đặt `disableAllHooks` hay biến `SEN_*`. Nếu bị gỡ, mọi thứ dừng lại cho tới khi bạn chạy lại `sen init`. Chi tiết kiểm tra:
@@ -139,6 +139,9 @@ Rồi chạy `sen mission start --agents mycli,claude ...`.
   - Nếu `.sen/config.json` đã ký nhưng không xác minh được (bị sửa tay, hoặc khóa OS đã mất), Sen không còn coi là "tự hành tắt". Mọi lệnh quản trị chạy không có terminal (của agent, script, mission) đều bị từ chối, như khi đang tự hành. Bạn vẫn chạy được các lệnh này từ terminal thật.
   - Đổi thời gian chờ của `sen verify`/`sen done` bằng `sen status --set-timeout <giây>` (30–7200), không sửa tay `.sen/config.json`. Đây là lệnh quản trị: agent phải xin xác nhận, và khi đang tự hành thì chỉ bạn chạy được.
   - Lệnh `sen status --rekey-hmac` chỉ dành cho cấu hình kiểu cũ thiếu `.sen/config.hmac`. Nó từ chối ký lại một `config.json` bị sửa tay.
+  - Từ v1.8.1, `sen status --rekey-hmac` luôn phải do bạn gõ trong terminal thật (ngoài mission), kể cả khi tự hành đang tắt. Agent hay script không còn tự ký lại được cấu hình kiểu cũ.
+  - Từ v1.8.1, "terminal thật" nghĩa là console thật (Windows Terminal, PowerShell, cmd, terminal tích hợp của IDE). Chuyển hướng stdin từ `NUL` hay `/dev/null`, từ tệp hoặc từ pipe đều không được tính. `winpty` không còn được chấp nhận vì nó chạy sen trong một console ẩn.
+  - Từ v1.8.1, mỗi lệnh chỉ dành cho người (`--decide`, `--autonomy`, `mission start|run`), `--rekey-hmac` và lệnh quản trị khi đang tự hành sẽ in ra một **mã xác nhận ngẫu nhiên 6 ký tự**. Bạn gõ lại mã đó rồi nhấn Enter trong vòng 120 giây. Mã được in thẳng ra console, không ra stdout. Nếu cửa sổ console cổ điển bị ẩn, bị thu nhỏ hoặc không ở foreground, lệnh bị từ chối trước khi mã hiện ra. Nhờ vậy agent tự mở `sen` trong console ẩn (ví dụ `Start-Process -WindowStyle Hidden`) không tự duyệt được. Hook của Sen cũng coi việc mở `sen` qua `Start-Process`, `start`, `conhost`, `winpty` là lệnh chỉ dành cho người.
 - Khuyến nghị: cài `sen` vào Program Files. Bản cài mặc định nằm trong `%LOCALAPPDATA%`, thư mục mà tài khoản của bạn (và agent) ghi được, nên agent có thể thay chính `sen.exe` mà Sen không tự phát hiện được.
 - Giới hạn còn lại (rà soát vòng 5–7 xếp mức Medium/Low; chấp nhận theo thiết kế):
   - Bản `sen` trần được tra theo PATH. Nếu một thư mục người dùng ghi được nằm trên PATH, agent có thể đặt bản giả ở đó. Nên cài sen vào Program Files hoặc giữ PATH sạch.
@@ -147,11 +150,10 @@ Rồi chạy `sen mission start --agents mycli,claude ...`.
   - Chưa xác nhận Codex có cần bật cờ tính năng hook trong `config.toml` hay không. Nếu Codex không chạy hook, hãy kiểm tra cấu hình Codex của bạn.
   - Khôi phục một bản `decisions.json` cũ hơn (đã ký) có thể đưa lại các phê duyệt cũ. Mức rủi ro thấp: đó vẫn là phê duyệt do chính bạn đưa ra.
   - `--test-name-pattern` vẫn được phép nên có thể lọc bớt test. `sen verify` chứng minh "các test này đã chạy", không chứng minh yêu cầu đã đúng.
-  - Một agent có terminal giả lập (PTY) vẫn có thể giả làm terminal tương tác.
+  - Một agent tự tạo terminal giả (PTY/ConPTY) mà nó đọc và ghi được, hoặc bơm phím vào console (WriteConsoleInput), vẫn có thể đọc mã xác nhận và gõ lại. Với ConPTY (Windows Terminal, terminal IDE), Sen không đo được trạng thái hiển thị của cửa sổ. Mã xác nhận nâng rào chắn chứ không phải ranh giới tuyệt đối.
   - Agent chạy cùng tài khoản hệ điều hành về lý thuyết đọc được khóa HMAC. Hook chặn lệnh shell trỏ vào thư mục `sen-vn/keys`, nhưng đó là bộ lọc theo mẫu, không phải ranh giới tuyệt đối.
   - Các bộ chặn lệnh trong hook dựa trên mẫu (regex) nên có thể bị lách bằng cách gián tiếp tinh vi. Lớp bảo vệ cuối là kiểm tra trong chính tiến trình `sen` và kiểm tra hook khi verify/done.
   - Approve một quyết định là duyệt mọi thao tác cùng loại lên đúng đích đó, nên hãy đọc kỹ đích trước khi duyệt.
-  - Cấu hình kiểu cũ (thiếu hẳn `.sen/config.hmac`) vẫn được `sen status --rekey-hmac` chạy không cần terminal khi khóa OS còn, để nâng cấp từ v1.2. Nếu tự hành chưa từng bật, agent về lý thuyết có thể sửa config, xóa `config.hmac` rồi rekey để ký lại bản sửa.
   - Bản cài mặc định `%LOCALAPPDATA%\Programs\sen\bin\sen.exe` nằm trong thư mục tài khoản của bạn ghi được, nên agent cùng tài khoản có thể thay chính tệp thực thi.
   - Thư mục cấu hình IDE/harness (`.vscode`, `.idea`, `.claude`, `.codex`, `.cursor`, `.windsurf`) không nằm trong bộ quét phạm vi để tránh báo nhầm. Sen vẫn kiểm tệp hook của Claude/Codex, nhưng không kiểm các tệp có thể tự chạy như `.vscode/tasks.json` hay `.claude/agents`, `.claude/skills`. Hãy xem lại các thư mục này trước khi mở dự án sau một phiên chạy không người trực.
   - Để chạy không người trực an toàn nhất, hãy dùng tài khoản OS hoặc container riêng cho agent.

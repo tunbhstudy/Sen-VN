@@ -80,11 +80,31 @@ sen status --set-timeout 1200
 
 ---
 
-## 6. Lỗi: `'...' is not recognized as an internal or external command` khi đối số chứa `|`
+## 6. Thư mục `%APPDATA%\sen-vn\keys` có rất nhiều tệp
+
+### Nguyên nhân:
+Mỗi dự án Sen có một tệp khóa `<mã>.key`, đi kèm các bản sao `.harness.json`, `.autonomy`, `.harness_tamper.log`. Trước v1.8.1, bộ test của chính Sen-VN tạo khóa cho từng dự án tạm và không dọn.
+
+### Cách xử lý:
+Từ v1.8.1, bộ test dùng thư mục khóa tạm riêng. Đừng xóa hàng loạt các tệp cũ: tên tệp chỉ là mã băm của đường dẫn dự án, xóa nhầm khóa của dự án thật thì dự án đó sẽ báo lỗi chữ ký. Khi đó bạn phải tự chạy `sen status --rekey-hmac` (nếu cấu hình còn nguyên) hoặc `sen init` lại.
+
+---
+
+## 7. Lỗi: `'...' is not recognized as an internal or external command` khi đối số chứa `|`
 
 ### Nguyên nhân:
 Gọi `bin\sen.cmd` từ PowerShell với đối số như `-skip 'TestA|TestB'`: `cmd.exe` coi `|` là ống dẫn lệnh trước khi `sen` kịp chạy.
 
 ### Cách xử lý:
 Gọi thẳng `sen.exe` (hoặc `.\.cache\bin\sen.exe` trong repo), hoặc dùng `--%`. Xem mục 5 của [windows.md](windows.md).
+
+---
+
+## 8. Sen hỏi "Type the code ... and press Enter" hoặc báo `the console window is hidden`
+
+### Nguyên nhân:
+Từ v1.8.1, lệnh chỉ dành cho người (`sen status --decide`, `--autonomy`, `sen mission start|run`), `--rekey-hmac` và lệnh quản trị khi đang tự hành đều yêu cầu gõ lại một mã ngẫu nhiên. Mục đích là chứng minh có người thật trước console. Lệnh bị từ chối nếu chạy trong cửa sổ console bị ẩn, bị thu nhỏ hoặc không ở foreground, hoặc nếu chạy qua `winpty`.
+
+### Cách xử lý:
+Tự gõ lệnh trong Windows Terminal, PowerShell, cmd hoặc terminal tích hợp của IDE. Nếu bạn dùng Git Bash: cửa sổ mintty không được tính là terminal, còn `winpty` chạy sen trong console ẩn nên bị từ chối. Hãy mở Git Bash bên trong Windows Terminal, hoặc gõ các lệnh này trong PowerShell/cmd. Gõ lại đúng mã 6 ký tự (không phân biệt hoa thường) trong vòng 120 giây. Nếu một agent bảo bạn "đã chạy giúp" mà Sen hiện mã trong một cửa sổ lạ, đừng gõ mã đó.
 

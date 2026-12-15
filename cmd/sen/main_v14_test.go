@@ -36,6 +36,10 @@ func TestInitV14FlagsAndRekeyHMACCLI(t *testing.T) {
 	if code := RunInDir(dir, []string{"status"}, nil, &out, &errBuf); code == 0 {
 		t.Fatalf("expected plain status to reject missing config.hmac, got stdout=%s", out.String())
 	}
+	// --rekey-hmac chỉ chạy từ terminal tương tác của người dùng (agent/script bị từ chối) nên mô phỏng người gõ lệnh.
+	prevTerminal := stdinIsTerminal
+	stdinIsTerminal = func() bool { return true }
+	defer func() { stdinIsTerminal = prevTerminal }()
 	out.Reset()
 	errBuf.Reset()
 	if code := RunInDir(dir, []string{"status", "--rekey-hmac"}, nil, &out, &errBuf); code != 0 {

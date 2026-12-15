@@ -2,6 +2,16 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.8.1] - 2026-12-15
+
+### Fixed
+- Security: human-only commands now require a real console (console mode on Windows, terminal attributes on Unix). Before, stdin redirected from NUL or /dev/null counted as an interactive terminal, so an agent or script could pass the human gate.
+- The key re-signing option of sen status now always requires the human at an interactive terminal outside a mission, including legacy configs without a signature file, so an agent can no longer re-sign a forged config while autonomy is off.
+- Security: human-only commands, key re-signing and governance commands under autonomy now also ask the human to type back a random confirmation code shown on the console device (not stdout), within 120 seconds. A hidden or minimized classic console window is refused before the code is shown, so an agent can no longer approve decisions by launching sen in a hidden console window (for example Start-Process with a hidden window style).
+- Security: the agent hooks now treat launching sen through Start-Process, start, conhost, winpty or a new-console process flag as a human-only command, and scan PowerShell comma arrays and Python or Node argument lists for gated flags.
+- The refusal message for human-only commands no longer suggests winpty. On Windows, type these commands in Windows Terminal, PowerShell, cmd or the IDE terminal.
+- Test suites no longer write project keys, harness mirrors or tamper logs into the real user key folder: in-process tests use a temporary key directory, and only the test build of the sen binary honours a test key-directory variable (release builds ignore it).
+
 ## [1.8.0] - 2026-12-15
 
 Spec: [docs/specs/2026-12-14-sen-v1.8-autonomy-multi-harness.md](docs/specs/2026-12-14-sen-v1.8-autonomy-multi-harness.md). Release notes: [docs/releases/v1.8.0.md](docs/releases/v1.8.0.md).
