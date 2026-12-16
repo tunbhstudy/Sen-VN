@@ -191,16 +191,14 @@ func CheckHarnessWiring(root string) []string {
 			continue
 		}
 		if h == HarnessAgy {
-			if !strings.Contains(string(raw), senHookMarker) {
-				problems = append(problems, fmt.Sprintf("agy: Sen hooks removed from %s", filepath.ToSlash(rel)))
-			}
+			problems = append(problems, agyHookProblems(root, rel, raw)...)
 			continue
 		}
 		problems = append(problems, missingSenHookEvents(root, h, rel, raw)...)
 	}
 	// Bước 2: Tệp thực thi tên sen ở gốc dự án sẽ được Windows ưu tiên hơn PATH khi hook gọi `sen` trần -> coi là can thiệp.
 	if len(recorded) > 0 {
-		for _, name := range []string{"sen", "sen.exe", "sen.cmd", "sen.bat", "sen.com", "sen.ps1"} {
+		for _, name := range shadowingSenNames() {
 			path := filepath.Join(root, name)
 			if fi, err := os.Stat(path); err == nil && !fi.IsDir() && !sameAsRunningSen(path) {
 				problems = append(problems, fmt.Sprintf("project root contains %s, which would shadow the real sen binary in hook commands", name))
@@ -470,6 +468,63 @@ func groupMatchesSenTemplate(root string, g any, event, harness, wantMatcher str
 
 // senHookEntryValid kiểm tra một hook: type=command, không khóa lạ, timeout đủ dài, lệnh đúng mẫu và tệp thực thi là `sen` trần hoặc đường dẫn tuyệt đối NGOÀI dự án (không phải bản giả do agent đặt trong dự án).
 func senHookEntryValid(root string, hm map[string]any, event, harness string) bool {
+	return senHookCommandValid(root, hm, "brief", "--hook", event, "--harness", harness)
+}
+
+// agyRequiredHookEvents là 4 sự kiện vòng đời Antigravity mà khóa "sen-vn" trong .agents/hooks.json phải có.
+var agyRequiredHookEvents = []string{"SessionStart", "PreInvocation", "PreToolUse", "Stop"}
+
+// agyHookProblems kiểm tra khóa "sen-vn" trong .agents/hooks.json: đủ 4 sự kiện, PreToolUse có matcher "*", và MỌI lệnh
+// trong khóa đúng mẫu `<sen> brief --hook <sự kiện>` với tệp sen trần hoặc đường dẫn tin cậy. Antigravity chạy mọi lệnh
+// trong khóa, nên một lệnh lạ chen bên cạnh lệnh đúng cũng bị báo.
+func agyHookProblems(root, rel string, raw []byte) []string {
+	relSlash := filepath.ToSlash(rel)
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return []string{fmt.Sprintf("agy: %s is not valid JSON", relSlash)}
+	}
+	block, _ := doc["sen-vn"].(map[string]any)
+	if block == nil {
+		return []string{fmt.Sprintf("agy: Sen hooks removed from %s", relSlash)}
+	}
+	var out []string
+	for _, ev := range agyRequiredHookEvents {
+		groups, _ := block[ev].([]any)
+		found, foreign := false, false
+		for _, g := range groups {
+			gm, ok := g.(map[string]any)
+			if !ok {
+				foreign = true
+				continue
+			}
+			// PreToolUse lồng lệnh trong "hooks" kèm matcher; các sự kiện khác là lệnh trực tiếp.
+			entries := []any{gm}
+			if ev == "PreToolUse" {
+				if m, _ := gm["matcher"].(string); m != "*" {
+					foreign = true
+					continue
+				}
+				entries, _ = gm["hooks"].([]any)
+			}
+			for _, e := range entries {
+				hm, ok := e.(map[string]any)
+				if ok && senHookCommandValid(root, hm, "brief", "--hook", ev) {
+					found = true
+				} else {
+					foreign = true
+				}
+			}
+		}
+		if !found || foreign {
+			out = append(out, fmt.Sprintf("agy: Sen %s hook removed or altered in %s", ev, relSlash))
+		}
+	}
+	return out
+}
+
+// senHookCommandValid kiểm tra một hook: type=command, không khóa lạ, timeout đủ dài, và lệnh là `<sen> <args...>` đúng từng
+// tham số với tệp thực thi là `sen` trần hoặc đường dẫn tin cậy NGOÀI dự án (không phải bản giả do agent đặt trong dự án).
+func senHookCommandValid(root string, hm map[string]any, args ...string) bool {
 	for k := range hm {
 		if !senHookAllowedKeys[k] {
 			return false
@@ -486,10 +541,15 @@ func senHookEntryValid(root string, hm map[string]any, event, harness string) bo
 	}
 	cmd, _ := hm["command"].(string)
 	parts := splitHookCommand(cmd)
-	if len(parts) != 6 || !isSenBinaryToken(parts[0]) || !senBinaryLocationTrusted(root, parts[0]) {
+	if len(parts) != len(args)+1 || !isSenBinaryToken(parts[0]) || !senBinaryLocationTrusted(root, parts[0]) {
 		return false
 	}
-	return parts[1] == "brief" && parts[2] == "--hook" && parts[3] == event && parts[4] == "--harness" && parts[5] == harness
+	for i, a := range args {
+		if parts[i+1] != a {
+			return false
+		}
+	}
+	return true
 }
 
 // senBinaryLocationTrusted chấp nhận tên `sen` trần (tra PATH), đúng tệp `sen` đang chạy, hoặc đường dẫn tuyệt đối trong thư mục cài đặt cần quyền quản trị (Program Files, /usr/bin): agent không đặt được bản giả ở đó.
@@ -505,12 +565,43 @@ func senBinaryLocationTrusted(root, bin string) bool {
 	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Clean(exe), clean) {
 		return true
 	}
+	// Hook do `sen init` ghi trên Windows trỏ tới tệp sen đang chạy, có thể ở dạng tên ngắn 8.3 hoặc đã giải symlink.
+	// Chỉ chấp nhận khớp đúng từng ký tự (không phân biệt hoa thường) với các dạng đó, không so theo danh tính tệp và
+	// không tin PATH: agent đặt được PATH, junction hay hardlink trỏ tới sen thật rồi đổi đích sau khi kiểm tra.
+	if !pathWithin(root, clean) {
+		for _, tok := range runningSenHookTokens() {
+			if strings.EqualFold(tok, clean) {
+				return true
+			}
+		}
+	}
 	for _, dir := range protectedInstallDirs() {
 		if rel, err := filepath.Rel(filepath.Clean(dir), clean); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
 			return true
 		}
 	}
 	return false
+}
+
+// defaultPathExt là giá trị PATHEXT mặc định của Windows: cmd.exe chạy được mọi đuôi trong danh sách này khi gõ tên trần.
+const defaultPathExt = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
+
+// shadowingSenNames liệt kê tên tệp ở gốc dự án có thể chạy thay `sen` trần: sen, sen.ps1 và sen + mọi đuôi trong
+// PATHEXT (mặc định lẫn giá trị hiện tại), để agent không né được bằng đuôi ít gặp như .vbs/.js.
+func shadowingSenNames() []string {
+	names := []string{"sen", "sen.ps1"}
+	seen := map[string]bool{"sen": true, "sen.ps1": true}
+	for _, ext := range strings.Split(defaultPathExt+";"+os.Getenv("PATHEXT"), ";") {
+		ext = strings.ToLower(strings.TrimSpace(ext))
+		if !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `/\`) {
+			continue
+		}
+		if n := "sen" + ext; !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 // protectedInstallDirs là danh sách thư mục cài đặt cần quyền quản trị (biến gói để kiểm thử thay thế).

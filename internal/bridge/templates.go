@@ -6,8 +6,143 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
+
+// hookUsesAbsoluteSen bật việc ghi đường dẫn tuyệt đối của sen vào hook dự án. Chỉ bật trên Windows, vì cmd.exe
+// và CreateProcess tìm thư mục hiện tại trước PATH: một sen.exe/sen.cmd lạ ở gốc repo sẽ chạy thay cho `sen` trần.
+// Biến gói để kiểm thử bật/tắt trên mọi hệ điều hành.
+var hookUsesAbsoluteSen = runtime.GOOS == "windows"
+
+// runningSen trả về đường dẫn tệp sen đang chạy (tệp do chính người dùng gọi `sen init`). Không dùng PATH: PATH lúc
+// chạy do agent đặt được, nên không phải nguồn tin cậy. Biến gói để kiểm thử thay thế.
+var runningSen = os.Executable
+
+// hookShellMeta là các ký tự mà cmd.exe, PowerShell hoặc bash diễn giải đặc biệt; đường dẫn chứa chúng không được ghi vào hook.
+const hookShellMeta = "&^%$`()!;|<>'\"*?[]{},="
+
+// hookTempDirs trả về các thư mục tạm của hệ thống: sen chạy từ đó (go run, bản build thử) sẽ sớm bị xóa và nằm ở nơi agent
+// ghi được, nên không được ghi vào hook. Biến gói để kiểm thử thay thế.
+var hookTempDirs = func() []string { return []string{os.TempDir()} }
+
+// hookFallbackWarning nhận cảnh báo khi trên Windows phải quay về `sen` trần (biến gói để kiểm thử bắt nội dung).
+var hookFallbackWarning = func(msg string) { fmt.Fprintln(os.Stderr, msg) }
+
+// hookSenBinary chọn lệnh gọi sen ghi vào hook của dự án root: ngoài Windows là `sen` trần; trên Windows là đường dẫn
+// tuyệt đối của tệp sen đang chạy, nếu tệp đó tên sen/sen.exe, nằm ngoài dự án và đường dẫn không có ký tự đặc biệt của shell.
+// Không đạt thì dùng `sen` trần và in cảnh báo, vì dạng đó có thể bị sen.exe/sen.cmd ở thư mục hiện tại chạy thay.
+func hookSenBinary(root string) string {
+	if !hookUsesAbsoluteSen {
+		return "sen"
+	}
+	exe, err := runningSen()
+	if err != nil {
+		hookFallbackWarning("[SEN HOOKS] warning: cannot locate the running sen binary; hooks call bare sen, which cmd.exe may resolve to a sen.exe/sen.cmd in the current folder. Re-run sen init from an installed sen.")
+		return "sen"
+	}
+	abs, ok := trustedSenCandidate(root, exe)
+	if !ok {
+		hookFallbackWarning(fmt.Sprintf("[SEN HOOKS] warning: running sen %s is not an installed sen outside the project; hooks call bare sen, which cmd.exe may resolve to a sen.exe/sen.cmd in the current folder. Re-run sen init from an installed sen.", exe))
+		return "sen"
+	}
+	if strings.ContainsAny(abs, hookShellMeta) {
+		hookFallbackWarning(fmt.Sprintf("[SEN HOOKS] warning: sen path %s contains shell special characters; hooks call bare sen instead. Install sen in a folder without them and re-run sen init.", abs))
+		return "sen"
+	}
+	if inTempBuildDir(abs) {
+		hookFallbackWarning(fmt.Sprintf("[SEN HOOKS] warning: running sen %s is a temporary build (go run or a temp folder); hooks call bare sen instead. Install sen (scripts/install-sen.ps1 -FromClone .) and re-run sen init.", abs))
+		return "sen"
+	}
+	tok := hookPathToken(abs)
+	// Ổ đĩa tắt tên ngắn 8.3 thì khoảng trắng còn nguyên: cmd.exe/bash sẽ cắt lệnh ở đó và chạy tệp khác (như D:\My.cmd).
+	if strings.ContainsAny(tok, " \t") {
+		hookFallbackWarning(fmt.Sprintf("[SEN HOOKS] warning: sen path %s contains spaces and has no 8.3 short name; hooks call bare sen instead. Install sen in a folder without spaces and re-run sen init.", abs))
+		return "sen"
+	}
+	return tok
+}
+
+// inTempBuildDir báo path nằm trong thư mục tạm của hệ thống hoặc trong thư mục build tạm go-build của `go run`.
+func inTempBuildDir(path string) bool {
+	for _, dir := range hookTempDirs() {
+		if dir != "" && pathWithin(dir, path) {
+			return true
+		}
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if strings.HasPrefix(strings.ToLower(seg), "go-build") {
+			return true
+		}
+	}
+	return false
+}
+
+// runningSenHookTokens trả về các dạng đường dẫn hợp lệ (đã Clean) của tệp sen đang chạy mà hookSenBinary có thể ghi:
+// dạng gốc, dạng đã giải symlink, và tên ngắn 8.3 của mỗi dạng. Bộ kiểm tra hook chỉ chấp nhận khớp đúng từng ký tự với một trong số này.
+func runningSenHookTokens() []string {
+	exe, err := runningSen()
+	if err != nil || !filepath.IsAbs(exe) {
+		return nil
+	}
+	forms := []string{filepath.Clean(exe)}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		forms = append(forms, filepath.Clean(resolved))
+	}
+	var out []string
+	for _, f := range forms {
+		out = append(out, f, filepath.Clean(shortPathName(f)))
+	}
+	return out
+}
+
+// trustedSenCandidate chuẩn hóa một đường dẫn sen ứng viên và báo nó dùng được trong hook: tuyệt đối, tồn tại, tên sen/sen.exe, nằm ngoài root.
+func trustedSenCandidate(root, path string) (string, bool) {
+	if !filepath.IsAbs(path) {
+		return "", false
+	}
+	abs := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	if fi, err := os.Stat(abs); err != nil || fi.IsDir() {
+		return "", false
+	}
+	if base := strings.ToLower(filepath.Base(abs)); base != "sen" && base != "sen.exe" {
+		return "", false
+	}
+	if root != "" && pathWithin(root, abs) {
+		return "", false
+	}
+	return abs, true
+}
+
+// pathWithin báo path nằm trong (hoặc trùng) thư mục dir, so sánh không phân biệt hoa thường trên Windows và sau khi giải symlink.
+func pathWithin(dir, path string) bool {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if runtime.GOOS == "windows" {
+		dir, path = strings.ToLower(dir), strings.ToLower(path)
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// hookPathToken đổi đường dẫn tuyệt đối thành dạng chạy được cả trong cmd.exe, PowerShell và Git Bash: tên ngắn 8.3 khi
+// có khoảng trắng (để khỏi cần dấu nháy) và dấu gạch chéo xuôi (bash sẽ nuốt dấu \ nếu không có nháy).
+func hookPathToken(abs string) string {
+	p := abs
+	if strings.ContainsAny(p, " \t") {
+		if short := shortPathName(p); !strings.ContainsAny(short, " \t") {
+			p = short
+		}
+	}
+	return filepath.ToSlash(p)
+}
 
 // agentsMDTemplate định nghĩa quy trình Bookend + Dual-Mode SSDS 9 lệnh, chuẩn SEO/Comment/Security/WebGuard/Watchdog/CI, nhãn phiên bản, tự hành mượt trên WF_FAST và định tuyến Skills.
 const agentsMDTemplate = `# Sen-VN v1.8.1 + SSDS v1.1.0 — Deterministic Dual-Mode SDLC & Multi-Standard Protocol (9 Commands)
@@ -90,7 +225,8 @@ func WriteAntigravityHooksFile(hooksPath string) error {
 		_ = json.Unmarshal(raw, &existing)
 	}
 	delete(existing, "sen-mvp")
-	existing["sen-vn"] = RenderAntigravityHooksMap()
+	// Gốc dự án là thư mục cha của .agents; dùng để không bao giờ ghi đường dẫn sen nằm trong dự án.
+	existing["sen-vn"] = RenderAntigravityHooksMapWithBin(hookSenBinary(filepath.Dir(filepath.Dir(hooksPath))))
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
 		return err
 	}
@@ -223,9 +359,10 @@ func WriteHarnessWiring(root, selection string) ([]string, []string, error) {
 	}
 	// Bước 2: Ghi cấu hình hook cho từng Harness và ghi nhận tệp dự án vừa tạo/sửa để nâng __BASELINE__.
 	var wired []string
+	senBin := hookSenBinary(root)
 	if want[HarnessClaude] {
 		if err := mergeSenHooksIntoFile(filepath.Join(root, ".claude", "settings.json"),
-			RenderClaudeCompatibleHooks("sen", HarnessClaude, claudePreToolUseMatcher)); err != nil {
+			RenderClaudeCompatibleHooks(senBin, HarnessClaude, claudePreToolUseMatcher)); err != nil {
 			return wired, touched, err
 		}
 		changed, err := ensureClaudeMDImportsAgents(root)
@@ -239,7 +376,7 @@ func WriteHarnessWiring(root, selection string) ([]string, []string, error) {
 	}
 	if want[HarnessCodex] {
 		if err := mergeSenHooksIntoFile(filepath.Join(root, ".codex", "hooks.json"),
-			RenderClaudeCompatibleHooks("sen", HarnessCodex, "")); err != nil {
+			RenderClaudeCompatibleHooks(senBin, HarnessCodex, "")); err != nil {
 			return wired, touched, err
 		}
 		wired = append(wired, "codex(.codex/hooks.json)")

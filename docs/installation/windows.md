@@ -31,6 +31,8 @@ irm https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.p
 ### Bước bắt buộc sau khi cài
 Chạy `sen init` trong **từng dự án** để tạo `.sen/` và nối hook cho Claude Code (`.claude/settings.json` + `CLAUDE.md`) và Codex (`.codex/hooks.json`). Thêm `--agy-hooks` nếu dùng Antigravity.
 
+Trên Windows, `sen init` ghi vào hook đường dẫn tuyệt đối của chính tệp `sen` bạn dùng để chạy lệnh (dùng `/` và tên ngắn 8.3 khi có khoảng trắng, để chạy được trong `cmd.exe`, PowerShell và Git Bash), chứ không ghi `sen` trần. Lý do: `cmd.exe` tìm trong thư mục hiện tại trước PATH, nên một `sen.exe`/`sen.cmd` lạ ở gốc repo có thể chạy thay `sen` thật. Hãy chạy `sen init` bằng `sen` đã cài, không dùng `go run` hay bản build tạm. Với các bản đó, `sen init` sẽ cảnh báo và ghi `sen` trần. Sen chỉ coi hook là hợp lệ khi `sen verify`/`sen done` chạy đúng tệp `sen` đó, nên nếu bạn chuyển `sen` sang thư mục khác hoặc dùng một bản `sen` khác, hãy chạy lại `sen init`.
+
 ---
 
 ## 2. Kiểm tra cài đặt thành công
