@@ -5,15 +5,13 @@ set -eu
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 
-# Bước 1: Đường chạy siêu tốc (<2ms) nếu đã có sẵn tệp nhị phân trong bộ nhớ đệm hoặc thư mục gốc.
+# Bước 1: Đường chạy siêu tốc (<2ms) nếu đã có sẵn tệp nhị phân trong bộ nhớ đệm.
+# Không bao giờ chạy tệp "sen" ở gốc repo: tệp đó có thể do người khác thả vào và Sen coi là can thiệp hook.
 if [ -n "${PLUGIN_DATA:-}" ] && [ -x "$PLUGIN_DATA/bin/sen" ]; then
     exec "$PLUGIN_DATA/bin/sen" "$@"
 fi
 if [ -x "$REPO_ROOT/.cache/bin/sen" ]; then
     exec "$REPO_ROOT/.cache/bin/sen" "$@"
-fi
-if [ -x "$REPO_ROOT/sen" ]; then
-    exec "$REPO_ROOT/sen" "$@"
 fi
 
 if [ -n "${PLUGIN_DATA:-}" ]; then
@@ -84,7 +82,8 @@ TARGET_BIN="$CACHE_DIR/sen"
             echo "sen: neither prebuilt GitLab Release ($BASE_URL/$ASSET) nor Go toolchain was found." >&2
             exit 1
         fi
-        (cd "$REPO_ROOT" && CGO_ENABLED=0 "$GO_BIN" build -trimpath -ldflags="-s -w" -o "$TARGET_BIN" ./cmd/sen)
+        # GOWORK=off + -mod=readonly: go.work hay go.mod bị thả vào không đổi được mã được build.
+        (cd "$REPO_ROOT" && CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly "$GO_BIN" build -trimpath -ldflags="-s -w" -o "$TARGET_BIN" ./cmd/sen)
         chmod +x "$TARGET_BIN"
     fi
 ) < /dev/null >&2

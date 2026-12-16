@@ -106,6 +106,8 @@ func assertPluginManifestAndFiles(t *testing.T) map[string]any {
 	return senHooks
 }
 
+// TestZeroBuildPluginLayoutAndSmartWrapperHookForwarding kiểm tra wrapper ./bin/sen tự build lúc khởi động nguội vào PLUGIN_DATA,
+// giữ stdout là JSON hook thuần, không bao giờ chạy sen/sen.exe bị thả ở gốc repo, và hooks.json gọi sen trên PATH.
 func TestZeroBuildPluginLayoutAndSmartWrapperHookForwarding(t *testing.T) {
 	senHooks := assertPluginManifestAndFiles(t)
 
@@ -139,15 +141,41 @@ func TestZeroBuildPluginLayoutAndSmartWrapperHookForwarding(t *testing.T) {
 		return stdout.String(), stderr.String()
 	}
 
+	// Plugin hooks gọi `sen` trên PATH (xem plugin_hooks_path_test.go); wrapper ./bin/sen chỉ còn để người dùng gọi tay.
 	preInvArr, ok := senHooks["PreInvocation"].([]any)
 	if !ok || len(preInvArr) == 0 {
 		t.Fatalf("missing PreInvocation handler in hooks.json")
 	}
-	preInvCmd, _ := preInvArr[0].(map[string]any)["command"].(string)
+	if preInvCmd, _ := preInvArr[0].(map[string]any)["command"].(string); preInvCmd != "sen brief --hook PreInvocation" {
+		t.Fatalf("PreInvocation hook must call bare sen on PATH, got %q", preInvCmd)
+	}
 
-	// Cold-start invocation using exact hooks.json command: compiles into PLUGIN_DATA/bin/sen(.exe)
+	// Thả một "sen" giả ở gốc bản clone: wrapper không bao giờ được chạy nó (trước đây nó là đường chạy nhanh thứ ba).
+	plantedMarker := "PLANTED-ROOT-SEN-EXECUTED"
+	if runtime.GOOS == "windows" {
+		hostExe := filepath.Join(os.Getenv("SystemRoot"), "System32", "hostname.exe")
+		// Trên Windows, sen.exe giả là bản sao hostname.exe: nếu wrapper lỡ chạy nó, stdout là tên máy
+		// chứ không phải JSON, nên bước đọc JSON bên dưới sẽ làm test hỏng. Không đặt được tệp giả thì
+		// dừng hẳn, để phần kiểm tra này không bao giờ đạt mà thực ra chưa chạy.
+		raw, err := os.ReadFile(hostExe)
+		if err != nil {
+			t.Fatalf("cannot read %s to plant a fake root sen.exe: %v", hostExe, err)
+		}
+		if err := os.WriteFile(filepath.Join(freshClone, "sen.exe"), raw, 0o755); err != nil {
+			t.Fatalf("cannot plant fake root sen.exe: %v", err)
+		}
+	} else {
+		if err := os.WriteFile(filepath.Join(freshClone, "sen"), []byte("#!/bin/sh\necho "+plantedMarker+"\n"), 0o755); err != nil {
+			t.Fatalf("cannot plant fake root sen: %v", err)
+		}
+	}
+
+	// Cold-start invocation of the wrapper: compiles into PLUGIN_DATA/bin/sen(.exe)
 	// without consuming stdin or polluting stdout, resolving bin/sen.cmd alongside extensionless bin/sen!
-	stdoutStr, stderrStr := runWrapper(hookStdin, preInvCmd)
+	stdoutStr, stderrStr := runWrapper(hookStdin, `"./bin/sen" brief --hook PreInvocation`)
+	if strings.Contains(stdoutStr, plantedMarker) {
+		t.Fatalf("wrapper executed a sen planted in the repo root: %s", stdoutStr)
+	}
 	var hookResp map[string]any
 	if err := json.Unmarshal([]byte(stdoutStr), &hookResp); err != nil {
 		t.Fatalf("expected pure JSON on wrapper stdout, got %v:\nstdout=%s\nstderr=%s", err, stdoutStr, stderrStr)
@@ -169,10 +197,8 @@ func TestZeroBuildPluginLayoutAndSmartWrapperHookForwarding(t *testing.T) {
 		t.Fatalf("expected bootstrapped binary cached at %s: %v", cachedExe, err)
 	}
 
-	// Second call hits `<2ms` cached fast-path directly using exact Stop hook command!
-	stopArr, _ := senHooks["Stop"].([]any)
-	stopCmd, _ := stopArr[0].(map[string]any)["command"].(string)
-	stdout2, _ := runWrapper(`{"hookEventName":"Stop","cwd":"`+escUser+`","terminationReason":"NO_TOOL_CALL"}`, stopCmd)
+	// Second call hits `<2ms` cached fast-path directly through the wrapper.
+	stdout2, _ := runWrapper(`{"hookEventName":"Stop","cwd":"`+escUser+`","terminationReason":"NO_TOOL_CALL"}`, `"./bin/sen" brief --hook Stop`)
 	if !strings.Contains(stdout2, `"allow"`) {
 		t.Fatalf("expected fast-path Stop hook allow, got: %s", stdout2)
 	}

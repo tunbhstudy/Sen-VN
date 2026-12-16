@@ -4,9 +4,13 @@ Sen được thiết kế dưới dạng **Native Antigravity Plugin**, kết n�
 
 ---
 
-## 1. Cài đặt dạng Plugin Native (Zero-Build)
+## 1. Cài đặt dạng Plugin Native
 
-Nếu bạn đang mở một Workspace trong Antigravity IDE, chỉ cần chạy lệnh clone vào thư mục `.agents/plugins/`:
+**Cần cài `sen` trước** (xem [Windows](windows.md) hoặc [Linux & macOS](linux-macos.md)) để lệnh `sen` có trên PATH: hook của plugin gọi `sen` trên PATH chứ không gọi `./bin/sen` trong thư mục. Lý do: nếu Antigravity chạy hook trong thư mục workspace đang mở, một repo lạ có sẵn tệp `bin/sen` sẽ bị chạy ngay khi mở phiên. Wrapper `bin/sen` (`bin/sen.cmd` trên Windows) vẫn còn để bạn gọi tay trong bản clone; nó không bao giờ chạy tệp `sen`/`sen.exe` nằm ở gốc repo.
+
+> **Lưu ý trên Windows (chưa khắc phục xong):** trên macOS/Linux, `sen` chỉ được tìm trên PATH. Trên Windows, `cmd.exe` và Windows tìm trong thư mục hiện tại *trước* PATH. Vì vậy nếu hook chạy trong thư mục workspace và repo đó có sẵn `sen.exe`, `sen.cmd` hoặc `sen.bat` ở gốc, tệp đó vẫn có thể bị chạy thay cho `sen` thật. Lỗi này cũng có ở hook do `sen init --agy-hooks` ghi ra. Hook do trình cài đặt ghi ra (`-ConfigureHooks` / `--hooks-config`) đã gọi `sen` bằng đường dẫn tuyệt đối nên không bị ảnh hưởng. Bản sửa (hook trên Windows gọi `sen` bằng đường dẫn tuyệt đối) sẽ có ở phiên bản sau. Trong lúc chờ, đừng mở repo không tin cậy trong Antigravity khi plugin Sen đang bật, và hãy kiểm tra gốc repo có tệp `sen.*` lạ hay không.
+
+Sau khi đã có `sen`, nếu bạn đang mở một Workspace trong Antigravity IDE, chạy lệnh clone vào thư mục `.agents/plugins/`:
 
 ```bash
 git clone https://gitlab.com/developer.fs.0110/Sen-VN.git .agents/plugins/sen-vn

@@ -82,7 +82,8 @@ if ($downloaded) {
 
 # Bước 3: Nếu chưa có bản Release hoặc đang ngoại tuyến, biên dịch dự phòng một lần bằng Go cục bộ.
 $goExe = $null
-$goCmd = Get-Command go -ErrorAction SilentlyContinue
+# Chỉ nhận go là tệp thực thi thật (không phải alias/function do profile hay module định nghĩa).
+$goCmd = Get-Command go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($null -ne $goCmd) {
     $goExe = $goCmd.Source
 }
@@ -96,8 +97,12 @@ if ([string]::IsNullOrWhiteSpace($goExe)) {
 }
 
 Push-Location $RepoRoot
+# Lưu biến môi trường build để trả lại sau; GOWORK=off + -mod=readonly chặn go.work/go.mod bị thả vào đổi mã được build.
+$savedBuildEnv = @{ CGO_ENABLED = $env:CGO_ENABLED; GOWORK = $env:GOWORK; GOFLAGS = $env:GOFLAGS }
 try {
     $env:CGO_ENABLED = "0"
+    $env:GOWORK = "off"
+    $env:GOFLAGS = "-mod=readonly"
     $buildOut = & $goExe build -trimpath -ldflags="-s -w" -o $targetExe ./cmd/sen 2>&1 | Out-String
     if (-not [string]::IsNullOrWhiteSpace($buildOut)) {
         [Console]::Error.WriteLine($buildOut.TrimEnd())
@@ -108,5 +113,9 @@ try {
     Unblock-File -LiteralPath $targetExe -ErrorAction SilentlyContinue
 }
 finally {
+    foreach ($k in $savedBuildEnv.Keys) {
+        if ($null -eq $savedBuildEnv[$k]) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+        else { Set-Item -LiteralPath "Env:$k" -Value $savedBuildEnv[$k] }
+    }
     Pop-Location
 }
