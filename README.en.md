@@ -36,18 +36,27 @@ The emergence of AI coding assistants (Claude Code, Cursor, Windsurf, Codex, Gem
 
 **Sen** is not just another code generation tool. **Sen is an AI-Native Software Engineering & Quality Governance Referee**.
 
-Sen acts as an incorruptible supervisor that enforces established software engineering disciplines on top of any AI assistant. It bridges the gap between raw LLM intelligence and enterprise-grade reliability by embedding the **SEN SOFTWARE DEVELOPMENT STANDARD (`SEN-STD-SDLC-001 v1.1.0`, 7 Parts / 28 Sections)** directly into an unforgeable local state machine.
+Sen acts as a strict supervisor that enforces established software engineering disciplines on top of any AI assistant. It bridges the gap between raw LLM intelligence and enterprise-grade reliability by embedding the **SEN SOFTWARE DEVELOPMENT STANDARD (`SEN-STD-SDLC-001 v1.1.0`, 7 Parts / 28 Sections)** into a signed, tamper-evident local state machine.
 
-With Sen, an AI assistant is no longer an erratic solo coder, but an accountable, role-based engineering team governed by physical write firewalls, cryptographic evidence chains, and strict human approval checkpoints.
+With Sen, an AI assistant is no longer an erratic solo coder, but an accountable, role-based engineering team governed by hook-enforced write firewalls, cryptographic evidence chains, and strict human approval checkpoints.
+
+In short, Sen does four things:
+
+1. **Requirement ledger:** every request is recorded verbatim (`sen intake`) and must carry evidence before it counts as done.
+2. **Scope and test locks:** each task declares the files it may change (`sen begin`); existing tests are locked, so the AI cannot edit a test just to make it pass.
+3. **Real verification gate:** only test/build results that `sen verify` itself ran are recorded as evidence; an AI saying "PASS" counts for nothing.
+4. **Human gate:** risky actions (DB schema changes, data deletion, secrets, payments, Sen governance commands) always wait for a human decision.
+
+**Sen is not a sandbox.** It works through Claude Code, Codex and Antigravity hooks plus its own CLI gates; it detects and blocks violations those hooks can see, but it does not isolate the operating system. Use it together with your AI tool's own sandbox and permission modes.
 
 ---
 
 ## 3. Why Choose Sen? (Best-of-the-Best Highlights)
 
 - **Zero-Prompt Automatic SDLC Activation:** Automatically detects software development requests in bilingual Vietnamese and English, runs Brownfield Repository Audits (§2.3), bootstraps Dual-Mode adaptive workflows (`WF_FAST | WF_MICRO | WF_STANDARD | WF_CRITICAL`), and declares phase objectives without requiring human prompts.
-- **Pre-Execution Write Firewall:** Physically locks production source files and manifests during planning and design phases (`P0..P3`). Code cannot be touched until requirements and architecture are locked.
+- **Pre-Execution Write Firewall:** Hooks block writes to production source files and manifests during planning and design phases (`P0..P3`). The AI must finish and get approval for requirements and architecture before it edits code.
 - **27 Engineering Roles & Honest Review:** Enforces separation of duties (`author_role != reviewer_role`). Unverified AI claims are automatically downgraded to `SELF_REVIEW` with transparent disclosure.
-- **6-Link Traceability Matrix:** Cryptographically validates full traceability across `Requirement -> Component -> Task -> File -> Evidence -> Release` in `docs/traceability-matrix.md`.
+- **6-Link Traceability Matrix:** Checks full traceability across `Requirement -> Component -> Task -> File -> Evidence -> Release` in `docs/traceability-matrix.md`.
 - **Cryptographic Evidence Chain:** Every test execution and build verification is recorded in a tamper-evident SHA-256 hash-chained SQLite WAL ledger (`.sen/state.db`).
 - **One-Shot Change Impact Analysis (CIA):** Approved architecture baselines are locked by SHA-256 hash. Any subsequent structural modification strictly requires a 10-dimension `CIA-*` impact evaluation (§17).
 - **Multi-Project Isolation:** Target-path nearest-project resolution and umbrella workspace guards prevent sibling repositories from contaminating one another.
@@ -68,7 +77,7 @@ With Sen, an AI assistant is no longer an erratic solo coder, but an accountable
 
 ### Installation
 
-The primary Sen-VN repository is on **GitLab**: [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN).
+The primary Sen-VN repository is on **GitLab**: [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN). A **GitHub** mirror lives at [https://github.com/tunbhstudy/Sen-VN](https://github.com/tunbhstudy/Sen-VN) (same source; issues, releases and the installers follow the GitLab project).
 
 **Option 1 — Clone and build (recommended; needs Git and Go 1.26+):**
 ```bash
@@ -109,9 +118,29 @@ For complete options and detailed environment setup, visit [**Setup Hub (docs/in
 
 ---
 
-## 5. Architectural Overview
+## 5. Basic Workflow
 
-Sen-VN is built with pure Go (zero external dependencies, zero CGO, zero Docker requirement) backed by an **8-table SQLite WAL ledger** and a streamlined **9-command CLI surface**:
+After `sen init`, hooks steer the AI through the loop below; you can also type the commands yourself.
+
+| Command | What it does |
+|---|---|
+| `sen brief` | Summarises project state, open requirements and the current SDLC phase at session start. |
+| `sen intake --quote "..." --req "..."` | Records the user's request verbatim in the ledger (`R1`, `R2`...). |
+| `sen begin <task> --reqs R1 --files a.go,a_test.go` | Opens a task, links requirements and locks the file scope. |
+| `sen verify <task> -- <test command>` | Runs the real tests and records hashed evidence; at most 3 repair rounds. |
+| `sen undo [task]` | Restores the open task's files byte-for-byte to the snapshot taken at `sen begin`. |
+| `sen done [--push]` | Checks every requirement has evidence, runs the comment/security/doc gates; with `--push` it commits and pushes. |
+| `sen status` | Shows the ledger; governance flags are human-only (`--decide`, `--autonomy`...). |
+| `sen sdlc ...` | The 10-phase `P0..P9` state machine for team/enterprise projects: workflow classification, reviews, phase gates. |
+| `sen mission ...` | Hands a long goal to Claude Code/Codex to run unattended; an item is done only with a VERIFIED task. |
+
+Personal projects default to `WF_FAST` (only `P5 -> P6`, no `P0..P3` documents); team projects or critical domains escalate to `WF_STANDARD`/`WF_CRITICAL`.
+
+---
+
+## 6. Architectural Overview
+
+Sen-VN is built with pure Go (no CGO, no Docker; its only direct dependencies are `modernc.org/sqlite` and `golang.org/x/sys`) backed by an **8-table SQLite WAL ledger** and **9 core CLI commands** (plus `sen mission` for unattended work):
 
 ```mermaid
 graph TD
@@ -146,10 +175,29 @@ graph TD
 
 ---
 
-## 6. License & Community
+## 7. Roadmap & Direction
+
+**Direction:** Sen is focusing on being a lightweight **evidence referee** for any AI coding tool. The core is the requirement ledger, scope/test locks, the `sen verify` gate and the human gate. Heavier parts such as the `P0..P9` SDLC, the web SEO standard and `SEC-WEB-GUARD-01` will gradually become optional packs so small projects do not carry them. Sen complements, rather than replaces, the sandbox and auto modes built into Claude Code, Codex and Antigravity.
+
+**Available today (v1.8.x):** multi-harness hooks for Claude Code/Codex/Antigravity, autonomy mode with a decision queue, `sen mission`, human confirmation codes, installers that build from source via `--from-clone`, GitLab CI.
+
+**Next (in priority order, subject to change):**
+
+1. Further harden hook wiring and the install flow.
+2. GitLab releases with build assets, `checksums.txt` and signatures, so the one-line install works.
+3. Upgrade the `SEN-STD-DOC-001` docs gate: compare versions with the code, commands/flags with usage, detect broken internal links, and cover `README.en.md` and `docs/installation`.
+4. A `sen uninstall` command and complete English documentation.
+5. Signed evidence report export for reviewers.
+6. Guidance for combining Sen with Claude Code and Codex native sandbox/auto modes.
+7. Split the referee core from optional packs.
+
+---
+
+## 8. License & Community
 
 - **License:** Open-source under the [MIT License](LICENSE).
 - **Official Repository (GitLab):** [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN)
-- **Standard Reference:** SEN-STD-SDLC-001 v1.0.0 (`internal/ssds/versions/v1.0.0/standard.md`).
+- **GitHub mirror:** [https://github.com/tunbhstudy/Sen-VN](https://github.com/tunbhstudy/Sen-VN)
+- **Standard Reference:** SEN-STD-SDLC-001 v1.1.0 (`internal/ssds/versions/v1.1.0/standard.md`), original v1.0.0 (`internal/ssds/versions/v1.0.0/standard.md`).
 - **All Releases:** [docs/releases/README.md](docs/releases/README.md).
 

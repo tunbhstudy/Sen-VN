@@ -12,7 +12,8 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Bộ test đầy đủ -tags=sentest mất 10-15 phút trên máy thường; runner Windows/macOS chậm hơn nên để 45 phút.
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
