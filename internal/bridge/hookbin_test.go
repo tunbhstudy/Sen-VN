@@ -17,8 +17,14 @@ import (
 func stubHookSen(t *testing.T, absolute bool, path string) *[]string {
 	t.Helper()
 	prevAbs, prevRun, prevWarn, prevTemp := hookUsesAbsoluteSen, runningSen, hookFallbackWarning, hookTempDirs
+	prevHuman, prevEnsure, prevRead := hookPinHuman, ensureHookPinKey, readHookPinKey
 	var warnings []string
 	hookUsesAbsoluteSen = absolute
+	// Mặc định như người dùng chạy sen init ở terminal; khóa HMAC giả trong bộ nhớ để không ghi khóa vào thư mục người dùng thật.
+	hookPinHuman = true
+	testKey := []byte("hookbin-test-key-0123456789abcdef")
+	ensureHookPinKey = func(string) ([]byte, error) { return testKey, nil }
+	readHookPinKey = func(string) ([]byte, error) { return testKey, nil }
 	// Tệp sen giả của test nằm trong t.TempDir (thuộc thư mục tạm hệ thống); tắt luật thư mục tạm trừ khi test tự bật lại.
 	hookTempDirs = func() []string { return nil }
 	runningSen = func() (string, error) {
@@ -30,6 +36,7 @@ func stubHookSen(t *testing.T, absolute bool, path string) *[]string {
 	hookFallbackWarning = func(msg string) { warnings = append(warnings, msg) }
 	t.Cleanup(func() {
 		hookUsesAbsoluteSen, runningSen, hookFallbackWarning, hookTempDirs = prevAbs, prevRun, prevWarn, prevTemp
+		hookPinHuman, ensureHookPinKey, readHookPinKey = prevHuman, prevEnsure, prevRead
 	})
 	return &warnings
 }
@@ -93,7 +100,10 @@ func TestWindowsHooksCallSenByAbsolutePath(t *testing.T) {
 	if len(*warnings) != 0 {
 		t.Fatalf("an installed sen outside the project must not warn, got %v", *warnings)
 	}
-	tokens := runningSenHookTokens()
+	pinned, ok := loadHookPin(root)
+	if !ok || pinned == "sen" {
+		t.Fatalf("a human sen init must pin the absolute sen path, got %q ok=%v", pinned, ok)
+	}
 	for _, rel := range []string{filepath.Join(".claude", "settings.json"), filepath.Join(".codex", "hooks.json"), filepath.Join(".agents", "hooks.json")} {
 		cmds := collectHookCommands(t, filepath.Join(root, rel))
 		if len(cmds) < 4 {
@@ -107,12 +117,8 @@ func TestWindowsHooksCallSenByAbsolutePath(t *testing.T) {
 			if len(parts) < 4 || parts[1] != "brief" {
 				t.Fatalf("%s: unexpected hook %q", rel, c)
 			}
-			bin, matched := filepath.Clean(filepath.FromSlash(parts[0])), false
-			for _, tok := range tokens {
-				matched = matched || strings.EqualFold(tok, bin)
-			}
-			if !matched {
-				t.Errorf("%s: hook binary %q is not the running sen (%s)", rel, parts[0], fake)
+			if parts[0] != pinned {
+				t.Errorf("%s: hook binary %q is not the pinned sen %q (%s)", rel, parts[0], pinned, fake)
 			}
 		}
 	}
@@ -278,6 +284,75 @@ func TestTamperCheckDoesNotTrustPathOrLinks(t *testing.T) {
 	mutateClaudePreToolHook(t, root, hookTo(strings.ToUpper(real)))
 	if p := CheckHarnessWiring(root); runtime.GOOS == "windows" && len(p) != 0 {
 		t.Errorf("exact running sen path (case-insensitive) must be accepted, got %v", p)
+	}
+}
+
+// TestHookPinCannotBeChangedByAgentOrForged kiểm tra MEDIUM: sau khi người dùng ghim sen thật, agent chạy lại sen init từ bản sao
+// nó kiểm soát vẫn ghi hook trỏ tới sen đã ghim; hook trỏ tới bản sao bị báo dù verify chạy từ chính bản sao; ghim bị sửa hay mất chữ ký
+// thì không đường dẫn tuyệt đối nào được tin; chưa có ghim thì agent chỉ ghi được `sen` trần kèm cảnh báo.
+func TestHookPinCannotBeChangedByAgentOrForged(t *testing.T) {
+	isolateHarnessHome(t)
+	real := fakeSenOutside(t, "real")
+	stubHookSen(t, true, real)
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, ".sen"), 0o755)
+	if _, _, err := WriteHarnessWiring(root, "claude,agy"); err != nil {
+		t.Fatal(err)
+	}
+	pinned, ok := loadHookPin(root)
+	if !ok || pinned != filepath.ToSlash(real) {
+		t.Fatalf("human init must pin %s, got %q ok=%v", real, pinned, ok)
+	}
+	// Agent chạy sen init từ bản sao của nó (không phải người dùng ở terminal).
+	agentCopy := fakeSenOutside(t, "agentcopy")
+	warnings := stubHookSen(t, true, agentCopy)
+	hookPinHuman = false
+	if _, _, err := WriteHarnessWiring(root, "claude,agy"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{filepath.Join(".claude", "settings.json"), filepath.Join(".agents", "hooks.json")} {
+		for _, c := range collectHookCommands(t, filepath.Join(root, rel)) {
+			if parts := splitHookCommand(c); len(parts) == 0 || parts[0] != pinned {
+				t.Errorf("%s: agent re-init must keep the pinned sen, got %q", rel, c)
+			}
+		}
+	}
+	if got, _ := loadHookPin(root); got != pinned {
+		t.Fatalf("agent re-init changed the pin to %q", got)
+	}
+	if len(*warnings) != 0 {
+		t.Errorf("reusing a valid pin must not warn, got %v", *warnings)
+	}
+	if p := CheckHarnessWiring(root); len(p) != 0 {
+		t.Fatalf("hooks on the pinned sen must stay clean, got %v", p)
+	}
+	// Hook trỏ tới bản sao của agent bị báo dù "tệp đang chạy" là chính bản sao đó.
+	mutateClaudePreToolHook(t, root, func(g, h map[string]any) {
+		h["command"] = filepath.ToSlash(agentCopy) + " brief --hook PreToolUse --harness claude"
+	})
+	if p := strings.Join(CheckHarnessWiring(root), "\n"); !strings.Contains(p, "claude: Sen PreToolUse hook removed or altered") {
+		t.Fatalf("hook on the agent's own sen copy must be flagged, got %q", p)
+	}
+	// Ghim bị sửa (chữ ký không khớp) hoặc mất chữ ký: không còn đường dẫn tuyệt đối nào được tin, kể cả sen thật.
+	pinPath, macPath := hookPinPaths(root)
+	_ = os.WriteFile(pinPath, []byte(`{"bin":"`+filepath.ToSlash(agentCopy)+`"}`), 0o600)
+	if _, ok := pinnedAbsolutePath(root); ok {
+		t.Fatalf("a pin rewritten without the HMAC key must be rejected")
+	}
+	_ = os.Remove(macPath)
+	if _, ok := loadHookPin(root); ok {
+		t.Fatalf("a pin without its signature must be rejected")
+	}
+	// Dự án chưa có ghim: agent chạy init chỉ ghi được `sen` trần kèm cảnh báo.
+	fresh := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(fresh, ".sen"), 0o755)
+	warnings = stubHookSen(t, true, agentCopy)
+	hookPinHuman = false
+	if got := hookSenBinary(fresh); got != "sen" || len(*warnings) != 1 {
+		t.Fatalf("agent init without a pin must write bare sen with a warning, got %q %v", got, *warnings)
+	}
+	if _, ok := loadHookPin(fresh); ok {
+		t.Fatalf("agent init must not create a pin")
 	}
 }
 

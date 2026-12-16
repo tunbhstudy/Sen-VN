@@ -146,6 +146,8 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	}
 
 	comp := bridge.DetectCompanions(root)
+	// Chỉ người dùng ở terminal thật (ngoài mission) mới chọn/đổi được đường dẫn sen ghim vào hook; agent chạy init thì giữ ghim cũ.
+	bridge.AllowHookPinChange(harnessTamperClearBlocker(true) == "")
 	if *agyHooks || comp.AntigravityEnv {
 		if err := bridge.WriteAntigravityHooksFile(filepath.Join(root, ".agents", "hooks.json")); err != nil {
 			return err

@@ -552,7 +552,8 @@ func senHookCommandValid(root string, hm map[string]any, args ...string) bool {
 	return true
 }
 
-// senBinaryLocationTrusted chấp nhận tên `sen` trần (tra PATH), đúng tệp `sen` đang chạy, hoặc đường dẫn tuyệt đối trong thư mục cài đặt cần quyền quản trị (Program Files, /usr/bin): agent không đặt được bản giả ở đó.
+// senBinaryLocationTrusted chấp nhận tên `sen` trần (tra PATH), đúng đường dẫn đã ghim có chữ ký HMAC (do người dùng chạy
+// `sen init` ở terminal chọn), hoặc đường dẫn tuyệt đối trong thư mục cài đặt cần quyền quản trị (Program Files, /usr/bin).
 func senBinaryLocationTrusted(root, bin string) bool {
 	clean := strings.ReplaceAll(bin, `\\`, `\`)
 	if !strings.ContainsAny(clean, `/\`) {
@@ -562,18 +563,10 @@ func senBinaryLocationTrusted(root, bin string) bool {
 		return false
 	}
 	clean = filepath.Clean(clean)
-	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Clean(exe), clean) {
+	// Không tin tệp sen đang chạy, PATH, junction hay hardlink: agent chép sen thật ra chỗ nó ghi được, chạy verify từ đó rồi tráo
+	// được. Chỉ tin khớp đúng từng ký tự (không phân biệt hoa thường) với ghim mà agent không giả được chữ ký.
+	if pinned, ok := pinnedAbsolutePath(root); ok && !pathWithin(root, clean) && strings.EqualFold(pinned, clean) {
 		return true
-	}
-	// Hook do `sen init` ghi trên Windows trỏ tới tệp sen đang chạy, có thể ở dạng tên ngắn 8.3 hoặc đã giải symlink.
-	// Chỉ chấp nhận khớp đúng từng ký tự (không phân biệt hoa thường) với các dạng đó, không so theo danh tính tệp và
-	// không tin PATH: agent đặt được PATH, junction hay hardlink trỏ tới sen thật rồi đổi đích sau khi kiểm tra.
-	if !pathWithin(root, clean) {
-		for _, tok := range runningSenHookTokens() {
-			if strings.EqualFold(tok, clean) {
-				return true
-			}
-		}
 	}
 	for _, dir := range protectedInstallDirs() {
 		if rel, err := filepath.Rel(filepath.Clean(dir), clean); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {

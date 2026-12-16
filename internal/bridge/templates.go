@@ -32,10 +32,35 @@ var hookFallbackWarning = func(msg string) { fmt.Fprintln(os.Stderr, msg) }
 // hookSenBinary chọn lệnh gọi sen ghi vào hook của dự án root: ngoài Windows là `sen` trần; trên Windows là đường dẫn
 // tuyệt đối của tệp sen đang chạy, nếu tệp đó tên sen/sen.exe, nằm ngoài dự án và đường dẫn không có ký tự đặc biệt của shell.
 // Không đạt thì dùng `sen` trần và in cảnh báo, vì dạng đó có thể bị sen.exe/sen.cmd ở thư mục hiện tại chạy thay.
+//
+// Đường dẫn được ghim (lưu có chữ ký HMAC) và chỉ người dùng chạy `sen init` ở terminal mới chọn/đổi được. Agent hay mission
+// chạy lại `sen init` thì dùng lại đúng đường dẫn đã ghim (nếu tệp còn đó); chưa có ghim thì dùng `sen` trần kèm cảnh báo.
 func hookSenBinary(root string) string {
 	if !hookUsesAbsoluteSen {
 		return "sen"
 	}
+	// Bước 1: Agent hoặc mission chạy init -> chỉ dùng lại ghim hợp lệ (tệp còn tồn tại, ngoài dự án), không bao giờ đổi ghim.
+	if !hookPinHuman {
+		if bin, ok := loadHookPin(root); ok && bin != "sen" {
+			if p, ok := pinnedAbsolutePath(root); ok && !pathWithin(root, p) {
+				if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+					return bin
+				}
+			}
+		}
+		hookFallbackWarning("[SEN HOOKS] warning: only sen init run by you in a terminal (not by an agent or a mission) can choose the sen path written into hooks; no valid pinned path exists, so hooks call bare sen, which cmd.exe may resolve to a sen.exe/sen.cmd in the current folder. Run sen init yourself.")
+		return "sen"
+	}
+	// Bước 2: Người dùng ở terminal -> chọn đường dẫn mới theo luật an toàn rồi ghim lại kèm chữ ký HMAC.
+	tok := candidateHookSenBinary(root)
+	if err := saveHookPin(root, tok); err != nil {
+		hookFallbackWarning(fmt.Sprintf("[SEN HOOKS] warning: cannot save the signed hook path (%v); the tamper check will not trust an absolute sen path until sen init succeeds.", err))
+	}
+	return tok
+}
+
+// candidateHookSenBinary chọn lệnh gọi sen từ tệp sen đang chạy theo các luật an toàn; không đạt thì `sen` trần kèm cảnh báo.
+func candidateHookSenBinary(root string) string {
 	exe, err := runningSen()
 	if err != nil {
 		hookFallbackWarning("[SEN HOOKS] warning: cannot locate the running sen binary; hooks call bare sen, which cmd.exe may resolve to a sen.exe/sen.cmd in the current folder. Re-run sen init from an installed sen.")
@@ -76,24 +101,6 @@ func inTempBuildDir(path string) bool {
 		}
 	}
 	return false
-}
-
-// runningSenHookTokens trả về các dạng đường dẫn hợp lệ (đã Clean) của tệp sen đang chạy mà hookSenBinary có thể ghi:
-// dạng gốc, dạng đã giải symlink, và tên ngắn 8.3 của mỗi dạng. Bộ kiểm tra hook chỉ chấp nhận khớp đúng từng ký tự với một trong số này.
-func runningSenHookTokens() []string {
-	exe, err := runningSen()
-	if err != nil || !filepath.IsAbs(exe) {
-		return nil
-	}
-	forms := []string{filepath.Clean(exe)}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		forms = append(forms, filepath.Clean(resolved))
-	}
-	var out []string
-	for _, f := range forms {
-		out = append(out, f, filepath.Clean(shortPathName(f)))
-	}
-	return out
 }
 
 // trustedSenCandidate chuẩn hóa một đường dẫn sen ứng viên và báo nó dùng được trong hook: tuyệt đối, tồn tại, tên sen/sen.exe, nằm ngoài root.
