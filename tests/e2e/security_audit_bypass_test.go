@@ -1,5 +1,5 @@
-// Tệp v15_security_audit_hardening_test.go kiểm thử đối kháng 5 kịch bản lách cổng security-audit trước push/deploy của Sen-VN v1.5.0.
-package senmvp_test
+// Tệp security_audit_bypass_test.go kiểm thử đối kháng 5 kịch bản lách cổng security-audit trước push/deploy của Sen-VN v1.5.0.
+package e2e_test
 
 import (
 	"os"

@@ -1,5 +1,5 @@
-// Tệp v17_webguard_watchdog_test.go kiểm thử chuẩn chống dò source SEC-WEB-GUARD-01 (miễn localhost) và cơ chế Watchdog chấm dứt cây tiến trình treo của Sen-VN v1.7.0.
-package senmvp_test
+// Tệp webguard_watchdog_test.go kiểm thử chuẩn chống dò source SEC-WEB-GUARD-01 (miễn localhost) và cơ chế Watchdog chấm dứt cây tiến trình treo của Sen-VN v1.7.0.
+package e2e_test
 
 import (
 	"context"

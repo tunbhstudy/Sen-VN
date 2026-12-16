@@ -1,5 +1,5 @@
-// Tệp v15_version_banner_test.go kiểm thử hiển thị nhãn phiên bản [Sen-VN v1.5.1] trên mọi lệnh CLI thông thường và hook Antigravity.
-package senmvp_test
+// Tệp version_banner_test.go kiểm thử hiển thị nhãn phiên bản [Sen-VN v1.5.1] trên mọi lệnh CLI thông thường và hook Antigravity.
+package e2e_test
 
 import (
 	"encoding/json"

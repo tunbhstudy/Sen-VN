@@ -1,5 +1,5 @@
-// Tệp v14_narration_hygiene_test.go kiểm thử cơ chế chống lãng quên ngôn ngữ/giải thích trong hook và Cổng Vệ Sinh Kho Mã CI-CLEAN-01.
-package senmvp_test
+// Tệp narration_hygiene_test.go kiểm thử cơ chế chống lãng quên ngôn ngữ/giải thích trong hook và Cổng Vệ Sinh Kho Mã CI-CLEAN-01.
+package e2e_test
 
 import (
 	"os"

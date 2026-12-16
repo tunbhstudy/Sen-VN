@@ -1,5 +1,5 @@
-// Tệp ssds_isolation_version_test.go kiểm thử đối kháng Suite 6 (Cô lập đa dự án) và Suite 7 (Liên tục phiên & Đa phiên bản SSDS độc lập).
-package senmvp_test
+// Tệp sdlc_isolation_version_test.go kiểm thử đối kháng Suite 6 (Cô lập đa dự án) và Suite 7 (Liên tục phiên & Đa phiên bản SSDS độc lập).
+package e2e_test
 
 import (
 	"crypto/sha256"

@@ -1,5 +1,5 @@
-// Tệp e2e_round1_test.go kiểm thử hồi quy bảo mật Round 1 đầu-cuối và bộ cài đặt Sen-VN.
-package senmvp_test
+// Tệp security_round1_test.go kiểm thử hồi quy bảo mật Round 1 đầu-cuối và bộ cài đặt Sen-VN.
+package e2e_test
 
 import (
 	"os"

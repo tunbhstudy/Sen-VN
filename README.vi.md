@@ -13,7 +13,7 @@
 
 ### 📑 ĐIỀU HƯỚNG / NAVIGATION TABS
 
-| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
+| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -96,6 +96,15 @@ irm https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.p
 curl -fsSL https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.sh | sh
 ```
 Script tải `sen-<os>-<arch>` cùng `checksums.txt` từ bản phát hành mới nhất trên GitLab và kiểm SHA-256 trước khi cài. Muốn tải từ kho khác (ví dụ bản fork của bạn) thì đặt biến `SEN_RELEASE_REPO=<nhóm>/<dự-án>` (tên cũ `SEN_GITHUB_REPO` vẫn dùng được); agent AI không được phép tự đặt hai biến này.
+
+### Dùng Sen và phát triển Sen
+
+- **Để dùng Sen, bạn chỉ cần tệp `sen`.** Cài bằng một trong các cách trên là đủ, không cần giữ bản clone. Go tự loại mọi tệp `_test.go` khi build, nên `sen` đã cài không chứa dòng test nào.
+- **Repo dành cho việc build từ mã nguồn và cho người đóng góp.** Test (test đơn vị nằm cạnh mã trong `internal/` và `cmd/`, test đầu-cuối trong `tests/e2e/`) chỉ để chứng minh chính Sen chạy đúng; CI chạy chúng bằng `go test -tags=sentest ./...`.
+- **Chạy Sen từ mã nguồn, không tải tệp `sen` có sẵn.** Sen viết bằng Go nên luôn chạy dưới dạng tệp đã build, nhưng bạn có thể tự build từ đúng mã nguồn bạn đã đọc:
+  1. `setup` / `./setup.sh` (hoặc `scripts/install-sen.ps1 -FromClone .` / `scripts/install-sen.sh --from-clone .`): build từ bản clone và cài `sen` lên PATH. Dùng cách này cho hook.
+  2. `bin/sen.cmd` (Windows) hoặc `./bin/sen` trong bản clone: lần đầu tự build vào `.cache/bin` rồi chạy; tiện để gõ lệnh tay mà không cần cài.
+  3. `go run ./cmd/sen <lệnh>`: mỗi lần gọi lại build vào thư mục tạm; dùng để thử nhanh, nhưng đừng dùng cho `sen init`, vì hook phải trỏ tới một tệp `sen` cố định.
 
 **Sau khi cài — chạy `sen init` trong từng dự án:** lệnh này tạo sổ cái `.sen/` và nối hook cho Claude Code (`.claude/settings.json` + `CLAUDE.md`) và Codex (`.codex/hooks.json`); thêm `--agy-hooks` nếu dùng Antigravity.
 
@@ -188,8 +197,8 @@ graph TD
 
 1. Gia cố thêm cách nối hook và luồng cài đặt.
 2. Bản phát hành trên GitLab kèm tệp build, `checksums.txt` và chữ ký, để cài một lệnh dùng được.
-3. Nâng cổng tài liệu `SEN-STD-DOC-001`: so phiên bản với mã, so lệnh/cờ với usage, phát hiện link nội bộ gãy, bao cả `README.en.md` và `docs/installation`.
-4. Lệnh `sen uninstall` và tài liệu tiếng Anh đầy đủ.
+3. Nâng cổng tài liệu `SEN-STD-DOC-001`: so phiên bản với mã, so lệnh/cờ với usage, phát hiện link nội bộ gãy, bao cả `README.md` (tiếng Anh) và `docs/installation`.
+4. Lệnh `sen uninstall` và bản tiếng Anh của các hướng dẫn cài đặt.
 5. Xuất báo cáo bằng chứng có chữ ký để chia sẻ cho người review.
 6. Hướng dẫn kết hợp với sandbox/auto mode gốc của Claude Code và Codex.
 7. Tách lõi trọng tài và các gói tùy chọn.

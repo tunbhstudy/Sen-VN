@@ -1,5 +1,5 @@
-// Tệp security_v13_hardening_test.go kiểm thử đối kháng toàn bộ 32 bản vá v1.3.0 (P1~P10, S1~S9, CRITICAL-01~04, HIGH-01~05, MEDIUM-01~04 + Toolchain Auto-Installer).
-package senmvp_test
+// Tệp security_hardening_test.go kiểm thử đối kháng toàn bộ 32 bản vá v1.3.0 (P1~P10, S1~S9, CRITICAL-01~04, HIGH-01~05, MEDIUM-01~04 + Toolchain Auto-Installer).
+package e2e_test
 
 import (
 	"archive/zip"
@@ -23,6 +23,7 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
+// TestV13_HMACDowngradeAndFailClosedPreToolUse kiểm tra xóa chữ ký HMAC cấu hình không hạ cấp được bảo vệ và hook PreToolUse chặn khi lỗi.
 func TestV13_HMACDowngradeAndFailClosedPreToolUse(t *testing.T) {
 	dir := t.TempDir()
 	mustSenOK(t, dir, "init")
@@ -88,6 +89,7 @@ func TestV13_HMACDowngradeAndFailClosedPreToolUse(t *testing.T) {
 	}
 }
 
+// TestV13_GovernanceBlindReviewPathTraversalAndMinorCIABlock kiểm tra lệnh quản trị bị hỏi lại, review mù, chặn path traversal và chặn CIA nhỏ.
 func TestV13_GovernanceBlindReviewPathTraversalAndMinorCIABlock(t *testing.T) {
 	dir := t.TempDir()
 	mustSenOK(t, dir, "sdlc", "classify", "--prompt", "Xây dựng hệ thống quản lý kho hàng", "--workflow", "WF_STANDARD")
@@ -134,6 +136,7 @@ func TestV13_GovernanceBlindReviewPathTraversalAndMinorCIABlock(t *testing.T) {
 	}
 }
 
+// TestV13_VerifyAntiCheatCachedAndArgsAndRedactAndDetector kiểm tra verify từ chối kết quả cache/lệnh gian lận và che bí mật trong output.
 func TestV13_VerifyAntiCheatCachedAndArgsAndRedactAndDetector(t *testing.T) {
 	// [HIGH-01] Chặn `go run` và `npx` thiếu `--no-install` trong verify.
 	if err := verify.ValidateCommandArgs("go", []string{"run", "main.go"}); err == nil {
@@ -174,6 +177,7 @@ func TestV13_VerifyAntiCheatCachedAndArgsAndRedactAndDetector(t *testing.T) {
 	}
 }
 
+// TestV13_ToolchainAutoInstallerHTTPSChecksumAndZipSlip kiểm tra trình cài toolchain chỉ dùng HTTPS, kiểm checksum và chặn zip-slip.
 func TestV13_ToolchainAutoInstallerHTTPSChecksumAndZipSlip(t *testing.T) {
 	// Tạo 2 gói zip trong bộ nhớ: 1 hợp lệ chứa bin/dummy(.exe) và 1 gói chứa Zip Slip (../evil.txt).
 	buildZip := func(entries map[string]string) ([]byte, string) {

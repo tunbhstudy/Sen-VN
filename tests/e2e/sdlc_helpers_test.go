@@ -1,5 +1,5 @@
-// Tệp ssds_helpers_test.go cung cấp các hàm tạo tài liệu chuẩn và gọi Hook JSON dùng chung cho 7 bộ kiểm thử tuân thủ SSDS.
-package senmvp_test
+// Tệp sdlc_helpers_test.go cung cấp các hàm tạo tài liệu chuẩn và gọi Hook JSON dùng chung cho 7 bộ kiểm thử tuân thủ SSDS.
+package e2e_test
 
 import (
 	"bytes"

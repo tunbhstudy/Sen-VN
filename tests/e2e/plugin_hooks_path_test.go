@@ -1,5 +1,5 @@
 // Tệp plugin_hooks_path_test.go kiểm thử hooks.json của plugin Antigravity chỉ gọi `sen` trên PATH, không bao giờ gọi đường dẫn tương đối như ./bin/sen.
-package senmvp_test
+package e2e_test
 
 import (
 	"encoding/json"

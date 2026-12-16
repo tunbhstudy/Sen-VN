@@ -1,5 +1,5 @@
-// Tệp v14_review_fixes_test.go kiểm thử hồi quy cho toàn bộ 4 lỗi Critical và 7 lỗi Important phát hiện trong vòng code review v1.4.0.
-package senmvp_test
+// Tệp review_regressions_test.go kiểm thử hồi quy cho toàn bộ 4 lỗi Critical và 7 lỗi Important phát hiện trong vòng code review v1.4.0.
+package e2e_test
 
 import (
 	"context"

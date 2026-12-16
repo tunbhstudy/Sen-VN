@@ -1,5 +1,5 @@
-// Tệp v15_panoramic_security_audit_test.go kiểm thử e2e cơ chế phản hồi toàn cảnh đa mục (Kiểu A) và cổng bắt buộc security-audit trước push/deploy của Sen-VN v1.5.0.
-package senmvp_test
+// Tệp security_audit_gate_test.go kiểm thử e2e cơ chế phản hồi toàn cảnh đa mục (Kiểu A) và cổng bắt buộc security-audit trước push/deploy của Sen-VN v1.5.0.
+package e2e_test
 
 import (
 	"os"

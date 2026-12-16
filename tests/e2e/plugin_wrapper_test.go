@@ -1,5 +1,5 @@
-// Tệp e2e_plugin_wrapper_test.go kiểm thử đầu-cuối cấu trúc plugin.json, hooks.json và trình cài đặt đóng gói Sen-VN.
-package senmvp_test
+// Tệp plugin_wrapper_test.go kiểm thử đầu-cuối cấu trúc plugin.json, hooks.json và trình cài đặt đóng gói Sen-VN.
+package e2e_test
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"testing"
 )
 
+// copyTreeFiltered sao chép cây mã nguồn sang thư mục thử, bỏ qua thư mục sinh/cache để mô phỏng một bản clone sạch.
 func copyTreeFiltered(t *testing.T, srcRoot, dstRoot string) {
 	t.Helper()
 	err := filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {

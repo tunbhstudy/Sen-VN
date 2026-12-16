@@ -1,5 +1,5 @@
-// Tệp v14_dual_mode_standards_ci_test.go kiểm thử E2E toàn diện bản nâng cấp Sen-VN v1.4.0 (Dual-Mode WF_FAST, SEO, Comment, Trust-Once Git Push, --rekey-hmac).
-package senmvp_test
+// Tệp dual_mode_standards_test.go kiểm thử E2E toàn diện bản nâng cấp Sen-VN v1.4.0 (Dual-Mode WF_FAST, SEO, Comment, Trust-Once Git Push, --rekey-hmac).
+package e2e_test
 
 import (
 	"os"

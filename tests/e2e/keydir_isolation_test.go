@@ -1,5 +1,5 @@
-// Tệp keydir_isolation_test.go (gói gốc) trỏ thư mục khóa của Sen vào thư mục tạm cố định cho cả test trong tiến trình lẫn binary sen E2E (build -tags=sentest đọc SEN_TEST_KEY_DIR); thư mục được làm sạch ở đầu mỗi lần chạy.
-package senmvp_test
+// Tệp keydir_isolation_test.go (gói e2e) trỏ thư mục khóa của Sen vào thư mục tạm cố định cho cả test trong tiến trình lẫn binary sen E2E (build -tags=sentest đọc SEN_TEST_KEY_DIR); thư mục được làm sạch ở đầu mỗi lần chạy.
+package e2e_test
 
 import (
 	"os"

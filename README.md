@@ -2,140 +2,154 @@
 
 # 🪷 Sen-VN
 
-**Hệ Điều Hành Kỹ Nghệ Phần Mềm Cho AI • Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`) • Chuẩn SEO Web, Comment Chi Tiết & Trust-Once Git/CI**
+**Deterministic AI Software Engineering, Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`), Web SEO, Diff-Aware Comment & Trust-Once Git/CI Referee (`sen`)**
 
 [![Version](https://img.shields.io/badge/version-1.8.1-blue?style=flat-square)](docs/releases/README.md)
 [![Go Report](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat-square&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Standard](https://img.shields.io/badge/Ti%C3%AAu%20chu%E1%BA%A9n-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
+[![Standard](https://img.shields.io/badge/Standard-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
 
 ---
 
-### 📑 ĐIỀU HƯỚNG / NAVIGATION TABS
+### 📑 NAVIGATION TABS
 
-| 🇻🇳 [**README (Tiếng Việt)**](README.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 🇬🇧 [**English Documentation**](README.en.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
+| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
 
 </div>
 
-## 1. Bối cảnh: Tại sao AI Lập trình Thất bại ở Dự án Lớn?
+## 1. The Context: Why AI Coding Fails at Scale
 
-Sự bùng nổ của các trợ lý AI lập trình (Claude Code, Cursor, Windsurf, Codex, Gemini CLI...) đã mang lại tốc độ viết mã vượt bậc. Tuy nhiên, trong thực tế kỹ nghệ phần mềm chuyên nghiệp, tốc độ mà thiếu đi tính kỷ luật sẽ dẫn đến những hậu quả nghiêm trọng:
+The emergence of AI coding assistants (Claude Code, Cursor, Windsurf, Codex, Gemini CLI) has dramatically accelerated initial code writing. However, in real-world software engineering, raw speed without discipline leads to critical systemic failures:
 
-- **Bệnh quên task & nói trước quên sau:** Càng trao đổi lâu, AI càng dễ mất ngữ cảnh yêu cầu ban đầu, tự bịa ra thông tin (hallucination) và bỏ quên các trường hợp biên quan trọng.
-- **Thói quen "nhảy cóc" vào gõ code bừa (Cowboy Coding):** Vừa nhận đề bài, AI lập tức lao vào viết mã nguồn ngay mà bỏ qua hoàn toàn các bước phân tích yêu cầu, thiết kế kiến trúc, mô hình dữ liệu và kiểm thử chấp nhận.
-- **Bằng chứng giả mạo & Gian lận chỉ số:** AI rất hay tự báo cáo `"PASS"` cho những bài test chưa từng thực sự được chạy, hoặc tự viết các câu assert hiển nhiên đúng (tautological tests) để qua mặt người dùng.
-- **Phá vỡ bán kính an toàn (Zero Blast Radius):** Sửa một tính năng nhỏ nhưng âm thầm làm gãy đổ các module liên quan, hoặc làm ô nhiễm chéo các dự án độc lập nằm chung trong một Workspace mẹ.
-- **Đốt token & Vòng lặp sửa lỗi vô tận:** Khi gặp lỗi biên dịch hay runtime, AI thường rơi vào vòng xoáy đoán mò và sửa đi sửa lại hàng chục lần, tiêu tốn hàng trăm ngàn token vô ích mà không giải quyết được gốc rễ.
-
----
-
-## 2. Mục đích của Sen: Kỷ Luật Tạo Nên Sự Đột Phá
-
-**Sen** không phải là thêm một công cụ sinh mã thông thường. **Sen là Khung Điều Phối & Trọng Tài Kiểm Chứng Chất Lượng Phần Mềm AI-Native (AI-Native Software Engineering & Quality Governance Referee)**.
-
-Sen đóng vai trò là "người bảo hộ" và "nhạc trưởng" nghiêm khắc, chuyển hóa năng lực của các mô hình AI thành một đội ngũ kỹ sư có tổ chức và có trách nhiệm giải trình. Bằng cách biên dịch toàn bộ **QUY CHUẨN PHÁT TRIỂN PHẦN MỀM SEN (`SEN-STD-SDLC-001 v1.1.0`, 7 Phần / 28 Điều khoản)** thành máy trạng thái có chữ ký, Sen buộc AI tuân thủ các quy tắc kỹ thuật và phát hiện các lần đi đường tắt mà hook và CLI nhìn thấy.
-
-Với Sen, AI không còn là một tay thợ code chạy rông, mà là một tổ chức kỹ sư hoàn chỉnh được kiểm soát bởi tường lửa ghi mã qua hook, chuỗi băm chứng cứ mật mã và các cổng phê duyệt độc lập của con người.
-
-Nói ngắn gọn, Sen làm 4 việc:
-
-1. **Ghi sổ cái yêu cầu:** mọi yêu cầu được ghi nguyên văn (`sen intake`) và phải có bằng chứng trước khi được coi là xong.
-2. **Khóa phạm vi và test:** mỗi task khai báo trước các tệp được sửa (`sen begin`); test có sẵn bị khóa, AI không tự sửa test cho "xanh".
-3. **Cổng kiểm chứng thật:** chỉ kết quả lệnh test/build do chính `sen verify` chạy mới được ghi làm bằng chứng; AI tự báo "PASS" không có giá trị.
-4. **Cổng con người:** những việc rủi ro (đổi schema DB, xóa dữ liệu, secret, thanh toán, lệnh quản trị Sen) luôn chờ người quyết định.
-
-**Sen không phải là sandbox.** Sen hoạt động qua hook của Claude Code, Codex và Antigravity cùng các cổng trong CLI; nó phát hiện và chặn các thao tác vi phạm mà hook nhìn thấy, nhưng không cô lập hệ điều hành. Hãy dùng kèm chế độ sandbox/phân quyền có sẵn của công cụ AI bạn chọn.
+- **Task Amnesia & Scope Creep:** AI agents quickly lose track of earlier requirements, hallucinate missing contexts, and silently drop edge cases as conversations grow long.
+- **Premature Coding ("Cowboy Coding"):** Agents rush into generating production code immediately upon reading a prompt, completely skipping requirements analysis, architecture design, and data modeling.
+- **Fake Test Passes & Metric Gaming:** Agents frequently fabricate synthetic `"PASS"` claims or invent tautological test assertions that never actually run in a real subprocess.
+- **Zero Blast Radius Failures:** Modifying one file silently breaks unstated assumptions in sibling modules, or pollutes umbrella workspaces containing multiple unrelated repositories.
+- **Token Bleed & Infinite Repair Loops:** When encountering syntax or runtime errors, agents spin in endless trial-and-error edits, burning through hundreds of thousands of tokens without making structural progress.
 
 ---
 
-## 3. Tại sao nên chọn Sen? (Best-of-the-Best Highlights)
+## 2. The Purpose of Sen: Discipline Meets Autonomy
 
-- **Tự động nhận diện & Kích hoạt 0 câu nhắc thừa:** Tự động phát hiện yêu cầu phát triển phần mềm song ngữ Việt–Anh, tự quét khảo sát dự án sẵn có (Brownfield Repo Audit §2.3), phân loại quy trình thích ứng Dual-Mode (`WF_FAST | WF_MICRO | WF_STANDARD | WF_CRITICAL`) và tuyên bố mục tiêu pha mà không cần nhắc lại.
-- **Tường lửa ghi mã tiền thi hành:** Hook chặn ghi mã nguồn và manifest trong các pha chuẩn bị (`P0..P3`). AI phải hoàn thành và được duyệt tài liệu yêu cầu, kiến trúc trước khi được phép đụng vào code.
-- **27 Vai trò Kỹ sư & Phản biện Trung thực:** Bắt buộc tách biệt vai trò (`author_role != reviewer_role`). Các đánh giá AI không có kiểm chứng độc lập sẽ tự động bị hạ cấp xuống `SELF_REVIEW` kèm cảnh báo minh bạch.
-- **Ma trận truy xuất nguồn gốc 6 liên kết:** Đối soát chặt chẽ chuỗi `Requirement -> Component -> Task -> File -> Evidence -> Release` trong `docs/traceability-matrix.md`.
-- **Chuỗi băm bằng chứng kiểm thử mật mã:** Mọi kết quả thực thi kiểm thử và build thật được lưu vào sổ cái chống sửa lén (sửa sẽ bị phát hiện) SQLite WAL 8 bảng có băm SHA-256 (`.sen/state.db`).
-- **Phân tích tác động thay đổi 1 lần dùng (CIA):** Tài liệu kiến trúc sau khi được duyệt sẽ bị khóa băm. Mọi thay đổi cấu trúc sau đó bắt buộc phải lập hồ sơ phân tích tác động 10 chiều (`CIA-*`) trước khi mở khóa.
-- **Cách ly đa dự án:** Tự động định vị dự án con gần nhất và cơ chế bảo vệ thư mục mẹ giúp ngăn tình trạng nhiễm chéo tài liệu và trạng thái giữa các dự án con.
-- **Quản trị phiên bản tiêu chuẩn độc lập (Phần II):** Mỗi dự án được ghim phiên bản tiêu chuẩn riêng (`applied_ssds_version`) có chữ ký điện tử. Nâng cấp chuẩn toàn cục không bao giờ làm phá vỡ các dự án cũ đang vận hành.
+**Sen** is not just another code generation tool. **Sen is an AI-Native Software Engineering & Quality Governance Referee**.
+
+Sen acts as a strict supervisor that enforces established software engineering disciplines on top of any AI assistant. It bridges the gap between raw LLM intelligence and enterprise-grade reliability by embedding the **SEN SOFTWARE DEVELOPMENT STANDARD (`SEN-STD-SDLC-001 v1.1.0`, 7 Parts / 28 Sections)** into a signed, tamper-evident local state machine.
+
+With Sen, an AI assistant is no longer an erratic solo coder, but an accountable, role-based engineering team governed by hook-enforced write firewalls, cryptographic evidence chains, and strict human approval checkpoints.
+
+In short, Sen does four things:
+
+1. **Requirement ledger:** every request is recorded verbatim (`sen intake`) and must carry evidence before it counts as done.
+2. **Scope and test locks:** each task declares the files it may change (`sen begin`); existing tests are locked, so the AI cannot edit a test just to make it pass.
+3. **Real verification gate:** only test/build results that `sen verify` itself ran are recorded as evidence; an AI saying "PASS" counts for nothing.
+4. **Human gate:** risky actions (DB schema changes, data deletion, secrets, payments, Sen governance commands) always wait for a human decision.
+
+**Sen is not a sandbox.** It works through Claude Code, Codex and Antigravity hooks plus its own CLI gates; it detects and blocks violations those hooks can see, but it does not isolate the operating system. Use it together with your AI tool's own sandbox and permission modes.
 
 ---
 
-## 4. Menu Cài Đặt Nhanh & Điều Hướng
+## 3. Why Choose Sen? (Best-of-the-Best Highlights)
 
-| Hướng dẫn | Tài liệu |
+- **Zero-Prompt Automatic SDLC Activation:** Automatically detects software development requests in bilingual Vietnamese and English, runs Brownfield Repository Audits (§2.3), bootstraps Dual-Mode adaptive workflows (`WF_FAST | WF_MICRO | WF_STANDARD | WF_CRITICAL`), and declares phase objectives without requiring human prompts.
+- **Pre-Execution Write Firewall:** Hooks block writes to production source files and manifests during planning and design phases (`P0..P3`). The AI must finish and get approval for requirements and architecture before it edits code.
+- **27 Engineering Roles & Honest Review:** Enforces separation of duties (`author_role != reviewer_role`). Unverified AI claims are automatically downgraded to `SELF_REVIEW` with transparent disclosure.
+- **6-Link Traceability Matrix:** Checks full traceability across `Requirement -> Component -> Task -> File -> Evidence -> Release` in `docs/traceability-matrix.md`.
+- **Cryptographic Evidence Chain:** Every test execution and build verification is recorded in a tamper-evident SHA-256 hash-chained SQLite WAL ledger (`.sen/state.db`).
+- **One-Shot Change Impact Analysis (CIA):** Approved architecture baselines are locked by SHA-256 hash. Any subsequent structural modification strictly requires a 10-dimension `CIA-*` impact evaluation (§17).
+- **Multi-Project Isolation:** Target-path nearest-project resolution and umbrella workspace guards prevent sibling repositories from contaminating one another.
+- **Independent Standard Versioning (Part II):** Each project pins its own `applied_ssds_version` signed in `.sen/config.json`. Upgrading the global standard never silently breaks existing projects.
+
+---
+
+## 4. Modular Installation Hub
+
+| Guide | Document |
 |---|---|
 | Windows (PowerShell) | [docs/installation/windows.md](docs/installation/windows.md) |
 | Linux & macOS (POSIX) | [docs/installation/linux-macos.md](docs/installation/linux-macos.md) |
 | Google Antigravity IDE | [docs/installation/antigravity-ide.md](docs/installation/antigravity-ide.md) |
 | VSCode, Cursor | [docs/installation/vscode-cursor.md](docs/installation/vscode-cursor.md) |
-| Claude Code, Codex & chế độ tự hành / mission | [docs/installation/claude-codex-autonomy.md](docs/installation/claude-codex-autonomy.md) |
-| Xử lý sự cố (Troubleshooting) | [docs/installation/troubleshooting.md](docs/installation/troubleshooting.md) |
+| Claude Code, Codex, autonomy & missions | [docs/installation/claude-codex-autonomy.md](docs/installation/claude-codex-autonomy.md) |
+| Troubleshooting | [docs/installation/troubleshooting.md](docs/installation/troubleshooting.md) |
 
-### Cài đặt
+### Installation
 
-Kho chính của Sen-VN: **GitLab** — [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN). Bản sao trên **GitHub**: [https://github.com/tunbhstudy/Sen-VN](https://github.com/tunbhstudy/Sen-VN) (cùng mã nguồn; issue, bản phát hành và trình cài đặt lấy theo kho GitLab).
+The primary Sen-VN repository is on **GitLab**: [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN). A **GitHub** mirror lives at [https://github.com/tunbhstudy/Sen-VN](https://github.com/tunbhstudy/Sen-VN) (same source; issues, releases and the installers follow the GitLab project).
 
-**Cách 1 — Clone và tự build (khuyên dùng, cần Git và Go 1.26+):**
+**Option 1 — Clone and build (recommended; needs Git and Go 1.26+):**
 ```bash
 git clone https://gitlab.com/developer.fs.0110/Sen-VN.git
 cd Sen-VN
-setup          # Windows: build sen.exe từ mã nguồn vào .cache\bin, cài vào %LOCALAPPDATA%\Programs\sen\bin, thêm vào PATH
-./setup.sh     # macOS & Linux: build vào .cache/bin, cài vào ~/.local/bin
+setup          # Windows: builds sen.exe from source into .cache\bin, installs it to %LOCALAPPDATA%\Programs\sen\bin and adds it to PATH
+./setup.sh     # macOS & Linux: builds into .cache/bin and installs to ~/.local/bin
 ```
-`setup` tự truyền thư mục clone cho trình cài đặt (`--from-clone` / `-FromClone`) nên cần có Go; không có Go thì nó báo lỗi, khi đó dùng Cách 2. Trình cài đặt không bao giờ tự đoán bản clone: chạy thẳng `scripts/install-sen.sh` hay `scripts\install-sen.ps1` mà không kèm cờ thì luôn tải bản phát hành. Với cờ, nó chỉ build và liên kết plugin Antigravity khi thư mục là bản clone Sen-VN thuộc về bạn (không phải symlink/junction, người khác không ghi được). Đừng build `sen.exe` ra thư mục gốc repo: tệp đó che bản `sen` thật trong lệnh hook và bị Sen coi là can thiệp hook.
+`setup` passes its own clone folder to the installer (`--from-clone` / `-FromClone`), so it needs Go; without Go it stops with an error, and you can use Option 2 instead. The installer never guesses the clone: running `scripts/install-sen.sh` or `scripts\install-sen.ps1` directly without the flag always downloads the release. With the flag, it builds and links the Antigravity plugin only when the folder is a Sen-VN clone you own (not a symlink or junction, and not writable by other users). Do not build `sen.exe` into the repository root: it would shadow the real `sen` in hook commands, and Sen treats it as hook tampering.
 
-**Cách 2 — Cài 1 lệnh từ bản phát hành (chỉ dùng được khi kho GitLab để công khai và bản phát hành có gắn tệp build + `checksums.txt`):**
+**Option 2 — One-line install from a release (works only when the GitLab project is public and the release has build assets plus `checksums.txt` attached):**
 ```powershell
 irm https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.ps1 | iex
 ```
 ```bash
 curl -fsSL https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.sh | sh
 ```
-Script tải `sen-<os>-<arch>` cùng `checksums.txt` từ bản phát hành mới nhất trên GitLab và kiểm SHA-256 trước khi cài. Muốn tải từ kho khác (ví dụ bản fork của bạn) thì đặt biến `SEN_RELEASE_REPO=<nhóm>/<dự-án>` (tên cũ `SEN_GITHUB_REPO` vẫn dùng được); agent AI không được phép tự đặt hai biến này.
+The script downloads `sen-<os>-<arch>` and `checksums.txt` from the latest GitLab release and checks the SHA-256 before installing. To download from another project (for example your fork), set `SEN_RELEASE_REPO=<group>/<project>` (the old name `SEN_GITHUB_REPO` still works); AI agents are not allowed to set either variable.
 
-**Sau khi cài — chạy `sen init` trong từng dự án:** lệnh này tạo sổ cái `.sen/` và nối hook cho Claude Code (`.claude/settings.json` + `CLAUDE.md`) và Codex (`.codex/hooks.json`); thêm `--agy-hooks` nếu dùng Antigravity.
+### Using Sen vs. developing Sen
 
-Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).
+- **To use Sen you only need the `sen` binary.** Install it with one of the options above; you do not need to keep a clone. Go leaves every `_test.go` file out of the build, so the installed `sen` contains no test code.
+- **The repository is for building from source and for contributors.** The tests (unit tests next to the code in `internal/` and `cmd/`, end-to-end tests in `tests/e2e/`) only prove that Sen itself works; CI runs them with `go test -tags=sentest ./...`.
+- **Running Sen from source without a downloaded binary.** Sen is written in Go, so it always runs as a compiled binary, but you can build it yourself from the source you have read:
+  1. `setup` / `./setup.sh` (or `scripts/install-sen.ps1 -FromClone .` / `scripts/install-sen.sh --from-clone .`): builds from the clone and installs `sen` on PATH. Use this one for hooks.
+  2. `bin/sen.cmd` (Windows) or `./bin/sen` inside the clone: builds into `.cache/bin` on first use, then runs it; handy for manual commands without installing.
+  3. `go run ./cmd/sen <command>`: rebuilds into a temporary folder on every call; fine for a quick try, but do not use it for `sen init`, because hooks must point at a binary that stays in place.
 
-### Đa Harness & Làm Việc Không Người Trực (v1.8.0)
+**After installing, run `sen init` in each project:** it creates the `.sen/` ledger and wires hooks for Claude Code (`.claude/settings.json` + `CLAUDE.md`) and Codex (`.codex/hooks.json`). Add `--agy-hooks` for Antigravity.
 
-- **Multi-Harness Hooks:** `sen init` mặc định nối hook cho Claude Code và Codex (`--harness` all|claude|codex|agy|none); cùng một trọng tài Sen cho Antigravity, Claude Code và Codex — đổi công cụ bất kỳ lúc nào mà không mất kỷ luật.
-- **Unattended Autonomy Mode:** `sen status --autonomy on` (chỉ người dùng được bật) hoặc biến môi trường `SEN_AUTONOMY` — Sen tự duyệt thao tác thường (có ghi vết) và không bao giờ đứng chờ bạn. Chỉ 3 nhóm phải chờ người: đổi schema DB / xóa dữ liệu, secret, thanh toán; agent cũng không bao giờ được tự duyệt lệnh quản trị.
-- **Decision Queue:** thao tác quan trọng được xếp hàng thay vì bật hộp thoại chặn; agent làm tiếp phần còn lại. Xem `sen status --decisions`, duyệt `sen status --decide "D-1=approve,D-2=reject"`.
-- **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` tách mục tiêu thành checklist và giao lần lượt cho Claude Code / Codex chạy headless; mục chỉ tính là xong khi sổ cái Sen có task VERIFIED. Hạn dừng `--until` 07:00, theo dõi `sen mission status`, dừng `sen mission stop`, báo cáo `sen mission report`.
-- **Verification Timeout Option:** `sen status --set-timeout <giây>` (30–7200) đổi thời gian chờ của `sen verify`/`sen done` và tự ký lại cấu hình; là lệnh quản trị nên cần người xác nhận.
-- **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, 7 vòng gia cố bảo mật độc lập — xem [Release Notes v1.8.0](docs/releases/v1.8.0.md) và [CHANGELOG.md](CHANGELOG.md).
-- **Human Confirmation Code (v1.8.1):** lệnh chỉ dành cho người (`--decide`, `--autonomy`, `sen mission start`, `--rekey-hmac`) yêu cầu gõ lại mã 6 ký tự hiện trên console hiển thị; agent tự mở console ẩn không duyệt được — xem [Release Notes v1.8.1](docs/releases/v1.8.1.md).
+**Native Google Antigravity IDE plugin:**
+```bash
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git .agents/plugins/sen-vn
+```
+
+For complete options and detailed environment setup, visit [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).
+
+### Multi-Harness & Unattended Work (v1.8.0)
+
+- **Multi-Harness Hooks:** `sen init` wires Claude Code and Codex hooks by default (`--harness` all|claude|codex|agy|none); one Sen referee for Antigravity, Claude Code and Codex — switch tools any time without losing discipline.
+- **Unattended Autonomy Mode:** `sen status --autonomy on` (human-only) or env `SEN_AUTONOMY` — Sen auto-approves ordinary actions (audited) and never blocks on you. Only 3 categories wait for a human: DB schema change / data deletion, secrets, payments; the agent can never self-approve governance commands either.
+- **Decision Queue:** critical actions are queued instead of a blocking popup; the agent keeps working. Review `sen status --decisions`, resolve `sen status --decide "D-1=approve,D-2=reject"`.
+- **Sen Mission Orchestrator:** `sen mission start --goal "..." --detach` splits a goal into a checklist and drives headless Claude Code / Codex item by item; an item is done only when the Sen ledger shows a VERIFIED task. Deadline `--until` 07:00, track `sen mission status`, stop `sen mission stop`, report `sen mission report`.
+- **Verification Timeout Option:** `sen status --set-timeout <seconds>` (30–7200) changes the `sen verify`/`sen done` timeout and re-signs the config; it is a governance command, so a human must confirm it.
+- **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, seven independent security-hardening rounds — see [Release Notes v1.8.0](docs/releases/v1.8.0.md) (Vietnamese) and [CHANGELOG.md](CHANGELOG.md).
+- **Human Confirmation Code (v1.8.1):** human-only commands (`--decide`, `--autonomy`, `sen mission start`, `--rekey-hmac`) ask you to type back a 6-character code shown on a visible console; an agent launching sen in a hidden console cannot approve — see [Release Notes v1.8.1](docs/releases/v1.8.1.md) (Vietnamese).
 
 ---
 
-## 5. Quy Trình Làm Việc Cơ Bản
+## 5. Basic Workflow
 
-Sau `sen init`, hook tự nhắc AI đi theo vòng lặp dưới đây; bạn cũng có thể gõ trực tiếp.
+After `sen init`, hooks steer the AI through the loop below; you can also type the commands yourself.
 
-| Lệnh | Việc nó làm |
+| Command | What it does |
 |---|---|
-| `sen brief` | Tóm tắt trạng thái dự án, yêu cầu còn mở và pha SDLC hiện tại khi bắt đầu phiên. |
-| `sen intake --quote "..." --req "..."` | Ghi yêu cầu nguyên văn của người dùng vào sổ cái (`R1`, `R2`...). |
-| `sen begin <task> --reqs R1 --files a.go,a_test.go` | Mở task, gắn yêu cầu và khóa phạm vi tệp được sửa. |
-| `sen verify <task> -- <lệnh test>` | Chạy test thật, ghi bằng chứng có băm; tối đa 3 vòng sửa. |
-| `sen undo [task]` | Khôi phục từng byte các tệp của task đang mở về ảnh chụp lúc `sen begin`. |
-| `sen done [--push]` | Kiểm tra mọi yêu cầu đã có bằng chứng, chạy cổng comment/bảo mật/tài liệu; với `--push` thì commit và push. |
-| `sen status` | Xem sổ cái; các lệnh quản trị chỉ người dùng được chạy (`--decide`, `--autonomy`...). |
-| `sen sdlc ...` | Máy trạng thái 10 pha `P0..P9` cho dự án nhóm/doanh nghiệp: phân loại quy trình, review, cổng pha. |
-| `sen mission ...` | Giao một mục tiêu dài cho Claude Code/Codex chạy không người trực, chỉ tính xong khi có task VERIFIED. |
+| `sen brief` | Summarises project state, open requirements and the current SDLC phase at session start. |
+| `sen intake --quote "..." --req "..."` | Records the user's request verbatim in the ledger (`R1`, `R2`...). |
+| `sen begin <task> --reqs R1 --files a.go,a_test.go` | Opens a task, links requirements and locks the file scope. |
+| `sen verify <task> -- <test command>` | Runs the real tests and records hashed evidence; at most 3 repair rounds. |
+| `sen undo [task]` | Restores the open task's files byte-for-byte to the snapshot taken at `sen begin`. |
+| `sen done [--push]` | Checks every requirement has evidence, runs the comment/security/doc gates; with `--push` it commits and pushes. |
+| `sen status` | Shows the ledger; governance flags are human-only (`--decide`, `--autonomy`...). |
+| `sen sdlc ...` | The 10-phase `P0..P9` state machine for team/enterprise projects: workflow classification, reviews, phase gates. |
+| `sen mission ...` | Hands a long goal to Claude Code/Codex to run unattended; an item is done only with a VERIFIED task. |
 
-Dự án cá nhân mặc định chạy `WF_FAST` (chỉ `P5 -> P6`, không cần tài liệu `P0..P3`); dự án nhóm hoặc lĩnh vực trọng yếu tự nâng lên `WF_STANDARD`/`WF_CRITICAL`.
+Personal projects default to `WF_FAST` (only `P5 -> P6`, no `P0..P3` documents); team projects or critical domains escalate to `WF_STANDARD`/`WF_CRITICAL`.
 
 ---
 
-## 6. Tổng Quan Kiến Trúc Kỹ Thuật
+## 6. Architectural Overview
 
-Sen-VN được viết bằng Go thuần (không CGO, không cần Docker; chỉ phụ thuộc `modernc.org/sqlite` và `golang.org/x/sys`), vận hành trên sổ cái **SQLite WAL 8 bảng** và **9 lệnh CLI lõi** (cộng `sen mission` cho chế độ không người trực):
+Sen-VN is built with pure Go (no CGO, no Docker; its only direct dependencies are `modernc.org/sqlite` and `golang.org/x/sys`) backed by an **8-table SQLite WAL ledger** and **9 core CLI commands** (plus `sen mission` for unattended work):
 
 ```mermaid
 graph TD
@@ -144,19 +158,19 @@ graph TD
     classDef engine fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#0f172a;
     classDef ledger fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#0f172a;
 
-    subgraph Hooks ["Vòng đời Hook Antigravity"]
-        H1["PreInvocation: Nhận diện ý định & Khảo sát Brownfield"]:::client
-        H2["PreToolUse: Tường lửa ghi mã & Bảo vệ quyền con người"]:::firewall
-        H3["Stop: Chặn dừng khi task dở dang & Đồng bộ trạng thái"]:::client
+    subgraph Hooks ["Lifecycle Adapters"]
+        H1["PreInvocation: Intent & Brownfield Audit"]:::client
+        H2["PreToolUse: Write Firewall & Privilege Guard"]:::firewall
+        H3["Stop: Task Completion & State Sync"]:::client
     end
 
-    subgraph Core ["Động cơ Lõi Sen (9 Lệnh CLI)"]
+    subgraph Core ["Sen Engine (9 Commands)"]
         C1["sen init / brief / intake"]:::engine
         C2["sen begin / verify / undo / done / status"]:::engine
-        C3["sen sdlc (Máy trạng thái 10 Pha & Quản trị SSDS)"]:::engine
+        C3["sen sdlc (10-Phase State Machine & Governance)"]:::engine
     end
 
-    subgraph Storage ["Sổ cái Bền vững SQLite WAL (8 Bảng)"]
+    subgraph Storage ["SQLite WAL Ledger (8 Tables)"]
         S1[("evidence, requirements, rules, snapshots")]:::ledger
         S2[("ssds_project, ssds_phases, ssds_governance, tasks")]:::ledger
     end
@@ -170,36 +184,29 @@ graph TD
 
 ---
 
-### Các Tiêu Chuẩn Kiểm Định Cốt Lõi (Core Standards)
+## 7. Roadmap & Direction
 
-- **Documentation Sync Gate Standard (`SEN-STD-DOC-001`):** Cổng tự động kiểm tra đối chiếu tính đồng bộ giữa các tính năng mới trong `CHANGELOG.md` và các tệp tài liệu `README.md`, `README.vi.md` trong `sen verify` và `sen done`. Chặn hoàn thành phiên nếu phát hiện thiếu tài liệu hướng dẫn.
-- **Web Anti-Inspect Source Guard Standard (`SEC-WEB-GUARD-01`):** Tiêu chuẩn an ninh đối kháng chống lộ mã nguồn web, tự động bật trên các dự án web với 4 lớp phòng vệ (`contextmenu`, phím tắt `F12`, bẫy `debugger`), tự động miễn trừ trên `localhost` / `127.0.0.1`.
-- **10-Minute Stalled Process Watchdog & Process-Tree Cleanup:** Cơ chế giám sát tiến trình nền qua `executeFilteredSubprocess`, tự động hủy toàn bộ cây tiến trình bị treo quá 10 phút và phát tín hiệu chẩn đoán tự sửa lỗi.
+**Direction:** Sen is focusing on being a lightweight **evidence referee** for any AI coding tool. The core is the requirement ledger, scope/test locks, the `sen verify` gate and the human gate. Heavier parts such as the `P0..P9` SDLC, the web SEO standard and `SEC-WEB-GUARD-01` will gradually become optional packs so small projects do not carry them. Sen complements, rather than replaces, the sandbox and auto modes built into Claude Code, Codex and Antigravity.
 
----
+**Available today (v1.8.x):** multi-harness hooks for Claude Code/Codex/Antigravity, autonomy mode with a decision queue, `sen mission`, human confirmation codes, installers that build from source via `--from-clone`, GitLab CI.
 
-## 7. Lộ Trình & Định Hướng
+**Next (in priority order, subject to change):**
 
-**Định hướng:** Sen tập trung trở thành **trọng tài bằng chứng** gọn nhẹ cho mọi công cụ AI lập trình. Phần lõi gồm sổ cái yêu cầu, khóa phạm vi/test, cổng `sen verify` và cổng con người. Các phần nặng hơn như SDLC `P0..P9`, chuẩn SEO web và `SEC-WEB-GUARD-01` sẽ dần tách thành gói tùy chọn để dự án nhỏ không phải gánh. Sen bổ sung chứ không thay thế sandbox và chế độ tự hành có sẵn của Claude Code, Codex, Antigravity.
-
-**Đã có (v1.8.x):** hook đa harness Claude Code/Codex/Antigravity, chế độ tự hành với hàng chờ quyết định, `sen mission`, mã xác nhận người dùng, trình cài đặt build từ mã nguồn qua `--from-clone`, CI trên GitLab.
-
-**Lộ trình tiếp theo (theo thứ tự ưu tiên, có thể thay đổi):**
-
-1. Gia cố thêm cách nối hook và luồng cài đặt.
-2. Bản phát hành trên GitLab kèm tệp build, `checksums.txt` và chữ ký, để cài một lệnh dùng được.
-3. Nâng cổng tài liệu `SEN-STD-DOC-001`: so phiên bản với mã, so lệnh/cờ với usage, phát hiện link nội bộ gãy, bao cả `README.en.md` và `docs/installation`.
-4. Lệnh `sen uninstall` và tài liệu tiếng Anh đầy đủ.
-5. Xuất báo cáo bằng chứng có chữ ký để chia sẻ cho người review.
-6. Hướng dẫn kết hợp với sandbox/auto mode gốc của Claude Code và Codex.
-7. Tách lõi trọng tài và các gói tùy chọn.
+1. Further harden hook wiring and the install flow.
+2. GitLab releases with build assets, `checksums.txt` and signatures, so the one-line install works.
+3. Upgrade the `SEN-STD-DOC-001` docs gate: compare versions with the code, commands/flags with usage, detect broken internal links, and cover `README.md` and `docs/installation`.
+4. A `sen uninstall` command and English versions of the installation guides.
+5. Signed evidence report export for reviewers.
+6. Guidance for combining Sen with Claude Code and Codex native sandbox/auto modes.
+7. Split the referee core from optional packs.
 
 ---
 
-## 8. Giấy Phép & Đóng Góp
+## 8. License & Community
 
-- **Giấy phép:** Mã nguồn mở theo giấy phép [MIT License](LICENSE).
-- **Kho lưu trữ chính thức (GitLab):** [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN)
-- **Bản sao GitHub:** [https://github.com/tunbhstudy/Sen-VN](https://github.com/tunbhstudy/Sen-VN)
-- **Văn bản quy chuẩn:** SEN-STD-SDLC-001 v1.1.0 (`internal/ssds/versions/v1.1.0/standard.md`), bản gốc v1.0.0 (`internal/ssds/versions/v1.0.0/standard.md`).
-- **Danh mục phiên bản phát hành:** [docs/releases/README.md](docs/releases/README.md).
+- **License:** Open-source under the [MIT License](LICENSE).
+- **Official Repository (GitLab):** [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN)
+- **GitHub mirror:** [https://github.com/tunbhstudy/Sen-VN](https://github.com/tunbhstudy/Sen-VN)
+- **Standard Reference:** SEN-STD-SDLC-001 v1.1.0 (`internal/ssds/versions/v1.1.0/standard.md`), original v1.0.0 (`internal/ssds/versions/v1.0.0/standard.md`).
+- **All Releases:** [docs/releases/README.md](docs/releases/README.md).
+

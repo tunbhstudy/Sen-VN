@@ -1,5 +1,5 @@
-// Tệp ssds_adversarial_hardening_test.go kiểm thử đối kháng toàn bộ 12 phát hiện bảo mật (3 P0, 4 P1, 4 P2, 1 P3) của SSDS v1.0.0.
-package senmvp_test
+// Tệp sdlc_adversarial_test.go kiểm thử đối kháng toàn bộ 12 phát hiện bảo mật (3 P0, 4 P1, 4 P2, 1 P3) của SSDS v1.0.0.
+package e2e_test
 
 import (
 	"encoding/json"

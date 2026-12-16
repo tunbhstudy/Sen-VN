@@ -1,5 +1,5 @@
-// Tệp v14_allow_edit_tests_test.go kiểm thử cơ chế mở khóa sửa tệp test cũ có xác nhận người dùng (--allow-edit-tests) và giữ bất biến tư liệu gốc.
-package senmvp_test
+// Tệp locked_tests_unlock_test.go kiểm thử cơ chế mở khóa sửa tệp test cũ có xác nhận người dùng (--allow-edit-tests) và giữ bất biến tư liệu gốc.
+package e2e_test
 
 import (
 	"os"

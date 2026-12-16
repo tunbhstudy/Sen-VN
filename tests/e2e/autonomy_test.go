@@ -1,5 +1,5 @@
-// Tệp v16_frictionless_autonomy_test.go kiểm thử cơ chế tự hành mượt giảm popup Accept, chống tự lách sau khi Deny và lọc sản phẩm biên dịch khỏi __BASELINE__ của Sen-VN v1.6.0.
-package senmvp_test
+// Tệp autonomy_test.go kiểm thử cơ chế tự hành mượt giảm popup Accept, chống tự lách sau khi Deny và lọc sản phẩm biên dịch khỏi __BASELINE__ của Sen-VN v1.6.0.
+package e2e_test
 
 import (
 	"fmt"

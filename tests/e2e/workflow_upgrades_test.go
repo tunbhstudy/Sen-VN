@@ -1,5 +1,5 @@
-// Tệp e2e_v11_test.go kiểm thử tích hợp đầu-cuối (E2E) toàn bộ 9 hạng mục nâng cấp của Sen-VN v1.1.0 trên tệp thực thi sen.
-package senmvp_test
+// Tệp workflow_upgrades_test.go kiểm thử tích hợp đầu-cuối (E2E) toàn bộ 9 hạng mục nâng cấp của Sen-VN v1.1.0 trên tệp thực thi sen.
+package e2e_test
 
 import (
 	"encoding/json"

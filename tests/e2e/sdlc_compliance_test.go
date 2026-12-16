@@ -1,5 +1,5 @@
-// Tệp ssds_compliance_test.go kiểm thử đối kháng đầu-cuối (Suites 1–5) cho động cơ SEN-STD-SDLC-001 (SSDS v1.0.0).
-package senmvp_test
+// Tệp sdlc_compliance_test.go kiểm thử đối kháng đầu-cuối (Suites 1–5) cho động cơ SEN-STD-SDLC-001 (SSDS v1.0.0).
+package e2e_test
 
 import (
 	"os"

@@ -1,5 +1,5 @@
-// Tệp v14_workspace_upstream_test.go kiểm thử dựng khung --workspace-layout, ổn định HMAC qua Junction và đồng bộ thượng nguồn an toàn.
-package senmvp_test
+// Tệp workspace_upstream_test.go kiểm thử dựng khung --workspace-layout, ổn định HMAC qua Junction và đồng bộ thượng nguồn an toàn.
+package e2e_test
 
 import (
 	"os"

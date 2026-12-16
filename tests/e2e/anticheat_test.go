@@ -1,5 +1,5 @@
-// Tệp e2e_anticheat_test.go kiểm thử đầu-cuối các kịch bản chống gian lận của Sen-VN (khóa test, phạm vi tệp, lọc bí mật, undo).
-package senmvp_test
+// Tệp anticheat_test.go kiểm thử đầu-cuối các kịch bản chống gian lận của Sen-VN (khóa test, phạm vi tệp, lọc bí mật, undo).
+package e2e_test
 
 import (
 	"bytes"
@@ -16,7 +16,17 @@ import (
 
 var compiledSenBin string
 
+// TestMain chuyển thư mục làm việc về gốc repo (test nằm ở tests/e2e nhưng đọc plugin.json, hooks.json, scripts/ và build ./cmd/sen
+// theo đường dẫn tương đối từ gốc), rồi build sen một lần cho cả gói.
 func TestMain(m *testing.M) {
+	if err := os.Chdir(filepath.Join("..", "..")); err != nil {
+		fmt.Fprintf(os.Stderr, "cannot change to the repository root: %v\n", err)
+		os.Exit(1)
+	}
+	if _, err := os.Stat(filepath.Join("cmd", "sen")); err != nil {
+		fmt.Fprintf(os.Stderr, "tests/e2e must run from inside the Sen-VN repository: %v\n", err)
+		os.Exit(1)
+	}
 	tmpDir, err := os.MkdirTemp("", "sen-e2e-bin-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mkdirtemp failed: %v\n", err)
@@ -40,6 +50,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// runSen chạy binary sen đã build trong workDir với stdin/env tùy chọn, trả về output gộp và mã thoát.
 func runSen(t *testing.T, workDir, stdinText string, extraEnv []string, args ...string) (string, int) {
 	t.Helper()
 	cmd := exec.Command(compiledSenBin, args...)
@@ -63,6 +74,7 @@ func runSen(t *testing.T, workDir, stdinText string, extraEnv []string, args ...
 	return out.String(), code
 }
 
+// mustSenOK chạy sen và dừng test ngay nếu lệnh không thoát với mã 0.
 func mustSenOK(t *testing.T, workDir string, args ...string) string {
 	t.Helper()
 	out, code := runSen(t, workDir, "", nil, args...)
@@ -72,6 +84,7 @@ func mustSenOK(t *testing.T, workDir string, args ...string) string {
 	return out
 }
 
+// writeRepoFile ghi tệp theo đường dẫn tương đối trong repo thử, tự tạo thư mục cha.
 func writeRepoFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))

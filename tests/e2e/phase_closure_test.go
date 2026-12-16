@@ -1,5 +1,5 @@
-// Tệp v14_proactive_security_hardening_test.go kiểm thử đầu-cuối 3 cơ chế: thúc đóng pha P5->P6, chặn mã đi tắt và chống ngộ nhận Unit Test.
-package senmvp_test
+// Tệp phase_closure_test.go kiểm thử đầu-cuối 3 cơ chế: thúc đóng pha P5->P6, chặn mã đi tắt và chống ngộ nhận Unit Test.
+package e2e_test
 
 import (
 	"path/filepath"
