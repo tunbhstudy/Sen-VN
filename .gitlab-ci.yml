@@ -1,0 +1,54 @@
+# CI cho kho chính GitLab: go vet, toàn bộ bộ test (-tags=sentest bật các override chỉ dành cho test) và build bản production.
+# Linux là cổng bắt buộc và là nơi duy nhất chạy các test sh của scripts/install-sen.sh (máy Windows không có sh).
+# Windows chạy trên nhánh mặc định, được phép đỏ vì runner Windows của gitlab.com còn beta và tốn phút CI hơn.
+
+workflow:
+  rules:
+    # Một pipeline cho merge request, một pipeline cho push lên nhánh; không chạy trùng khi nhánh đã có merge request mở.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+stages:
+  - test
+
+variables:
+  CGO_ENABLED: "0"
+  GOFLAGS: "-mod=readonly"
+  GOWORK: "off"
+
+test:linux:
+  stage: test
+  image: golang:1.26-bookworm
+  timeout: 30m
+  before_script:
+    - go version
+    - command -v sh git find
+    # Một số test tạo kho git tạm; đặt danh tính commit để không phụ thuộc cấu hình của runner.
+    - git config --global user.email "ci@sen-vn.invalid"
+    - git config --global user.name "Sen-VN CI"
+  script:
+    - go vet -tags=sentest ./...
+    - go test -tags=sentest -count=1 -timeout 25m ./...
+    - go build -trimpath -o /tmp/sen ./cmd/sen
+
+test:windows:
+  stage: test
+  tags:
+    - saas-windows-medium-amd64
+  timeout: 45m
+  allow_failure: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - choco install golang -y --no-progress
+    - $env:Path = "C:\Program Files\Go\bin;$env:Path"
+    - go version
+    - git config --global user.email "ci@sen-vn.invalid"
+    - git config --global user.name "Sen-VN CI"
+  script:
+    # PowerShell không tự dừng khi lệnh ngoài trả mã lỗi, nên kiểm $LASTEXITCODE sau từng bước.
+    - go vet -tags=sentest ./...; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - go test -tags=sentest -count=1 -timeout 40m ./...; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - go build -trimpath -o "$env:TEMP\sen.exe" ./cmd/sen; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

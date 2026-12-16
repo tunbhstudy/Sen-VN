@@ -18,3 +18,5 @@
 | `REV-013` | `REVIEW` | `P6` | `MAJOR` | `INDEPENDENT_AI_REVIEW` | `PASS` | `true` | `3c89e44f525b` |
 | `REV-014` | `REVIEW` | `P6` | `MAJOR` | `INDEPENDENT_AI_REVIEW` | `PASS` | `true` | `d0f578aac217` |
 | `REV-015` | `REVIEW` | `P6` | `MAJOR` | `INDEPENDENT_AI_REVIEW` | `PASS` | `true` | `7524dfe6fc5b` |
+| `REV-016` | `REVIEW` | `P6` | `MAJOR` | `INDEPENDENT_AI_REVIEW` | `PASS` | `true` | `17a1c0bf9d62` |
+| `REV-017` | `REVIEW` | `P6` | `MAJOR` | `INDEPENDENT_AI_REVIEW` | `PASS` | `true` | `ae733c47ffdd` |

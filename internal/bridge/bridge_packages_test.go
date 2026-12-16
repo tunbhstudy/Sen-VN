@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/developerfs0110/Sen-VN/internal/bridge"
+	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
 // initLocalGitSkillRepo khởi tạo một kho Git cục bộ thật chứa tệp SKILL.md và trả về mã băm commit HEAD 40 ký tự.
@@ -110,8 +111,11 @@ func TestPackagesFallbackInstallAndWorkspaceUpdateWithRollback(t *testing.T) {
 	if err := bridge.RunWorkspaceUpdate(context.Background(), ws, &out); err != nil {
 		t.Fatalf("RunWorkspaceUpdate v2 failed: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "v1.7.0") {
-		t.Fatalf("expected update check output to report v1.7.0, got:\n%s", out.String())
+	// Server giả trả v1.3.0 (cũ hơn bản đang chạy) nên phải báo "up-to-date" với đúng CurrentVersion,
+	// không gắn cứng một số phiên bản để test không vỡ mỗi lần nâng version.
+	wantUpToDate := "Sen-VN CLI is up-to-date (v" + workspace.CurrentVersion + ")"
+	if !strings.Contains(out.String(), wantUpToDate) {
+		t.Fatalf("expected update check output to contain %q, got:\n%s", wantUpToDate, out.String())
 	}
 	updatedMD, _ := os.ReadFile(filepath.Join(ws, ".agents", "skills", "ffmpeg-skill", "SKILL.md"))
 	if string(updatedMD) != "# FFmpeg Skill v2\n" {
