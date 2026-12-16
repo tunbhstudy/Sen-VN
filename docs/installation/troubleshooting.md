@@ -14,9 +14,9 @@ Chạy lệnh sau trong PowerShell để cho phép thực thi trong phiên làm 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 ```
-Sau đó chạy lại lệnh cài đặt:
+Sau đó chạy lại lệnh cài đặt (trong thư mục bản clone Sen-VN; `setup.cmd` tự truyền `-FromClone` để build từ chính bản clone):
 ```powershell
-irm https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.ps1 | iex
+.\setup.cmd
 ```
 
 ---
@@ -42,9 +42,9 @@ Cửa sổ terminal hiện tại chưa kịp tải lại biến môi trường `
 Trước bản `v1.2.0`, đường dẫn lệnh trong `hooks.json` bị bọc trong dấu ngoặc kép thừa khiến trình thực thi lệnh Windows `cmd.exe` escape thành `\"C:\...\"` và báo lỗi không tìm thấy tệp.
 
 ### Cách xử lý:
-Chạy lại script cài đặt mới nhất của Sen (đã sửa triệt để cơ chế xử lý đường dẫn không có dấu quote thừa):
+Chạy lại script cài đặt mới nhất của Sen (đã sửa triệt để cơ chế xử lý đường dẫn không có dấu quote thừa), trong thư mục bản clone:
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install-sen.ps1
+.\setup.cmd
 ```
 Hoặc mở tệp `%USERPROFILE%\.gemini\config\hooks.json` và kiểm tra giá trị `command` phải có dạng sạch:
 ```json
@@ -58,7 +58,9 @@ Hoặc mở tệp `%USERPROFILE%\.gemini\config\hooks.json` và kiểm tra giá 
 Nếu bạn muốn gỡ cài đặt hoặc tạm dừng Sen:
 
 ### a. Gỡ bỏ Lifecycle Hooks:
-Mở `%USERPROFILE%\.gemini\config\hooks.json` (và `.agents/hooks.json` trong workspace nếu có), xóa khối `"sen-vn": { ... }` rồi lưu lại.
+- **Antigravity:** mở `%USERPROFILE%\.gemini\config\hooks.json` (và `.agents/hooks.json` trong workspace nếu có), xóa khối `"sen-vn": { ... }` rồi lưu lại.
+- **Claude Code và Codex (trong từng dự án):** xóa các hook gọi `sen brief --hook` trong `.claude/settings.json` và `.codex/hooks.json`, xóa `CLAUDE.md` nếu do `sen init` tạo, rồi xóa `.sen/harness.json` cùng tệp `*.harness.json` tương ứng trong thư mục khóa (`%APPDATA%\sen-vn\keys` trên Windows, `~/.config/sen-vn/keys` trên Linux, `~/Library/Application Support/sen-vn/keys` trên macOS).
+- Nếu chỉ gỡ hook mà vẫn giữ `.sen/`, Sen sẽ coi đó là hook bị can thiệp và chặn `sen verify`/`sen done`. Muốn dừng Sen hẳn ở một dự án thì xóa luôn thư mục `.sen/` của dự án đó. Muốn chỉ bỏ một harness, xem [claude-codex-autonomy.md §4](claude-codex-autonomy.md#4-lưu-ý-bảo-mật).
 
 ### b. Xóa tệp thực thi:
 - **Windows**: Xóa thư mục `%LOCALAPPDATA%\Programs\sen`.

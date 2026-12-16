@@ -1,4 +1,4 @@
-// Tệp updater.go kiểm tra phiên bản mới từ GitHub Releases API và đồng bộ gói kỹ năng với cơ chế sao lưu/rollback .bak.
+// Tệp updater.go kiểm tra phiên bản mới từ GitLab Releases API (kho chính) và đồng bộ gói kỹ năng với cơ chế sao lưu/rollback .bak.
 package bridge
 
 import (
@@ -16,13 +16,12 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// defaultReleasesAPIURL trỏ tới điểm cuối GitHub Releases chính thức của Sen-VN khi không ghi đè SEN_UPDATE_API_URL.
-const defaultReleasesAPIURL = "https://api.github.com/repos/developerfs0110/Sen-VN/releases/latest"
+// defaultReleasesAPIURL trỏ tới bản phát hành mới nhất trên kho chính GitLab của Sen-VN khi không ghi đè SEN_UPDATE_API_URL.
+const defaultReleasesAPIURL = "https://gitlab.com/api/v4/projects/developer.fs.0110%2FSen-VN/releases/permalink/latest"
 
-// githubReleaseInfo ánh xạ các trường phản hồi từ GitHub Releases API phục vụ so sánh phiên bản.
-type githubReleaseInfo struct {
+// releaseInfo ánh xạ trường tag_name chung của GitLab và GitHub Releases API phục vụ so sánh phiên bản.
+type releaseInfo struct {
 	TagName string `json:"tag_name"`
-	HTMLURL string `json:"html_url"`
 }
 
 // RunWorkspaceUpdate kiểm tra bản phát hành mới của Sen-VN, đồng bộ gói đã cài và dò commit mới từ kho gốc thượng nguồn.
@@ -40,8 +39,9 @@ func RunWorkspaceUpdate(ctx context.Context, root string, stdout io.Writer) erro
 	return nil
 }
 
-// checkLatestReleaseVersion truy vấn GitHub Releases API (hoặc SEN_UPDATE_API_URL trong sentest) và so sánh với CurrentVersion.
+// checkLatestReleaseVersion truy vấn GitLab Releases API (hoặc SEN_UPDATE_API_URL trong sentest) và so sánh với CurrentVersion.
 func checkLatestReleaseVersion(ctx context.Context, stdout io.Writer) error {
+	// Bước 1: Chọn điểm cuối (mặc định là GitLab; URL tùy chỉnh chỉ chấp nhận HTTPS hoặc localhost cho test).
 	apiURL := updateAPIURLEnv()
 	customURL := apiURL != ""
 	if !customURL {
@@ -56,9 +56,10 @@ func checkLatestReleaseVersion(ctx context.Context, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Sen-VN/"+workspace.CurrentVersion)
 
+	// Bước 2: Gọi API; mất mạng hoặc HTTP khác 200 với điểm cuối mặc định chỉ in thông báo, không chặn sen init --update.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if customURL {
@@ -80,7 +81,8 @@ func checkLatestReleaseVersion(ctx context.Context, stdout io.Writer) error {
 		return nil
 	}
 
-	var info githubReleaseInfo
+	// Bước 3: So sánh tag_name của bản phát hành mới nhất với phiên bản đang chạy.
+	var info releaseInfo
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		return fmt.Errorf("decode release JSON: %w", err)
 	}

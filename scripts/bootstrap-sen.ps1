@@ -2,7 +2,7 @@
 .SYNOPSIS
     Trình khởi tạo tự động (Cold-Start Bootstrapper) cho `bin/sen.cmd` trên Windows.
 .DESCRIPTION
-    Tự động tải tệp nhị phân dựng sẵn từ GitHub Releases kèm kiểm chứng chữ ký SHA-256,
+    Tự động tải tệp nhị phân dựng sẵn từ GitLab Releases (kho chính) kèm kiểm chứng chữ ký SHA-256,
     gỡ cờ Mark-of-the-Web bằng `Unblock-File`, hoặc biên dịch dự phòng một lần bằng Go nếu ngoại tuyến.
 #>
 [CmdletBinding()]
@@ -30,15 +30,18 @@ if (Test-Path -LiteralPath $targetExe) {
     exit 0
 }
 
-# Ghim cứng kho GitHub chính thức developerfs0110/Sen-VN (chống chiếm quyền nguồn tải từ git remote origin của fork lạ).
-$slug = $env:SEN_GITHUB_REPO
+# Ghim cứng kho chính GitLab developer.fs.0110/Sen-VN (chống chiếm quyền nguồn tải từ git remote origin của fork lạ); SEN_GITHUB_REPO là tên cũ của SEN_RELEASE_REPO.
+$slug = $env:SEN_RELEASE_REPO
 if ([string]::IsNullOrWhiteSpace($slug)) {
-    $slug = "developerfs0110/Sen-VN"
+    $slug = $env:SEN_GITHUB_REPO
+}
+if ([string]::IsNullOrWhiteSpace($slug)) {
+    $slug = "developer.fs.0110/Sen-VN"
 }
 
 $arch = if ($env:PROCESSOR_ARCHITECTURE -match 'ARM64') { "arm64" } else { "amd64" }
 $assetName = "sen-windows-$arch.exe"
-$baseReleaseUrl = "https://github.com/$slug/releases/latest/download"
+$baseReleaseUrl = "https://gitlab.com/$slug/-/releases/permalink/latest/downloads"
 $downloaded = $false
 $tmpSum = Join-Path ([System.IO.Path]::GetTempPath()) ("sen-sum-" + [guid]::NewGuid().ToString("N") + ".txt")
 $tmpBin = Join-Path ([System.IO.Path]::GetTempPath()) ("sen-bin-" + [guid]::NewGuid().ToString("N") + ".exe")
@@ -88,7 +91,7 @@ elseif (Test-Path -LiteralPath "C:\Program Files\Go\bin\go.exe") {
 }
 
 if ([string]::IsNullOrWhiteSpace($goExe)) {
-    [Console]::Error.WriteLine("sen: neither prebuilt GitHub Release ($baseReleaseUrl/$assetName) nor Go toolchain was found.")
+    [Console]::Error.WriteLine("sen: neither prebuilt GitLab Release ($baseReleaseUrl/$assetName) nor Go toolchain was found.")
     exit 1
 }
 

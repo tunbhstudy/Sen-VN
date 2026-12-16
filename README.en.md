@@ -4,7 +4,7 @@
 
 **Deterministic AI Software Engineering, Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`), Web SEO, Diff-Aware Comment & Trust-Once Git/CI Referee (`sen`)**
 
-[![Release](https://img.shields.io/github/v/release/developerfs0110/Sen-VN?style=flat-square)](https://github.com/developerfs0110/Sen-VN/releases)
+[![Version](https://img.shields.io/badge/version-1.8.1-blue?style=flat-square)](docs/releases/README.md)
 [![Go Report](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat-square&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Standard](https://img.shields.io/badge/Standard-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
@@ -66,21 +66,33 @@ With Sen, an AI assistant is no longer an erratic solo coder, but an accountable
 | Claude Code, Codex, autonomy & missions | [docs/installation/claude-codex-autonomy.md](docs/installation/claude-codex-autonomy.md) |
 | Troubleshooting | [docs/installation/troubleshooting.md](docs/installation/troubleshooting.md) |
 
-### Quick 1-Liner Installation:
+### Installation
 
-**Windows PowerShell (No Admin / UAC Required):**
+The primary Sen-VN repository is on **GitLab**: [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN).
+
+**Option 1 — Clone and build (recommended; needs Git and Go 1.26+):**
+```bash
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git
+cd Sen-VN
+setup          # Windows: builds sen.exe from source into .cache\bin, installs it to %LOCALAPPDATA%\Programs\sen\bin and adds it to PATH
+./setup.sh     # macOS & Linux: builds into .cache/bin and installs to ~/.local/bin
+```
+`setup` passes its own clone folder to the installer (`--from-clone` / `-FromClone`), so it needs Go; without Go it stops with an error, and you can use Option 2 instead. The installer never guesses the clone: running `scripts/install-sen.sh` or `scripts\install-sen.ps1` directly without the flag always downloads the release. With the flag, it builds and links the Antigravity plugin only when the folder is a Sen-VN clone you own (not a symlink or junction, and not writable by other users). Do not build `sen.exe` into the repository root: it would shadow the real `sen` in hook commands, and Sen treats it as hook tampering.
+
+**Option 2 — One-line install from a release (works only when the GitLab project is public and the release has build assets plus `checksums.txt` attached):**
 ```powershell
-irm https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.ps1 | iex
+irm https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.ps1 | iex
 ```
-
-**macOS & Linux (POSIX Shell, No Root Required):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.sh | sh
+curl -fsSL https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.sh | sh
 ```
+The script downloads `sen-<os>-<arch>` and `checksums.txt` from the latest GitLab release and checks the SHA-256 before installing. To download from another project (for example your fork), set `SEN_RELEASE_REPO=<group>/<project>` (the old name `SEN_GITHUB_REPO` still works); AI agents are not allowed to set either variable.
 
-**Native Google Antigravity IDE Plugin:**
+**After installing, run `sen init` in each project:** it creates the `.sen/` ledger and wires hooks for Claude Code (`.claude/settings.json` + `CLAUDE.md`) and Codex (`.codex/hooks.json`). Add `--agy-hooks` for Antigravity.
+
+**Native Google Antigravity IDE plugin:**
 ```bash
-git clone https://github.com/developerfs0110/Sen-VN.git .agents/plugins/sen-vn
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git .agents/plugins/sen-vn
 ```
 
 For complete options and detailed environment setup, visit [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).
@@ -137,7 +149,7 @@ graph TD
 ## 6. License & Community
 
 - **License:** Open-source under the [MIT License](LICENSE).
-- **Official Repository:** [https://github.com/developerfs0110/Sen-VN](https://github.com/developerfs0110/Sen-VN)
+- **Official Repository (GitLab):** [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN)
 - **Standard Reference:** SEN-STD-SDLC-001 v1.0.0 (`internal/ssds/versions/v1.0.0/standard.md`).
 - **All Releases:** [docs/releases/README.md](docs/releases/README.md).
 

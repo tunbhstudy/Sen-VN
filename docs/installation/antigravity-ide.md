@@ -9,11 +9,11 @@ Sen được thiết kế dưới dạng **Native Antigravity Plugin**, kết n�
 Nếu bạn đang mở một Workspace trong Antigravity IDE, chỉ cần chạy lệnh clone vào thư mục `.agents/plugins/`:
 
 ```bash
-git clone https://github.com/developerfs0110/Sen-VN.git .agents/plugins/sen-vn
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git .agents/plugins/sen-vn
 ```
 
 Sau khi clone, Antigravity sẽ tự động nhận diện:
-- `plugin.json`: Định danh plugin `sen-vn` phiên bản `v1.2.0`.
+- `plugin.json`: Định danh plugin `sen-vn` (phiên bản ghi trong trường `version`, hiện là `1.8.1`).
 - `rules/AGENTS.md`: Tự động áp dụng quy tắc vận hành Sen Core Rule.
 - `skills/`: Cung cấp các kỹ năng tích hợp sẵn (`sen-setup`, `sen-dialectical`, `sen-skill-capture`).
 

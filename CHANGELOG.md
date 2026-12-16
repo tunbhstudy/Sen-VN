@@ -7,9 +7,17 @@ All notable changes to **Sen-VN** are documented in this file.
 ### Fixed
 - Repository hygiene: sen init now adds the Codex project hook folder to the gitignore hygiene rules, and the push hygiene gate blocks committing it, like the Claude Code folder.
 - sen init now always says whether it cleared the harness tamper log. When it does not, it prints the reason: no harness hooks were written, it runs inside a mission, or stdin is not an interactive console (for example Git Bash/mintty or an AI agent). Before, it skipped the log without a word, so users thought it was cleared while `sen verify` stayed blocked. When it clears the log, it now also reminds you to re-run `sen verify`: a problem that is still present is recorded again.
+- Security (install scripts): the installers no longer guess whether they run from a clone. Before, they trusted the folder above the script or the current folder, so a piped install (curl | sh) or a script saved in a shared folder could build, install, or register as the global Antigravity plugin code that someone else had planted there. They now build from source and link the plugin only when you name the clone with --from-clone (shell) or -FromClone (Windows). setup.sh and setup.cmd pass their own folder, so cloning and running setup works as before but needs Go. Without the flag the installers always download the release and verify its SHA-256. With the flag they resolve the real path and require a Sen-VN go.mod and cmd/sen. They refuse symlinks or junctions, files owned by another user, and (shell) folders every user can write to; on Windows, broad write access only warns, because secondary drives grant it by default. They find Go by absolute path, build with GOWORK=off and GOFLAGS=-mod=readonly, install only the binary built in that run, and stop if the build fails or Go is missing. They never reuse an existing .cache/bin binary. A plugin link left by an older installer that points elsewhere is replaced with a warning. The Windows installer reads ACLs through .NET so it also works when Windows PowerShell 5.1 is started from PowerShell 7, and it restores CGO_ENABLED, GOWORK and GOFLAGS after building.
 
 ### Changed
 - Removed the author support and donation section, with its contact and bank details, from the READMEs.
+- GitLab (gitlab.com/developer.fs.0110/Sen-VN) is now the primary repository. The READMEs, install guides, `plugin.json`, the install and bootstrap scripts, and the release check in `sen init --update` all point to GitLab instead of a GitHub repository that does not exist. Prebuilt downloads come from the latest GitLab release, which needs a public project with build assets and `checksums.txt` attached. The download-source override is now `SEN_RELEASE_REPO` (`SEN_GITHUB_REPO` still works), and agents cannot set either one.
+- `setup` now builds sen from source into `.cache/bin` of the clone (it passes its own folder to the installer, see the security note above). The installers no longer use a `sen.exe` in the repository root, because Sen treats that file as hook tampering.
+
+### Fixed (docs)
+- Added the MIT `LICENSE` file that the READMEs already referred to.
+- Fixed the VS Code `sen verify` task, which ran without a task id or test command and always failed.
+- Claude Code and Codex guidance now uses `sen init` hook wiring instead of hand-editing `CLAUDE.md`. Every install guide now says to run `sen init` in each project, and the uninstall steps cover the Claude Code and Codex hooks.
 
 ## [1.8.1] - 2026-12-15
 

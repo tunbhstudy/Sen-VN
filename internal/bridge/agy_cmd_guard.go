@@ -21,7 +21,7 @@ var (
 	// reSenKeyDir phát hiện truy cập thư mục khóa HMAC dự án ngoài workspace (khóa ký .sen/config.hmac và .sen/decisions.json).
 	reSenKeyDir = regexp.MustCompile(`(?i)sen-vn["'\x60^]*[\\/]+["'\x60^]*keys`)
 	// reProtectedEnvVar phát hiện hành vi ghi đè biến môi trường nạp Rulepack hoặc nguồn tải gói của Sen.
-	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_GITHUB_REPO|SEN_AUTONOMY|SEN_HARNESS|SEN_MISSION)\b`)
+	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_RELEASE_REPO|SEN_GITHUB_REPO|SEN_AUTONOMY|SEN_HARNESS|SEN_MISSION)\b`)
 	// reHarnessDirAssign phát hiện GÁN thư mục cấu hình Harness (CLAUDE_CONFIG_DIR/CODEX_HOME) để khởi chạy agent không có hook Sen; chỉ đọc giá trị thì cho phép.
 	reHarnessDirAssign = regexp.MustCompile(`(?i)((CLAUDE_CONFIG_DIR|CODEX_HOME)["'\]]*\s*=[^=]|\b(setx|set-item|new-item|setenvironmentvariable|putenv|setdefault)\b[^\r\n]*(CLAUDE_CONFIG_DIR|CODEX_HOME))`)
 	// reHarnessBinary nhận diện lời gọi CLI agent Claude Code/Codex (kể cả đường dẫn, .exe/.cmd, npx).

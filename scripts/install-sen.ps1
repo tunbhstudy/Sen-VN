@@ -1,7 +1,9 @@
 <#
 .SYNOPSIS
-    Trình cài đặt và cập nhật `sen.exe` v1.4.0 + SSDS v1.1.0 an toàn cho Windows (không cần quyền Quản trị viên / UAC).
+    Trình cài đặt và cập nhật `sen.exe` an toàn cho Windows (không cần quyền Quản trị viên / UAC).
 .DESCRIPTION
+    Mặc định tải bản dựng sẵn từ GitLab Releases (kho chính developer.fs.0110/Sen-VN) kèm checksums.txt. Dùng `-FromClone <thư mục clone>`
+    (setup.cmd tự truyền) để biên dịch `sen.exe` bằng Go vào `<clone>\.cache\bin` và liên kết plugin Antigravity từ chính bản clone đó.
     Cài đặt hoặc cập nhật (`-Update`) `sen.exe` vào `%LOCALAPPDATA%\Programs\sen\bin`, xác thực chữ ký SHA-256,
     chặn giao thức HTTP không mã hóa, cập nhật User PATH, hợp nhất Antigravity Lifecycle Hooks vào `~/.gemini/config/hooks.json`
     (giữ nguyên các hook khác của người dùng, bật/tắt qua `-ConfigureHooks:$true/$false`), và tùy chọn khởi tạo không gian làm việc (`-Workspace`).
@@ -13,7 +15,10 @@ param(
     [string]$BinarySource = "",
 
     [Parameter(Mandatory = $false)]
-    [string]$Repo = "developerfs0110/Sen-VN",
+    [string]$FromClone = "",
+
+    [Parameter(Mandatory = $false)]
+    [string]$Repo = "developer.fs.0110/Sen-VN",
 
     [Parameter(Mandatory = $false)]
     [string]$ExpectedSha256 = "",
@@ -103,14 +108,97 @@ function Merge-SenAntigravityHooks {
     Write-Host "Registered Antigravity lifecycle hooks ('sen-vn') in: $ConfigPath"
 }
 
-# Nếu chạy từ bản clone cục bộ đã biên dịch sẵn `sen.exe` (không truyền `-Repo` và không bật `-Update`), ưu tiên dùng tệp nội bộ.
-$explicitSource = $PSBoundParameters.ContainsKey("BinarySource") -and (-not [string]::IsNullOrWhiteSpace($BinarySource))
-if (-not $explicitSource -and (-not $Update)) {
-    $defaultLocal = Join-Path $PSScriptRoot "..\sen.exe"
-    if (-not $PSBoundParameters.ContainsKey("Repo") -and (Test-Path -LiteralPath $defaultLocal)) {
-        $BinarySource = $defaultLocal
-        $explicitSource = $true
+# Từ chối đường dẫn trong bản clone nếu nó là reparse point (junction/symlink) hoặc chủ sở hữu không phải người dùng hiện tại
+# (hay nhóm Administrators). Quyền ghi rộng (Everyone/Authenticated Users/Users) chỉ cảnh báo: ổ đĩa phụ trên Windows cấp sẵn quyền đó.
+function Assert-SenTrustedClonePath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "-FromClone: $Path is a junction or symbolic link; refusing to build or link it."
     }
+    # Đọc ACL bằng .NET trực tiếp (không dùng Get-Acl): Windows PowerShell 5.1 gọi từ pwsh có thể không nạp được module Security.
+    $sections = [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Access
+    $acl = if ($item -is [System.IO.DirectoryInfo]) {
+        New-Object System.Security.AccessControl.DirectorySecurity($item.FullName, $sections)
+    } else {
+        New-Object System.Security.AccessControl.FileSecurity($item.FullName, $sections)
+    }
+    $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier])
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $admins = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-544")
+    if (($owner -ne $me) -and ($owner -ne $admins)) {
+        throw "-FromClone: $Path is owned by $owner, not by the current user; refusing to build or link it."
+    }
+    $broad = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")
+    $writeBits = [System.Security.AccessControl.FileSystemRights]::WriteData -bor [System.Security.AccessControl.FileSystemRights]::AppendData
+    foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        if (($rule.AccessControlType -eq "Allow") -and ($broad -contains $rule.IdentityReference.Value) -and (($rule.FileSystemRights -band $writeBits) -ne 0)) {
+            Write-Warning "-FromClone: other local users can write to $Path ($($rule.IdentityReference.Value)). Only build from a clone that nobody else can change."
+            return
+        }
+    }
+}
+
+# Chỉ build từ mã nguồn và liên kết plugin khi người dùng tự chỉ ra bản clone bằng -FromClone <thư mục> (setup.cmd tự truyền).
+# Script không bao giờ tự đoán bản clone từ vị trí của chính nó: mọi cách đoán đều bị đánh lừa được.
+# Không có cờ thì luôn tải bản phát hành kèm kiểm SHA-256. Không dùng sen.exe ở gốc repo và không tái dùng .cache\bin\sen.exe có sẵn.
+$explicitSource = $PSBoundParameters.ContainsKey("BinarySource") -and (-not [string]::IsNullOrWhiteSpace($BinarySource))
+$verifiedCloneRoot = $null
+if (-not [string]::IsNullOrWhiteSpace($FromClone)) {
+    # Bước 1: không cho trộn với các nguồn khác để tránh mơ hồ về bản nào được cài.
+    if ($explicitSource -or $Update -or $PSBoundParameters.ContainsKey("Repo")) {
+        throw "-FromClone cannot be combined with -BinarySource, -Update or -Repo."
+    }
+    # Bước 2: phân giải đường dẫn thật rồi kiểm module, reparse point và chủ sở hữu.
+    if (-not (Test-Path -LiteralPath $FromClone -PathType Container)) {
+        throw "-FromClone: folder not found: $FromClone"
+    }
+    $cloneRoot = (Resolve-Path -LiteralPath $FromClone).ProviderPath
+    $goMod = Join-Path $cloneRoot "go.mod"
+    $isSenClone = (Test-Path -LiteralPath $goMod -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $cloneRoot "cmd\sen") -PathType Container) -and
+        ($null -ne (Select-String -LiteralPath $goMod -Pattern '^module\s+github\.com/developerfs0110/Sen-VN\s*$' -CaseSensitive))
+    if (-not $isSenClone) {
+        throw "-FromClone: $cloneRoot is not a Sen-VN clone (go.mod must declare the Sen-VN Go module and cmd\sen must exist)."
+    }
+    foreach ($rel in @("", "go.mod", "cmd", "cmd\sen", "plugin.json", "hooks.json")) {
+        $p = if ($rel -eq "") { $cloneRoot } else { Join-Path $cloneRoot $rel }
+        if (Test-Path -LiteralPath $p) {
+            Assert-SenTrustedClonePath -Path $p
+        }
+    }
+    # Bước 3: tìm go.exe theo đường dẫn tuyệt đối trước khi vào thư mục clone.
+    $goCmd = Get-Command go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $goCmd) {
+        throw "-FromClone needs Go on PATH to build sen.exe from source."
+    }
+    $cachedExe = Join-Path $cloneRoot ".cache\bin\sen.exe"
+    # Bước 4: build vào .cache\bin.
+    Write-Host "Building sen.exe from source into $cachedExe ..."
+    New-Item -ItemType Directory -Path (Split-Path -Parent $cachedExe) -Force | Out-Null
+    $previousCgo = $env:CGO_ENABLED
+    $previousGoWork = $env:GOWORK
+    $previousGoFlags = $env:GOFLAGS
+    Push-Location -LiteralPath $cloneRoot
+    try {
+        # GOWORK=off và -mod=readonly: không để go.work hay GOFLAGS bên ngoài thay thế mã phụ thuộc khi build.
+        $env:CGO_ENABLED = "0"
+        $env:GOWORK = "off"
+        $env:GOFLAGS = "-mod=readonly"
+        & $goCmd.Source build -trimpath -ldflags="-s -w" -o $cachedExe ./cmd/sen
+        if ($LASTEXITCODE -ne 0) {
+            throw "go build failed with exit code $LASTEXITCODE; not installing a stale binary."
+        }
+    }
+    finally {
+        $env:CGO_ENABLED = $previousCgo
+        $env:GOWORK = $previousGoWork
+        $env:GOFLAGS = $previousGoFlags
+        Pop-Location
+    }
+    $BinarySource = $cachedExe
+    $explicitSource = $true
+    $verifiedCloneRoot = $cloneRoot
 }
 
 # Chặn tuyệt đối kết nối HTTP thuần và đường dẫn HTTPS trực tiếp thiếu mã băm đối chứng.
@@ -131,10 +219,10 @@ $tempChecksums = $null
 
 try {
     if (-not $explicitSource) {
-        # Tải tự động checksums.txt và gói thực thi kiến trúc tương ứng từ GitHub Releases.
+        # Tải tự động checksums.txt và gói thực thi kiến trúc tương ứng từ bản phát hành mới nhất trên GitLab (cần kho công khai và release có gắn tệp).
         $arch = if ($env:PROCESSOR_ARCHITECTURE -match 'ARM64') { "arm64" } else { "amd64" }
         $assetName = "sen-windows-$arch.exe"
-        $baseUrl = "https://github.com/$Repo/releases/latest/download"
+        $baseUrl = "https://gitlab.com/$Repo/-/releases/permalink/latest/downloads"
         $tempChecksums = Join-Path ([System.IO.Path]::GetTempPath()) ("sen-checksums-" + [guid]::NewGuid().ToString("N") + ".txt")
         $tempDownload = Join-Path ([System.IO.Path]::GetTempPath()) ("sen-download-" + [guid]::NewGuid().ToString("N") + ".exe")
         Write-Host "Fetching $baseUrl/checksums.txt and $assetName ..."
@@ -214,15 +302,30 @@ try {
         Merge-SenAntigravityHooks -ConfigPath $HooksConfigPath -ExePath $targetExe
     }
 
-    # Tự động liên kết plugin Sen-VN toàn cục vào Antigravity (~/.gemini/config/plugins/sen-vn)
-    $localRepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-    if (Test-Path -LiteralPath (Join-Path $localRepoRoot "plugin.json")) {
+    # Liên kết plugin Sen-VN toàn cục vào Antigravity (~/.gemini/config/plugins/sen-vn) chỉ khi đã build từ -FromClone.
+    # Junction cũ trỏ sang thư mục khác (ví dụ do bản cài đặt cũ tạo) bị thay; một thư mục thật ở đó thì giữ nguyên và cảnh báo.
+    $localRepoRoot = $verifiedCloneRoot
+    if (($null -ne $localRepoRoot) -and (Test-Path -LiteralPath (Join-Path $localRepoRoot "plugin.json"))) {
         $globalPluginDir = Join-Path $HOME ".gemini\config\plugins\sen-vn"
         $pluginsParent = Split-Path -Parent $globalPluginDir
         if (-not (Test-Path -LiteralPath $pluginsParent)) {
             New-Item -ItemType Directory -Path $pluginsParent -Force | Out-Null
         }
-        if (-not (Test-Path -LiteralPath $globalPluginDir)) {
+        $existing = Get-Item -LiteralPath $globalPluginDir -Force -ErrorAction SilentlyContinue
+        if ($null -ne $existing) {
+            if (($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                $currentTarget = [string](@($existing.Target)[0])
+                $currentTarget = ($currentTarget -replace '^\\\\\?\\', '' -replace '^\\\?\?\\', '').TrimEnd('\')
+                if (-not [string]::Equals($currentTarget, $localRepoRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Write-Warning "$globalPluginDir pointed to '$currentTarget'; relinking it to $localRepoRoot."
+                    [System.IO.Directory]::Delete($globalPluginDir)
+                }
+            }
+            else {
+                Write-Warning "$globalPluginDir exists and is not a link; left untouched. Check what it contains."
+            }
+        }
+        if ($null -eq (Get-Item -LiteralPath $globalPluginDir -Force -ErrorAction SilentlyContinue)) {
             try {
                 New-Item -ItemType Junction -Path $globalPluginDir -Target $localRepoRoot -Force | Out-Null
                 Write-Host "Linked Sen-VN plugin into Antigravity global plugins: $globalPluginDir"

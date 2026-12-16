@@ -9,22 +9,40 @@
 
 ---
 
-## 1. Cài đặt nhanh 1 lệnh duy nhất (Khuyến nghị)
+## 1. Cài đặt
 
-### Windows PowerShell (Không cần quyền Admin / UAC):
+Kho chính của Sen-VN là **GitLab**: [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN).
+
+### Cách 1 — Clone và tự build (khuyên dùng, cần Git và Go 1.26+):
+```bash
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git
+cd Sen-VN
+setup          # Windows: build vào .cache\bin rồi cài vào %LOCALAPPDATA%\Programs\sen\bin
+./setup.sh     # macOS & Linux: build vào .cache/bin rồi cài vào ~/.local/bin
+```
+`setup` truyền thư mục clone cho trình cài đặt qua `--from-clone` / `-FromClone`; chỉ khi có cờ này trình cài đặt mới build từ mã nguồn và liên kết plugin Antigravity, sau khi kiểm thư mục là bản clone Sen-VN thuộc về bạn. Chạy thẳng `scripts/install-sen.*` không kèm cờ thì luôn tải bản phát hành kèm kiểm SHA-256.
+
+### Cách 2 — Cài 1 lệnh từ bản phát hành
+Chỉ dùng được khi kho GitLab để công khai và bản phát hành mới nhất có gắn tệp `sen-<os>-<arch>` cùng `checksums.txt`.
 ```powershell
-irm https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.ps1 | iex
+irm https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.ps1 | iex
+```
+```bash
+curl -fsSL https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.sh | sh
 ```
 
-### macOS & Linux (POSIX Shell, Không cần root):
+### Plugin Google Antigravity IDE bản địa:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.sh | sh
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git .agents/plugins/sen-vn
 ```
 
-### Plugin Google Antigravity IDE Bản địa:
+### Bước bắt buộc sau khi cài: `sen init` trong từng dự án
 ```bash
-git clone https://github.com/developerfs0110/Sen-VN.git .agents/plugins/sen-vn
+cd <thư-mục-dự-án>
+sen init                 # tạo .sen/, nối hook Claude Code (.claude/settings.json + CLAUDE.md) và Codex (.codex/hooks.json)
+sen init --agy-hooks     # thêm hook Antigravity (.agents/hooks.json) nếu dùng Antigravity
 ```
+Chưa chạy `sen init` thì Claude Code/Codex chưa gọi Sen, còn `sen verify`/`sen done` sẽ báo workspace chưa khởi tạo.
 
 ---
 
@@ -53,6 +71,6 @@ sen sdlc version
 
 Kết quả hiển thị:
 ```text
-Sen-VN: v1.2.0 | Pinned SSDS Version: uninitialized | Bundled/Available: [1.0.0]
+Sen-VN: v1.8.1 | Pinned SSDS Version: uninitialized | Bundled/Available: [1.0.0 1.1.0]
 ```
 

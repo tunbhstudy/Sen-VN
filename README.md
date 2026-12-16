@@ -4,7 +4,7 @@
 
 **Hệ Điều Hành Kỹ Nghệ Phần Mềm Cho AI • Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`) • Chuẩn SEO Web, Comment Chi Tiết & Trust-Once Git/CI**
 
-[![Release](https://img.shields.io/github/v/release/developerfs0110/Sen-VN?style=flat-square)](https://github.com/developerfs0110/Sen-VN/releases)
+[![Version](https://img.shields.io/badge/version-1.8.1-blue?style=flat-square)](docs/releases/README.md)
 [![Go Report](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat-square&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Standard](https://img.shields.io/badge/Ti%C3%AAu%20chu%E1%BA%A9n-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
@@ -66,25 +66,29 @@ Với Sen, AI không còn là một tay thợ code chạy rông, mà là một t
 | Claude Code, Codex & chế độ tự hành / mission | [docs/installation/claude-codex-autonomy.md](docs/installation/claude-codex-autonomy.md) |
 | Xử lý sự cố (Troubleshooting) | [docs/installation/troubleshooting.md](docs/installation/troubleshooting.md) |
 
-### Cài đặt nhanh 1 lệnh duy nhất:
+### Cài đặt
 
-**Windows PowerShell (Không cần quyền Admin / UAC):**
-```powershell
-irm https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.ps1 | iex
-```
+Kho chính của Sen-VN: **GitLab** — [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN).
 
-**macOS & Linux (POSIX Shell, Không cần root):**
+**Cách 1 — Clone và tự build (khuyên dùng, cần Git và Go 1.26+):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/developerfs0110/Sen-VN/main/scripts/install-sen.sh | sh
-```
-
-**Lấy về từ GitHub & Tự Động Kích Hoạt (1-Click):**
-```bash
-git clone https://github.com/developerfs0110/Sen-VN.git
+git clone https://gitlab.com/developer.fs.0110/Sen-VN.git
 cd Sen-VN
-setup          # Trên Windows (tự động build & link plugin vào ~/.gemini/config/plugins)
-./setup.sh     # Trên macOS & Linux
+setup          # Windows: build sen.exe từ mã nguồn vào .cache\bin, cài vào %LOCALAPPDATA%\Programs\sen\bin, thêm vào PATH
+./setup.sh     # macOS & Linux: build vào .cache/bin, cài vào ~/.local/bin
 ```
+`setup` tự truyền thư mục clone cho trình cài đặt (`--from-clone` / `-FromClone`) nên cần có Go; không có Go thì nó báo lỗi, khi đó dùng Cách 2. Trình cài đặt không bao giờ tự đoán bản clone: chạy thẳng `scripts/install-sen.sh` hay `scripts\install-sen.ps1` mà không kèm cờ thì luôn tải bản phát hành. Với cờ, nó chỉ build và liên kết plugin Antigravity khi thư mục là bản clone Sen-VN thuộc về bạn (không phải symlink/junction, người khác không ghi được). Đừng build `sen.exe` ra thư mục gốc repo: tệp đó che bản `sen` thật trong lệnh hook và bị Sen coi là can thiệp hook.
+
+**Cách 2 — Cài 1 lệnh từ bản phát hành (chỉ dùng được khi kho GitLab để công khai và bản phát hành có gắn tệp build + `checksums.txt`):**
+```powershell
+irm https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.ps1 | iex
+```
+```bash
+curl -fsSL https://gitlab.com/developer.fs.0110/Sen-VN/-/raw/main/scripts/install-sen.sh | sh
+```
+Script tải `sen-<os>-<arch>` cùng `checksums.txt` từ bản phát hành mới nhất trên GitLab và kiểm SHA-256 trước khi cài. Muốn tải từ kho khác (ví dụ bản fork của bạn) thì đặt biến `SEN_RELEASE_REPO=<nhóm>/<dự-án>` (tên cũ `SEN_GITHUB_REPO` vẫn dùng được); agent AI không được phép tự đặt hai biến này.
+
+**Sau khi cài — chạy `sen init` trong từng dự án:** lệnh này tạo sổ cái `.sen/` và nối hook cho Claude Code (`.claude/settings.json` + `CLAUDE.md`) và Codex (`.codex/hooks.json`); thêm `--agy-hooks` nếu dùng Antigravity.
 
 Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.md)**](docs/installation/README.md).
 
@@ -148,6 +152,6 @@ graph TD
 ## 6. Giấy Phép & Đóng Góp
 
 - **Giấy phép:** Mã nguồn mở theo giấy phép [MIT License](LICENSE).
-- **Kho lưu trữ chính thức:** [https://github.com/developerfs0110/Sen-VN](https://github.com/developerfs0110/Sen-VN)
+- **Kho lưu trữ chính thức (GitLab):** [https://gitlab.com/developer.fs.0110/Sen-VN](https://gitlab.com/developer.fs.0110/Sen-VN)
 - **Văn bản quy chuẩn gốc:** SEN-STD-SDLC-001 v1.0.0 (`internal/ssds/versions/v1.0.0/standard.md`).
 - **Danh mục phiên bản phát hành:** [docs/releases/README.md](docs/releases/README.md).

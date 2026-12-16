@@ -39,17 +39,17 @@ TARGET_BIN="$CACHE_DIR/sen"
         *)             ARCH="$UNAME_M" ;;
     esac
 
-    # Ghim cứng kho GitHub chính thức developerfs0110/Sen-VN (chống chiếm quyền nguồn tải từ git remote origin của fork lạ).
-    SLUG="${SEN_GITHUB_REPO:-developerfs0110/Sen-VN}"
+    # Ghim cứng kho chính GitLab developer.fs.0110/Sen-VN (chống chiếm quyền nguồn tải từ git remote origin của fork lạ); SEN_GITHUB_REPO là tên cũ của SEN_RELEASE_REPO.
+    SLUG="${SEN_RELEASE_REPO:-${SEN_GITHUB_REPO:-developer.fs.0110/Sen-VN}}"
 
     ASSET="sen-${OS}-${ARCH}"
-    BASE_URL="https://github.com/${SLUG}/releases/latest/download"
+    BASE_URL="https://gitlab.com/${SLUG}/-/releases/permalink/latest/downloads"
     TMP_SUM="${CACHE_DIR}/.checksums.$$.txt"
     TMP_BIN="${CACHE_DIR}/.sen.$$.tmp"
     cleanup() { rm -f "$TMP_SUM" "$TMP_BIN"; }
     trap cleanup EXIT
 
-    # Bước 2: Tải bản dựng sẵn từ GitHub Releases qua HTTPS và đối chiếu mã băm SHA-256 bắt buộc (timeout ngắn 5s/10s).
+    # Bước 2: Tải bản dựng sẵn từ GitLab Releases qua HTTPS và đối chiếu mã băm SHA-256 bắt buộc (timeout ngắn 5s/10s).
     DOWNLOADED=0
     if command -v curl >/dev/null 2>&1; then
         if curl -fsSL --connect-timeout 5 --max-time 10 "$BASE_URL/checksums.txt" -o "$TMP_SUM" 2>/dev/null && \
@@ -81,7 +81,7 @@ TARGET_BIN="$CACHE_DIR/sen"
             GO_BIN="/opt/homebrew/bin/go"
         fi
         if [ -z "$GO_BIN" ]; then
-            echo "sen: neither prebuilt GitHub Release ($BASE_URL/$ASSET) nor Go toolchain was found." >&2
+            echo "sen: neither prebuilt GitLab Release ($BASE_URL/$ASSET) nor Go toolchain was found." >&2
             exit 1
         fi
         (cd "$REPO_ROOT" && CGO_ENABLED=0 "$GO_BIN" build -trimpath -ldflags="-s -w" -o "$TARGET_BIN" ./cmd/sen)
