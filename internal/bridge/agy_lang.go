@@ -135,16 +135,16 @@ func DetectMultiPartOrQuestionPrompt(prompt string) bool {
 	return strings.Count(trimmed, "\n") >= 2 && len(trimmed) >= 120
 }
 
-// BuildNarrationLanguageDirective tạo chỉ thị ngắn gắn cuối cửa sổ ngữ cảnh để hiển thị phiên bản Sen, khóa ngôn ngữ, đọc toàn cảnh đa mục và giải thích trong lúc thực thi.
+// BuildNarrationLanguageDirective tạo chỉ thị ngắn gắn cuối cửa sổ ngữ cảnh để hiển thị phiên bản Sen, khóa ngôn ngữ, đọc toàn cảnh đa mục và bắt buộc giải thích ngay trong lúc thực thi (trước khi gọi tool).
 func BuildNarrationLanguageDirective(lang string) string {
 	verTag := "[Sen-VN v" + workspace.CurrentVersion + "]"
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "vi":
-		return verTag + " [SEN NGÔN NGỮ=vi | GIẢI THÍCH=BẬT] Mở đầu bằng `" + verTag + "`, trả lời 100% tiếng Việt (giữ nguyên tên lệnh/đường dẫn). Đọc hết các mục trước khi làm; lệnh nền đặt `NotificationTimeoutSeconds: 600`."
+		return verTag + " [SEN NGÔN NGỮ=vi | GIẢI THÍCH=BẬT] Mở đầu bằng `" + verTag + "`, trả lời 100% tiếng Việt (giữ nguyên tên lệnh/đường dẫn). Giải thích TRONG LÚC LÀM: trước mỗi đợt gọi tool sửa tệp hoặc chạy lệnh quan trọng, xuất ngay 1–2 câu văn bản ngắn (đang làm gì, vì sao, chạm tệp nào) rồi mới gọi tool — KHÔNG chạy im lặng cả chuỗi rồi mới giải thích ở cuối. Đọc hết các mục trước khi làm; lệnh nền đặt `NotificationTimeoutSeconds: 600`."
 	case "en":
-		return verTag + " [SEN LANG=en | NARRATION=ON] Start replies with `" + verTag + "`, keep 100% English. Read all items first; set `NotificationTimeoutSeconds: 600` on background commands."
+		return verTag + " [SEN LANG=en | NARRATION=ON] Start replies with `" + verTag + "`, keep 100% English. Narrate IN-FLIGHT: before each batch of edit/write/command tool calls, emit 1–2 short visible sentences (what you are doing, why, which files) BEFORE calling the tools — do NOT run a silent tool chain and only explain at the end. Read all items first; set `NotificationTimeoutSeconds: 600` on background commands."
 	default:
-		return verTag + " [SEN LANG=auto | NARRATION=ON] Start replies with `" + verTag + "`, mirror the user's language 100%. Read all items first; set `NotificationTimeoutSeconds: 600` on background commands."
+		return verTag + " [SEN LANG=auto | NARRATION=ON] Start replies with `" + verTag + "`, mirror the user's language 100%. Narrate IN-FLIGHT: before each batch of edit/write/command tool calls, emit 1–2 short visible sentences (what you are doing, why, which files) BEFORE calling the tools — do NOT run a silent tool chain and only explain at the end. Read all items first; set `NotificationTimeoutSeconds: 600` on background commands."
 	}
 }
 

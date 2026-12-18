@@ -14,7 +14,7 @@ import (
 
 const (
 	// CurrentVersion định danh phiên bản phát hành chính thức của Sen-VN.
-	CurrentVersion = "1.8.1"
+	CurrentVersion = "1.9.0"
 	// DefaultSSDSVersion định danh phiên bản tiêu chuẩn SEN-STD-SDLC-001 mặc định ghim cho dự án mới.
 	DefaultSSDSVersion = "1.1.0"
 	// MaxRepairRounds giới hạn tối đa 3 lần chạy verify thất bại liên tiếp trước khi kích hoạt cách ly (Quarantine).
@@ -30,17 +30,17 @@ type domainMarkers struct {
 	docs  bool
 }
 
-// ValidateDomainProfile kiểm tra và chuẩn hóa giá trị --profile thuộc tập auto, code, web, video, media, docs.
+// ValidateDomainProfile kiểm tra và chuẩn hóa giá trị --profile thuộc tập auto, code, web, web-public, web-internal, video, media, docs.
 func ValidateDomainProfile(raw string) (string, error) {
 	p := strings.ToLower(strings.TrimSpace(raw))
 	if p == "" {
 		return "auto", nil
 	}
 	switch p {
-	case "auto", "code", "web", "video", "media", "docs":
+	case "auto", "code", "web", "web-public", "web-internal", "video", "media", "docs":
 		return p, nil
 	default:
-		return "", fmt.Errorf("invalid --profile %q: must be auto, code, web, video, media, or docs", raw)
+		return "", fmt.Errorf("invalid --profile %q: must be auto, code, web, web-public, web-internal, video, media, or docs", raw)
 	}
 }
 
@@ -48,11 +48,23 @@ func ValidateDomainProfile(raw string) (string, error) {
 func ResolveDomainProfile(root, configured string) string {
 	norm := strings.ToLower(strings.TrimSpace(configured))
 	switch norm {
-	case "code", "web", "video", "media", "docs":
+	case "code", "web", "web-public", "web-internal", "video", "media", "docs":
 		return norm
 	default:
 		return DetectDomainProfile(root)
 	}
+}
+
+// IsWebPublicProfile trả về true khi dự án là web công khai (web hoặc web-public), cần SEO và lớp chống dò source mặc định.
+func IsWebPublicProfile(profile string) bool {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	return p == "web" || p == "web-public"
+}
+
+// IsCodeOrWebProfile trả về true khi dự án thuộc nhóm có mã nguồn (code, web, web-public, web-internal hoặc rỗng).
+func IsCodeOrWebProfile(profile string) bool {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	return p == "" || p == "code" || p == "web" || p == "web-public" || p == "web-internal"
 }
 
 // DetectDomainProfile quét nhanh cấu trúc thư mục và phần mở rộng tệp để tự động nhận diện chuyên ngành dự án.

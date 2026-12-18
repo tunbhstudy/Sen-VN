@@ -4,7 +4,7 @@
 
 **Hệ Điều Hành Kỹ Nghệ Phần Mềm Cho AI • Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`) • Chuẩn SEO Web, Comment Chi Tiết & Trust-Once Git/CI**
 
-[![Version](https://img.shields.io/badge/version-1.8.1-blue?style=flat-square)](docs/releases/README.md)
+[![Version](https://img.shields.io/badge/version-1.9.0-blue?style=flat-square)](docs/releases/README.md)
 [![Go Report](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat-square&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Standard](https://img.shields.io/badge/Ti%C3%AAu%20chu%E1%BA%A9n-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
@@ -13,7 +13,7 @@
 
 ### 📑 ĐIỀU HƯỚNG / NAVIGATION TABS
 
-| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
+| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 📋 [**Release Notes v1.9.0**](docs/releases/v1.9.0.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -119,6 +119,9 @@ Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.m
 - **Verification Timeout Option:** `sen status --set-timeout <giây>` (30–7200) đổi thời gian chờ của `sen verify`/`sen done` và tự ký lại cấu hình; là lệnh quản trị nên cần người xác nhận.
 - **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, 7 vòng gia cố bảo mật độc lập — xem [Release Notes v1.8.0](docs/releases/v1.8.0.md) và [CHANGELOG.md](CHANGELOG.md).
 - **Human Confirmation Code (v1.8.1):** lệnh chỉ dành cho người (`--decide`, `--autonomy`, `sen mission start`, `--rekey-hmac`) yêu cầu gõ lại mã 6 ký tự hiện trên console hiển thị; agent tự mở console ẩn không duyệt được — xem [Release Notes v1.8.1](docs/releases/v1.8.1.md).
+- **Giảm Hỏi Quyền Thừa Trên `WF_FAST` & Giải Thích Trong Lúc Làm:** ở `WF_FAST` / `--express`, các tệp manifest và cấu hình phát triển thường nhật (`package.json`, `go.mod`, `tsconfig.json`, `vite.config.*`, `.env.example`...) không còn bật hộp thoại xin duyệt ở mỗi task mới, trong khi bí mật thật, tệp auth/payment/schema và thao tác xóa vẫn được giữ chặt. Chỉ thị hook và `AGENTS.md` cũng bắt buộc AI giải thích 1–2 câu ngay trước mỗi đợt sửa mã/chạy lệnh thay vì chạy im lặng rồi mới tổng kết. Xem [báo cáo review chi tiết 2026-12-18](docs/reviews/2026-12-18-sen-vn-comprehensive-review.md).
+- **Tự Động Tóm Tắt & Sao Lưu Hội Thoại (`sen archive`):** sau 4 giờ không có tương tác mới, Sen tự tóm tắt từng cuộc trò chuyện Antigravity, Claude Code, Codex thành đúng 1 tệp `.senchat.md` đã ẩn bí mật (diễn biến từng vòng không mất chi tiết + bản ghi khôi phục toàn phần) để đẩy lên cloud qua `--dir` hoặc `rclone` (`--rclone-remote`), chạy bằng cả hook `Stop` lẫn Windows Task Scheduler (`sen archive schedule --install`), và tái hiện trên máy mới bằng `sen archive restore <file>`.
+- **Chẩn Đoán, Gỡ Sạch, Profile Web Nội Bộ, GitLab CI & MCP (`sen doctor`, `sen uninstall`, `sen mcp`):** `sen doctor` kiểm tra toàn bộ nhị phân/PATH/khóa HMAC/hook/archive; `sen uninstall [--global] [--confirm]` gỡ sạch hook Sen mà giữ nguyên hook người dùng; `--profile web-public|web-internal` và `--web-guard auto|on|off` cho phép dashboard/app nội bộ bỏ qua SEO và anti-inspect nhưng vẫn giữ trọn an ninh lõi (`SEN-STD-SEC-001` bổ sung chặn `fetch()` SSRF, `SEN-STD-CODE-001` hỗ trợ thêm `.rs`, `.cs`, `.java`, `.dart`); `sen done --watch-ci` hỗ trợ thêm GitLab CI qua `glab`; và `sen mcp` cung cấp máy chủ MCP JSON-RPC 2.0 gọn nhẹ qua stdin/stdout.
 
 ---
 

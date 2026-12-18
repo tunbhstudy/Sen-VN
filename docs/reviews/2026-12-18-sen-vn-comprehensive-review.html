@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Báo Cáo Review Toàn Diện &amp; Kiểm Toán Bảo Mật Sen-VN (2026-12-18)</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --accent: #0f766e;
+      --accent-soft: #ccfbf1;
+      --accent-ink: #115e59;
+      --high-bg: #fee2e2;
+      --high-ink: #991b1b;
+      --med-bg: #fef3c7;
+      --med-ink: #92400e;
+      --ok-bg: #dcfce7;
+      --ok-ink: #166534;
+      --info-bg: #e0f2fe;
+      --info-ink: #075985;
+      --code-bg: #0f172a;
+      --code-ink: #e2e8f0;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.04);
+    }
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-alt: #1e293b;
+      --border: #273449;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #2dd4bf;
+      --accent-soft: rgba(45, 212, 191, 0.14);
+      --accent-ink: #5eead4;
+      --high-bg: rgba(239, 68, 68, 0.18);
+      --high-ink: #fca5a5;
+      --med-bg: rgba(245, 158, 11, 0.18);
+      --med-ink: #fcd34d;
+      --ok-bg: rgba(34, 197, 94, 0.18);
+      --ok-ink: #86efac;
+      --info-bg: rgba(56, 189, 248, 0.18);
+      --info-ink: #7dd3fc;
+      --code-bg: #020617;
+      --code-ink: #e2e8f0;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 12px 28px rgba(0, 0, 0, 0.25);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      font-size: 15px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      max-width: 1320px;
+      margin: 0 auto;
+      gap: 28px;
+      padding: 28px 24px 64px;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      align-self: start;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      margin-bottom: 6px;
+    }
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+    .toc-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      font-weight: 700;
+      margin: 14px 0 8px;
+    }
+    .toc a {
+      display: block;
+      padding: 7px 10px;
+      border-radius: 8px;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: background 0.15s, color 0.15s;
+    }
+    .toc a:hover {
+      background: var(--surface-alt);
+      color: var(--text);
+    }
+    .theme-btn {
+      margin-top: 16px;
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .theme-btn:hover { opacity: 0.9; }
+
+    /* Main Content */
+    .main { min-width: 0; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #115e59 100%);
+      color: #f8fafc;
+      border-radius: 16px;
+      padding: 32px 34px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.14);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 27px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+    .hero p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 14.5px;
+      max-width: 780px;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 18px;
+    }
+    .meta-pill {
+      background: rgba(15, 23, 42, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: #e2e8f0;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kpi-val {
+      font-size: 24px;
+      font-weight: 800;
+      margin: 4px 0 2px;
+      letter-spacing: -0.02em;
+    }
+    .kpi-val.ok { color: var(--accent); }
+    .kpi-sub { font-size: 12.5px; color: var(--text-muted); }
+
+    /* Cards / Sections */
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+      box-shadow: var(--shadow);
+    }
+    section.card h2 {
+      margin: 0 0 14px;
+      font-size: 20px;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent-ink);
+      font-size: 13px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    h3 {
+      margin: 18px 0 8px;
+      font-size: 15.5px;
+      color: var(--text);
+    }
+    p { margin: 0 0 12px; }
+    ul, ol { margin: 6px 0 14px; padding-left: 22px; }
+    li { margin-bottom: 7px; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+      margin-top: 12px;
+    }
+    .sub-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .sub-box h3 { margin-top: 0; }
+    .sub-box.pros { border-top: 3px solid #16a34a; }
+    .sub-box.cons { border-top: 3px solid #d97706; }
+
+    /* Badges */
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .b-high { background: var(--high-bg); color: var(--high-ink); }
+    .b-med  { background: var(--med-bg); color: var(--med-ink); }
+    .b-ok   { background: var(--ok-bg); color: var(--ok-ink); }
+    .b-info { background: var(--info-bg); color: var(--info-ink); }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; margin: 12px 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.8px;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-alt);
+      font-weight: 700;
+      font-size: 12.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    /* Callouts */
+    .callout {
+      border-left: 4px solid var(--accent);
+      background: var(--surface-alt);
+      padding: 14px 18px;
+      border-radius: 0 10px 10px 0;
+      margin: 14px 0;
+      font-size: 14px;
+    }
+    .callout.warn { border-left-color: #d97706; }
+    .callout strong { color: var(--text); }
+
+    code {
+      font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      font-size: 12.8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+    pre {
+      background: var(--code-bg);
+      color: var(--code-ink);
+      padding: 14px 16px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: inherit;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .two-col { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body { background: #fff; color: #000; }
+      .sidebar, .theme-btn { display: none; }
+      .layout { display: block; padding: 0; max-width: 100%; }
+      section.card, .hero { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-dot"></span>Sen-VN Review</div>
+      <div class="brand-sub">Bản rà soát kỹ thuật • 18/12/2026</div>
+      <div class="toc-title">Mục lục</div>
+      <nav class="toc">
+        <a href="#s1">1. Ưu điểm &amp; Nhược điểm</a>
+        <a href="#s2">2. Điểm thiếu so với nhu cầu hiện nay</a>
+        <a href="#s3">3. Kiểm tra lỗ hổng &amp; Bản vá</a>
+        <a href="#s4">4. Lỗi gốc #1: Xin quyền trên dự án tự tạo</a>
+        <a href="#s5">5. Lỗi gốc #2: Giải thích chậm ở cuối</a>
+        <a href="#s6">6. Lộ trình cải tiến &amp; tối ưu</a>
+        <a href="#s7">7. Kết quả kiểm chứng &amp; Build</a>
+      </nav>
+      <button class="theme-btn" id="themeToggle" type="button">Đổi giao diện Sáng / Tối</button>
+    </aside>
+
+    <main class="main">
+      <header class="hero">
+        <div class="hero-eyebrow">Sen-VN v1.8.1 + SSDS v1.1.0 • Audit &amp; Hardening</div>
+        <h1>Báo Cáo Review Toàn Diện, Kiểm Toán Bảo Mật &amp; Nâng Cấp Sen-VN</h1>
+        <p>Đánh giá chi tiết kiến trúc mã nguồn tại <code>F:\TuNBH\Workspace\Platform\Sen-VN</code>, phân tích 2 nguyên nhân gốc rễ về trải nghiệm vận hành (phê duyệt thừa &amp; giải thích chậm), vá 4 lỗ hổng bảo mật kèm bộ test đối kháng và đồng bộ hóa toàn bộ tài liệu đồng hành.</p>
+        <div class="meta-row">
+          <span class="meta-pill">Ngày rà soát: 18/12/2026</span>
+          <span class="meta-pill">Phạm vi: 15 package Go + 24 bộ E2E</span>
+          <span class="meta-pill">Task: TASK-V181-AP-REVIEW-FIXES</span>
+          <span class="meta-pill">Biên bản P6: REV-023 PASS</span>
+        </div>
+      </header>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Lỗ hổng đã vá</div>
+          <div class="kpi-val ok">4 / 4</div>
+          <div class="kpi-sub">1 HIGH · 3 MEDIUM + unit test</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Kiểm thử toàn repo</div>
+          <div class="kpi-val ok">15 / 15</div>
+          <div class="kpi-sub">Unit + 24 bộ E2E PASS</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Chuẩn Code &amp; Security</div>
+          <div class="kpi-val ok">0 lỗi</div>
+          <div class="kpi-sub">145 tệp Comment · 63 tệp Sec</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Trạng thái bàn giao</div>
+          <div class="kpi-val ok">DONE</div>
+          <div class="kpi-sub">WF_FAST P5→P6 · Build OK</div>
+        </div>
+      </div>
+
+      <!-- SECTION 1 -->
+      <section class="card" id="s1">
+        <h2><span class="sec-num">1</span>Đánh Giá Ưu Điểm &amp; Nhược Điểm</h2>
+        <div class="two-col">
+          <div class="sub-box pros">
+            <h3>Ưu điểm nổi bật</h3>
+            <ul>
+              <li><strong>Trọng tài độc lập, gọn nhẹ, không CGO:</strong> Go thuần, chỉ phụ thuộc trực tiếp <code>modernc.org/sqlite</code> và <code>golang.org/x/sys</code>; sổ cái SQLite WAL 8 bảng neo bằng khóa HMAC-SHA256 cấp hệ điều hành nằm ngoài workspace.</li>
+              <li><strong>Đa Harness đồng bộ (<code>v1.8.0+</code>):</strong> Một lõi trọng tài dịch sang 3 giao thức hook (Antigravity, Claude Code, Codex), có nhật ký can thiệp dính <code>.sen/harness_tamper.log</code> và ghim đường dẫn <code>sen</code> ký HMAC trên Windows.</li>
+              <li><strong>Kiểm chứng thực chất, chống "báo PASS giả":</strong> Khóa phạm vi <code>scope_files</code>, khóa tệp test/media gốc, hoàn tác từng byte (<code>sen undo</code>), từ chối <code>go test (cached)</code>, allowlist cờ <code>node --test</code>, watchdog 10 phút diệt trọn cây tiến trình.</li>
+              <li><strong>Tự hành không người trực &amp; <code>sen mission</code>:</strong> Không treo chờ popup; chỉ hoãn 3 nhóm trọng yếu (schema DB/xóa dữ liệu, bí mật, thanh toán) vào hàng chờ <code>.sen/decisions.json</code> ký HMAC, kèm mã xác nhận 6 ký tự trên console hiển thị.</li>
+              <li><strong>Độ phủ kiểm thử rất cao:</strong> 15 package Go đều có unit test cùng 24 bộ E2E đối kháng qua 7 vòng gia cố bảo mật.</li>
+            </ul>
+          </div>
+          <div class="sub-box cons">
+            <h3>Nhược điểm &amp; điểm nghẽn</h3>
+            <ul>
+              <li><strong>Ma sát phê duyệt cao trên dự án cá nhân / Greenfield:</strong> Trước bản vá này, <code>package.json</code>, <code>go.mod</code>, <code>vite.config.*</code>, <code>tsconfig.json</code>, <code>.env.example</code> đều bị gộp vào <code>isCrit</code>, bật <code>force_ask</code> lặp lại ở mỗi task mới.</li>
+              <li><strong>Quá tải chuẩn mặc định cho web nội bộ:</strong> <code>SEC-WEB-GUARD-01</code> (obfuscate RC4 + mã hóa <code>&lt;body&gt;</code> + bẫy DevTools) và <code>SEN-STD-SEO-001</code> bật mặc định trên mọi dự án nhận diện là <code>web</code>, hơi nặng cho dashboard/admin nội bộ.</li>
+              <li><strong>Chỉ thị giải thích trong lúc làm bị thiếu nội dung:</strong> Hook gắn nhãn <code>GIẢI THÍCH=BẬT</code> nhưng thân chuỗi lại quên câu lệnh bắt AI xuất văn bản trước khi gọi tool.</li>
+              <li><strong>Trôi phiên bản tài liệu lõi:</strong> <code>docs/CONTEXT.md</code> trước bản này vẫn dừng ở <code>v1.2.0</code> / <code>SSDS v1.0.0</code> (đã cập nhật lên <code>v1.8.1+</code>).</li>
+              <li><strong>E2E trên Windows chạy chậm (~3.3 phút):</strong> Do nhiều test sinh tiến trình <code>sen.exe</code> nối tiếp nhau.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2 -->
+      <section class="card" id="s2">
+        <h2><span class="sec-num">2</span>Các Điểm Còn Thiếu So Với Nhu Cầu Làm Phần Mềm Hiện Nay</h2>
+        <ol>
+          <li><strong>MCP Server tích hợp (<code>sen mcp</code>):</strong> Các IDE AI hiện đại (Antigravity, Claude Code, Cursor, Codex, Windsurf) gọi công cụ qua MCP tool trực tiếp sẽ sạch và tránh lỗi thoát ký tự shell trên Windows (như <code>cmd.exe</code> nuốt dấu <code>|</code>).</li>
+          <li><strong>Hỗ trợ GitLab CI trong <code>sen done --watch-ci</code>:</strong> Kho chính của Sen-VN đã chuyển sang GitLab nhưng <code>--watch-ci</code> hiện mới theo dõi GitHub Actions qua <code>gh</code>; cần hỗ trợ thêm <code>glab</code> / GitLab Pipelines.</li>
+          <li><strong>Tách profile <code>web-public</code> và <code>web-internal</code>:</strong> Cho phép tách rõ web công khai (cần SEO + anti-inspect) với dashboard/SaaS nội bộ sau đăng nhập (không cần SEO hay <code>debugProtection</code>).</li>
+          <li><strong>Phân tích AST đa ngôn ngữ sâu hơn:</strong> <code>SEN-STD-CODE-001</code> dùng Go AST rất chuẩn, nhưng TS/JS/Python mới ở mức regex; chưa có kiểm tra cho Rust/C#/Java/Flutter và chưa kiểm <code>fetch()</code> SSRF redirect.</li>
+          <li><strong>Lệnh <code>sen doctor</code> &amp; <code>sen uninstall</code>:</strong> Thiếu lệnh một chạm tự chẩn đoán sức khỏe cài đặt (PATH, khóa HMAC, hook, tamper log) và gỡ cài đặt sạch.</li>
+          <li><strong>Tách lõi Trọng tài khỏi gói quy chuẩn mở rộng:</strong> Để dự án nhỏ chỉ bật lõi kiểm chứng bằng chứng/phạm vi mà không gánh toàn bộ bộ chuẩn nặng.</li>
+          <li><strong>Báo cáo trực quan &amp; sao lưu/tái hiện lịch sử hội thoại:</strong> Cần thống kê tỷ lệ pass vòng 1, số lần Quarantine, xuất biên bản bằng chứng có chữ ký cho MR/PR và cơ chế lưu trữ lịch sử trò chuyện bền vững lên cloud.</li>
+        </ol>
+      </section>
+
+      <!-- SECTION 3 -->
+      <section class="card" id="s3">
+        <h2><span class="sec-num">3</span>Kiểm Tra Lỗ Hổng Bảo Mật &amp; 4 Bản Vá Đã Áp Dụng</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Mã</th>
+                <th>Mức độ</th>
+                <th>Vị trí</th>
+                <th>Lỗ hổng phát hiện</th>
+                <th>Bản vá &amp; Kiểm chứng</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>SEC-F1</strong></td>
+                <td><span class="badge b-high">HIGH</span></td>
+                <td><code>agy_media_guard.go:143</code><br/><code>agy_ssds_activation.go</code></td>
+                <td><strong>Lách toàn bộ tường lửa ghi tệp qua <code>NotebookEdit</code> (<code>notebook_path</code>):</strong> <code>evaluateWriteToolDecision</code> không đọc khóa <code>notebook_path</code> nên trả <code>rawPath == ""</code> → <code>allow</code>, lách khóa <code>.sen/</code>, <code>scope_files</code> và khóa test.</td>
+                <td><span class="badge b-ok">ĐÃ VÁ</span> Đọc <code>notebook_path</code> xuyên suốt 3 điểm định tuyến. Test: <code>TestNotebookEditPathCannotBypassWriteFirewall</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>SEC-F2</strong></td>
+                <td><span class="badge b-med">MEDIUM</span></td>
+                <td><code>agy_hooks.go:398,524</code></td>
+                <td><strong>Lách phanh xóa tệp qua Codex <code>apply_patch</code> (<code>*** Delete File:</code>):</strong> Truyền <code>toolName="apply_patch"</code> nên bỏ qua điều kiện <code>toolName == "delete_file"</code> của <code>Destructive edit brake</code>.</td>
+                <td><span class="badge b-ok">ĐÃ VÁ</span> Tách <code>extractApplyPatchTargets</code> kèm cờ <code>Deleting</code>, chuyển <code>effTool="delete_file"</code>. Test: <code>TestApplyPatchDeleteTriggersDestructiveBrake</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>SEC-F3</strong></td>
+                <td><span class="badge b-med">MEDIUM</span></td>
+                <td><code>agy_media_guard.go:295</code><br/><code>workspace/risk.go:256</code></td>
+                <td><strong>Hở nhóm tệp bí mật &amp; báo nhầm <code>.env.example</code>:</strong> <code>isHardSecretOrRawFile</code> bỏ sót <code>.npmrc</code>, <code>.dev.vars</code>, <code>.pypirc</code>, <code>.netrc</code>, <code>credentials*</code>, <code>service-account*</code>, <code>id_ecdsa</code>, <code>master.key</code>, <code>/secrets/</code>; ngược lại lại chặn <code>.env.example</code>.</td>
+                <td><span class="badge b-ok">ĐÃ VÁ</span> Đồng bộ với <code>autonomy.ClassifyPath == CatSecret</code>, miễn tệp mẫu <code>.env.example/.sample/.template/.dist/.defaults</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>SEC-F4</strong></td>
+                <td><span class="badge b-med">MEDIUM</span></td>
+                <td><code>security/checker.go:224</code></td>
+                <td><strong>Lách <code>SEC-SHORTCUT-02</code> bằng chú thích <code>// NODE_ENV</code>:</strong> Kiểm tra <code>!strings.Contains(trimmed, "NODE_ENV")</code> trên dòng thô nên <code>process.env.JWT_SECRET || "dev123" // NODE_ENV</code> lọt qua.</td>
+                <td><span class="badge b-ok">ĐÃ VÁ</span> Gỡ chú thích bằng <code>stripNonCodeComments</code> trước khi đối chiếu. Test: <code>TestSecShortcut02CannotBeBypassedByNodeEnvComment</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout warn">
+          <strong>Lưu ý giới hạn thiết kế đã biết:</strong> Sen không phải OS sandbox. Bản cài mặc định tại <code>%LOCALAPPDATA%\Programs\sen\bin</code> vẫn ghi được bởi tiến trình cùng tài khoản người dùng — nên cài vào <code>Program Files</code> hoặc chạy agent dưới tài khoản OS/container riêng khi chạy không người trực.
+        </div>
+      </section>
+
+      <!-- SECTION 4 -->
+      <section class="card" id="s4">
+        <h2><span class="sec-num">4</span>Lỗi Gốc #1: Tại Sao Dự Án Sen Tự Tạo Vẫn Liên Tục Xin Quyền Phê Duyệt?</h2>
+        <h3>5 nguyên nhân cộng hưởng trong mã nguồn</h3>
+        <ol>
+          <li><strong>Nhóm <code>exactHighRiskFiles</code> &amp; từ khóa <code>"config"</code> quá rộng trên <code>WF_FAST</code>:</strong> Mọi sửa đổi lên <code>package.json</code>, <code>go.mod</code>, <code>vite.config.*</code>, <code>tsconfig.json</code>, <code>tailwind.config.*</code>... đều bị gắn <code>isCrit = true</code>. Cơ chế "hỏi 1 lần" lại reset theo từng <code>taskID</code> nên mỗi lần mở task cập nhật mới đều bật lại <code>force_ask</code>.</li>
+          <li><strong>Đánh đồng <code>.env.example</code> với <code>.env</code> thật:</strong> Khiến sửa tệp mẫu cũng bị phanh cứng mọi lần.</li>
+          <li><strong>Từ điển ủy quyền <code>--express</code> quá hẹp:</strong> Chỉ nhận 5 cụm cố định, bỏ sót các câu tự nhiên như <em>"đừng xin quyền"</em>, <em>"tất cả quyền"</em>, <em>"toàn quyền"</em>, <em>"tự làm hết"</em>, <em>"không cần hỏi"</em>.</li>
+          <li><strong>Khóa vĩnh viễn test do chính Sen viết ở task trước:</strong> Sau <code>sen verify</code>, tệp test mới được đưa vào <code>__BASELINE__</code> ở trạng thái khóa; muốn sửa test cũ ở task sau phải dùng <code>--allow-edit-tests</code> (<code>force_ask</code> khi <code>autonomy</code> đang TẮT).</li>
+          <li><strong>Nhầm lẫn giữa <code>--express</code> và <code>--autonomy on</code>:</strong> <code>--express</code> chỉ giảm phanh nhẹ; chế độ không bao giờ bật hộp thoại xin quyền là <code>sen status --autonomy on</code> (mặc định TẮT).</li>
+        </ol>
+        <div class="callout">
+          <strong>Đã xử lý ngay:</strong> Miễn <code>force_ask</code> trên <code>WF_FAST</code> / <code>--express</code> cho toàn bộ manifest &amp; cấu hình dev thường nhật (<code>isRoutineDevManifestOrConfig</code>) cùng <code>.env.example</code>; mở rộng cụm ủy quyền song ngữ Việt–Anh; giữ nguyên bảo vệ cho bí mật thật, <code>auth/payment/schema</code> và xóa tệp. Với dự án cá nhân muốn chạy toàn quyền không ngắt quãng cả khi sửa test cũ/xóa tệp, chỉ cần gõ <code>sen status --autonomy on</code> một lần trong terminal.
+        </div>
+      </section>
+
+      <!-- SECTION 5 -->
+      <section class="card" id="s5">
+        <h2><span class="sec-num">5</span>Lỗi Gốc #2: Tại Sao Không Giải Thích Trong Lúc Làm Mà Làm Hết Mới Giải Thích?</h2>
+        <ol>
+          <li><strong>Lỗi trực tiếp trong <code>BuildNarrationLanguageDirective</code> (<code>internal/bridge/agy_lang.go</code>):</strong> Nhãn ghi <code>[SEN NGÔN NGỮ=vi | GIẢI THÍCH=BẬT]</code> nhưng nội dung chỉ thị phía sau <strong>hoàn toàn bỏ sót câu lệnh yêu cầu AI xuất văn bản trước khi gọi tool</strong>. Câu nhắc duy nhất nằm sâu trong <code>AGENTS.md</code> đầu ngữ cảnh nên dễ bị suy giảm chú ý trong chuỗi gọi tool dài.</li>
+          <li><strong>Cơ chế hiển thị tool-call của IDE:</strong> Khi mô hình gọi nhiều tool liên tiếp mà không kèm văn bản trợ lý trước lời gọi tool trong cùng lượt, giao diện gom toàn bộ tool call vào thanh thu gọn — người dùng chỉ thấy văn bản giải thích ở lượt cuối.</li>
+          <li><strong>Chu kỳ bơm nhắc &amp; khác biệt Harness:</strong> Trên Claude Code / Codex, <code>UserPromptSubmit</code> chỉ chạy 1 lần mỗi tin nhắn người dùng, nên nếu chỉ thị lượt 1 không nêu tường minh hành vi xuất văn bản trước tool thì mô hình mặc định chạy im lặng tới cuối.</li>
+        </ol>
+        <div class="callout">
+          <strong>Đã xử lý ngay:</strong> Bổ sung trực tiếp quy tắc <em>"Giải thích TRONG LÚC LÀM: trước mỗi đợt gọi tool sửa tệp hoặc chạy lệnh quan trọng, xuất ngay 1–2 câu văn bản ngắn (đang làm gì, vì sao, chạm tệp nào) rồi mới gọi tool — KHÔNG chạy im lặng cả chuỗi rồi mới giải thích ở cuối"</em> vào <code>BuildNarrationLanguageDirective</code> (<code>vi</code>, <code>en</code>, <code>auto</code>) và đồng bộ <code>templates.go</code>, <code>rules/AGENTS.md</code>, <code>AGENTS.md</code> kèm unit test <code>TestBuildNarrationDirectiveIncludesInFlightRule</code>.
+        </div>
+      </section>
+
+      <!-- SECTION 6 -->
+      <section class="card" id="s6">
+        <h2><span class="sec-num">6</span>Đề Xuất Cải Tiến &amp; Tối Ưu Theo Lộ Trình</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ưu tiên</th>
+                <th>Hạng mục</th>
+                <th>Giá trị mang lại</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge b-ok">P0 • Đã xong</span></td>
+                <td>Vá 4 lỗ hổng bảo mật, miễn <code>force_ask</code> manifest/config thường nhật trên <code>WF_FAST</code>, sửa chỉ thị giải thích trong lúc làm, đồng bộ <code>docs/CONTEXT.md</code> &amp; toàn bộ tài liệu.</td>
+                <td>Giảm mạnh popup thừa trên dự án tự tạo, giải thích rõ ngay khi đang chạy, đóng 4 điểm hở bảo mật.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-info">P1 • Ngắn hạn</span></td>
+                <td>Thêm <code>sen doctor</code>, <code>sen uninstall</code> và tách profile <code>web-public</code> vs <code>web-internal</code>.</td>
+                <td>Giảm 80% sự cố cài đặt/hook và gỡ ma sát cho ứng dụng dashboard/admin nội bộ.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-info">P1 • Ngắn hạn</span></td>
+                <td>Bổ sung tính năng tự động tóm tắt &amp; sao lưu lịch sử cuộc trò chuyện sau 4h không tương tác (<code>sen archive</code>).</td>
+                <td>Lưu trữ độc lập trên cloud, cài lại Windows / đổi máy vẫn tái hiện trọn vẹn bối cảnh hội thoại.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-med">P2 • Trung hạn</span></td>
+                <td>Hỗ trợ GitLab CI trong <code>--watch-ci</code> (qua <code>glab</code>) và cung cấp MCP Server nhẹ (<code>sen mcp</code>).</td>
+                <td>Khớp với kho chính GitLab và loại bỏ lỗi escape shell Windows khi gọi qua IDE.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-med">P3 • Dài hạn</span></td>
+                <td>Tách lõi Trọng tài khỏi gói quy chuẩn mở rộng; tối ưu song song <code>tests/e2e</code> với <code>TestMain</code> build 1 lần.</td>
+                <td>Rút ngắn E2E Windows từ ~3.3 phút xuống &lt;45 giây; kiến trúc module hóa bền vững.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 7 -->
+      <section class="card" id="s7">
+        <h2><span class="sec-num">7</span>Kết Quả Kiểm Chứng &amp; Hướng Dẫn Cập Nhật Nhị Phân</h2>
+        <pre><code>go vet -tags=sentest ./...                                        # PASS (0 vấn đề)
+sen verify TASK-V181-AP-REVIEW-FIXES -- go test -tags=sentest ./cmd/... ./internal/...
+                                                                  # VERIFIED (hash=08e5df790394)
+go test -tags=sentest ./tests/e2e                                 # PASS (209.25s, 24/24 bộ E2E)
+sen sdlc review --phase P6 --ref security-audit --verdict PASS    # REV-023 PASS
+sen done -- go test -tags=sentest -count=1 ./cmd/... ./internal/...
+                                                                  # SEN DONE (100% reqs, 0 findings)
+go build -o .cache\bin\sen.exe .\cmd\sen                          # PASS (exit 0)</code></pre>
+        <p>Để cài bản <code>sen.exe</code> mới lên <code>PATH</code> và đồng bộ <code>AGENTS.md</code> vào các dự án hiện có:</p>
+        <pre><code>cd F:\TuNBH\Workspace\Platform\Sen-VN
+.\setup.cmd
+# Trong từng dự án muốn cập nhật quy tắc giải thích mới:
+sen init --overwrite-agents</code></pre>
+      </section>
+
+      <footer>
+        Sen-VN v1.8.1 + SSDS v1.1.0 • Báo cáo được tạo tự động từ kết quả rà soát &amp; kiểm chứng thực tế ngày 18/12/2026.
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      var saved = localStorage.getItem("sen-review-theme");
+      if (saved === "dark") document.documentElement.setAttribute("data-theme", "dark");
+      btn.addEventListener("click", function () {
+        var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (isDark) {
+          document.documentElement.removeAttribute("data-theme");
+          localStorage.setItem("sen-review-theme", "light");
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          localStorage.setItem("sen-review-theme", "dark");
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

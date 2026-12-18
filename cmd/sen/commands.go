@@ -55,7 +55,7 @@ func reportHarnessTamperClear(root string, wired bool, stdout io.Writer) {
 func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"packs": true, "profile": true, "install-toolchain": true,
-		"mode": true, "seo": true, "comments": true, "lang": true, "harness": true,
+		"mode": true, "seo": true, "comments": true, "web-guard": true, "lang": true, "harness": true,
 	})
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	harnessFlag := fs.String("harness", "all", "write hook wiring for: all|agy|claude|codex|none (comma-separated allowed)")
@@ -68,6 +68,7 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	modeFlag := fs.String("mode", "auto", "governance mode: auto|personal|enterprise")
 	seoFlag := fs.String("seo", "auto", "web SEO standard: auto|on|off")
 	commentsFlag := fs.String("comments", "auto", "code comment standard: auto|on|off")
+	webGuardFlag := fs.String("web-guard", "auto", "web anti-inspect source guard: auto|on|off")
 	langFlag := fs.String("lang", "auto", "response language lock: auto|vi|en")
 	expressFlag := fs.Bool("express", false, "enable autonomous express mode")
 	updateFlag := fs.Bool("update", false, "check Sen-VN & upstream reference updates and sync pinned packages")
@@ -117,12 +118,16 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	wgVal, err := validateTriStateFlag("web-guard", *webGuardFlag)
+	if err != nil {
+		return err
+	}
 	langVal, err := workspace.NormalizeResponseLanguage(*langFlag)
 	if err != nil {
 		return err
 	}
 
-	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, modeVal, seoVal, cmtVal, langVal, *expressFlag, *overwriteAgents)
+	cfg, err := ensureInitWorkspace(root, fs, *profileFlag, modeVal, seoVal, cmtVal, wgVal, langVal, *expressFlag, *overwriteAgents)
 	if err != nil {
 		return err
 	}
@@ -233,8 +238,8 @@ func validateTriStateFlag(name, raw string) (string, error) {
 	}
 }
 
-// ensureInitWorkspace tạo thư mục .sen, mở SQLite state.db, lưu cấu hình có chữ ký, tự gia cố .gitignore trên kho Git, ghi AGENTS.md và chụp __BASELINE__.
-func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoVal, cmtVal, langVal string, expressVal, overwriteAgents bool) (Config, error) {
+// ensureInitWorkspace tạo thư mục .sen, mở SQLite state.db, lưu cấu hình có chữ ký (gồm web_guard_standard), tự gia cố .gitignore trên kho Git, ghi AGENTS.md và chụp __BASELINE__.
+func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoVal, cmtVal, wgVal, langVal string, expressVal, overwriteAgents bool) (Config, error) {
 	prof, err := workspace.ValidateDomainProfile(profileVal)
 	if err != nil {
 		return Config{}, err
@@ -248,8 +253,8 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoV
 	}
 	defer st.Close()
 
-	// Lưu cấu hình đã ký HMAC kèm response_language và bảo toàn ssds_version đã ghim.
-	cfg, err := upsertInitConfigV14(cwd, st, prof, flagVisited(fs, "profile"), modeVal, flagVisited(fs, "mode"), seoVal, flagVisited(fs, "seo"), cmtVal, flagVisited(fs, "comments"), langVal, flagVisited(fs, "lang"), expressVal, flagVisited(fs, "express"))
+	// Lưu cấu hình đã ký HMAC kèm response_language, web_guard_standard và bảo toàn ssds_version đã ghim.
+	cfg, err := upsertInitConfigV14(cwd, st, prof, flagVisited(fs, "profile"), modeVal, flagVisited(fs, "mode"), seoVal, flagVisited(fs, "seo"), cmtVal, flagVisited(fs, "comments"), wgVal, flagVisited(fs, "web-guard"), langVal, flagVisited(fs, "lang"), expressVal, flagVisited(fs, "express"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -304,11 +309,11 @@ func ensureInitWorkspace(cwd string, fs *flag.FlagSet, profileVal, modeVal, seoV
 
 // upsertInitConfig giữ chữ ký tương thích ngược cho các lệnh nội bộ và ủy quyền sang upsertInitConfigV14.
 func upsertInitConfig(cwd string, st *storage.Store, prof string, profVisited, expressVal, expressVisited bool) (Config, error) {
-	return upsertInitConfigV14(cwd, st, prof, profVisited, "auto", false, "auto", false, "auto", false, "auto", false, expressVal, expressVisited)
+	return upsertInitConfigV14(cwd, st, prof, profVisited, "auto", false, "auto", false, "auto", false, "auto", false, "auto", false, expressVal, expressVisited)
 }
 
-// upsertInitConfigV14 khởi tạo mới hoặc cập nhật .sen/config.json kèm cấu hình Dual-Mode/SEO/Comment/Language và bảo toàn ssds_version đã ghim.
-func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited bool, modeVal string, modeVisited bool, seoVal string, seoVisited bool, cmtVal string, cmtVisited bool, langVal string, langVisited bool, expressVal, expressVisited bool) (Config, error) {
+// upsertInitConfigV14 khởi tạo mới hoặc cập nhật .sen/config.json kèm cấu hình Dual-Mode/SEO/Comment/WebGuard/Language và bảo toàn ssds_version đã ghim.
+func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited bool, modeVal string, modeVisited bool, seoVal string, seoVisited bool, cmtVal string, cmtVisited bool, wgVal string, wgVisited bool, langVal string, langVisited bool, expressVal, expressVisited bool) (Config, error) {
 	cfgPath := filepath.Join(cwd, ".sen", "config.json")
 	sumPath := filepath.Join(cwd, ".sen", "config.sha256")
 	// Nếu dự án đã có cấu hình ký sẵn: nạp lại và chỉ cập nhật các cờ người dùng truyền tường minh.
@@ -329,6 +334,9 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		}
 		if cmtVisited {
 			cfg.CommentStandard = cmtVal
+		}
+		if wgVisited {
+			cfg.WebGuardStandard = wgVal
 		}
 		if langVisited {
 			cfg.ResponseLanguage = langVal
@@ -356,6 +364,9 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		}
 		if strings.TrimSpace(cfg.CommentStandard) == "" {
 			cfg.CommentStandard = "auto"
+		}
+		if strings.TrimSpace(cfg.WebGuardStandard) == "" {
+			cfg.WebGuardStandard = "auto"
 		}
 		if strings.TrimSpace(cfg.ResponseLanguage) == "" {
 			cfg.ResponseLanguage = "auto"
@@ -386,6 +397,7 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		GovernanceMode:    modeVal,
 		SEOStandard:       seoVal,
 		CommentStandard:   cmtVal,
+		WebGuardStandard:  wgVal,
 		MaxCIRepairRounds: 3,
 	}
 	return cfg, saveConfig(cwd, cfg)

@@ -45,6 +45,10 @@ Usage:
   sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]
   sen [--project <dir>] mission start --goal "..." [--spec plan.md] [--agents claude,codex] [--until 07:00|8h] [--detach] [--permission safe|bypass] [--max-items 20] [--agent-timeout 45m] [--no-branch]
   sen [--project <dir>] mission <run|status|report|stop|list> [mission_id]
+  sen archive <sweep|now|list|config|schedule|restore> [flags]
+  sen [--project <dir>] doctor
+  sen [--project <dir>] uninstall [--global] [--purge-ledger] [--confirm]
+  sen [--project <dir>] mcp
 `, workspace.CurrentVersion)
 }
 
@@ -77,10 +81,11 @@ func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writ
 	cmd := strings.TrimSpace(remArgs[0])
 	rest := remArgs[1:]
 
-	// Bước 2: In nhãn phiên bản [Sen-VN v<version>] cho mọi lệnh CLI thông thường (bỏ qua --hook JSON để giữ giao thức Antigravity).
+	// Bước 2: In nhãn phiên bản [Sen-VN v<version>] cho mọi lệnh CLI thông thường (bỏ qua --hook JSON và mcp JSON-RPC để giữ luồng thuần).
 	validCmd := cmd == "init" || cmd == "brief" || cmd == "intake" || cmd == "begin" ||
-		cmd == "verify" || cmd == "undo" || cmd == "done" || cmd == "status" || cmd == "sdlc" || cmd == "mission"
-	if validCmd && !isHookBriefInvocation(cmd, rest) {
+		cmd == "verify" || cmd == "undo" || cmd == "done" || cmd == "status" || cmd == "sdlc" || cmd == "mission" ||
+		cmd == "archive" || cmd == "doctor" || cmd == "uninstall" || cmd == "mcp"
+	if validCmd && !isHookBriefInvocation(cmd, rest) && cmd != "mcp" {
 		fmt.Fprintf(stdout, "[Sen-VN v%s]\n", workspace.CurrentVersion)
 	}
 
@@ -122,6 +127,14 @@ func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writ
 		err = cmdSDLC(effCwd, rest, stdout)
 	case "mission":
 		err = cmdMission(effCwd, rest, stdout)
+	case "archive":
+		err = cmdArchive(effCwd, rest, stdout)
+	case "doctor":
+		err = cmdDoctor(effCwd, rest, stdout)
+	case "uninstall":
+		err = cmdUninstall(effCwd, rest, stdout)
+	case "mcp":
+		err = cmdMCP(effCwd, stdin, stdout)
 	default:
 		fmt.Fprintf(stderr, "sen: unknown command %q\n\n", cmd)
 		printUsage(stderr)

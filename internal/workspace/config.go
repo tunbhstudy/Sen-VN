@@ -28,6 +28,7 @@ type RuntimeConfig struct {
 	GovernanceMode           string   `json:"governance_mode,omitempty"`
 	SEOStandard              string   `json:"seo_standard,omitempty"`
 	CommentStandard          string   `json:"comment_standard,omitempty"`
+	WebGuardStandard         string   `json:"web_guard_standard,omitempty"`
 	GitAutoPush              bool     `json:"git_auto_push,omitempty"`
 	GitAutoPushMain          bool     `json:"git_auto_push_main,omitempty"`
 	GitMainApprovedRemoteURL string   `json:"git_main_approved_remote_url,omitempty"`

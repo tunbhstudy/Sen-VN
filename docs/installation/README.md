@@ -2,7 +2,7 @@
 
 <div align="center">
 
-| 🇬🇧 [**README (English)**](../../README.md) | 🇻🇳 [**README (Tiếng Việt)**](../../README.vi.md) | 🚀 [**Cài Đặt (Setup)**](README.md) | 📋 [**Release Notes v1.8.1**](../releases/v1.8.1.md) |
+| 🇬🇧 [**README (English)**](../../README.md) | 🇻🇳 [**README (Tiếng Việt)**](../../README.vi.md) | 🚀 [**Cài Đặt (Setup)**](README.md) | 📋 [**Release Notes v1.9.0**](../releases/v1.9.0.md) |
 |:---:|:---:|:---:|:---:|
 
 </div>
@@ -71,6 +71,6 @@ sen sdlc version
 
 Kết quả hiển thị:
 ```text
-Sen-VN: v1.8.1 | Pinned SSDS Version: uninitialized | Bundled/Available: [1.0.0 1.1.0]
+Sen-VN: v1.9.0 | Pinned SSDS Version: uninitialized | Bundled/Available: [1.0.0 1.1.0]
 ```
 

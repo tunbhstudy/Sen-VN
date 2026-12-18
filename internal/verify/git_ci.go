@@ -73,9 +73,12 @@ func WatchAndVerifyCIWithRunner(
 	if maxRounds <= 0 || maxRounds > workspace.MaxRepairRounds {
 		maxRounds = workspace.MaxRepairRounds
 	}
-	// Bỏ qua sạch nếu kho mã không có bất kỳ tệp workflow GitHub Actions nào.
+	// Ưu tiên GitHub Actions nếu có .github/workflows/*.yml; ngược lại nếu có .gitlab-ci.yml thì tự động chuyển sang theo dõi GitLab CI (glab).
 	if !hasGitHubWorkflows(root) {
-		return &CIResult{Status: "SKIPPED", Summary: "no .github/workflows/*.yml found", MaxRounds: maxRounds}, nil
+		if hasGitLabCI(root) {
+			return watchGitLabCIWithRunner(ctx, st, root, cfg, headSHA, runDirectGlab)
+		}
+		return &CIResult{Status: "SKIPPED", Summary: "no .github/workflows/*.yml or .gitlab-ci.yml found", MaxRounds: maxRounds}, nil
 	}
 	if runner == nil {
 		runner = runDirectGH

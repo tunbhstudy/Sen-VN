@@ -282,6 +282,8 @@ func parseSupportedSource(rel, src string) (*analyzedFile, bool) {
 		return analyzeTSJSSource(src), true
 	case ".py":
 		return analyzePythonSource(src), true
+	case ".rs", ".cs", ".java", ".dart":
+		return analyzeCLikeSource(src), true
 	default:
 		return nil, false
 	}
@@ -305,7 +307,7 @@ func shouldSkipCommentFile(rel string) bool {
 		return true
 	}
 	switch filepath.Ext(base) {
-	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py":
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".cs", ".java", ".dart":
 		return false
 	default:
 		return true

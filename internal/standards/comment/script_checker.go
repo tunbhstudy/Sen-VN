@@ -12,7 +12,74 @@ var (
 	reTSClassDecl = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
 	rePyDefDecl   = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
 	rePyClassDecl = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	// Các mẫu khai báo hàm/lớp cho Rust (.rs), C# (.cs), Java (.java) và Dart/Flutter (.dart).
+	reRustFnDecl    = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)`)
+	reCLikeMethDecl = regexp.MustCompile(`^\s*(?:public|private|protected|internal|static|final|virtual|override|async|sealed|abstract|\s)+[A-Za-z0-9_<>\[\]?.,\s]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:async\s*)?\{`)
+	reCLikeTypeDecl = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+|public\s+|private\s+|protected\s+|internal\s+|abstract\s+|final\s+|sealed\s+)*(?:class|struct|interface|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 )
+
+// analyzeCLikeSource quét header đầu tệp và các khai báo hàm/phương thức/kiểu dùng ngoặc nhọn cho Rust, C#, Java và Dart.
+func analyzeCLikeSource(src string) *analyzedFile {
+	lines := normalizeLines(src)
+	out := &analyzedFile{}
+
+	// Bước 1: Đọc header đầu tệp (chấp nhận //, ///, //! hoặc /* ... */).
+	idx := 0
+	for idx < len(lines) && strings.TrimSpace(lines[idx]) == "" {
+		idx++
+	}
+	out.HeaderText, out.HeaderLine = readLeadingSlashComment(lines, idx)
+
+	// Bước 2: Quét các khai báo hàm/lớp theo cân bằng ngoặc nhọn và thu thập doc-comment liền trước.
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		tr := strings.TrimSpace(line)
+		if strings.HasPrefix(tr, "//") || strings.HasPrefix(tr, "/*") || strings.HasPrefix(tr, "*") {
+			continue
+		}
+		var name, sig string
+		if m := reRustFnDecl.FindStringSubmatch(line); len(m) == 3 {
+			name, sig = m[1], "("+strings.TrimSpace(m[2])+")"
+		} else if m := reCLikeTypeDecl.FindStringSubmatch(line); len(m) == 2 {
+			name, sig = m[1], "type"
+		} else if m := reCLikeMethDecl.FindStringSubmatch(line); len(m) == 3 {
+			if m[1] == "if" || m[1] == "for" || m[1] == "while" || m[1] == "switch" || m[1] == "catch" {
+				continue
+			}
+			name, sig = m[1], "("+strings.TrimSpace(m[2])+")"
+		} else {
+			continue
+		}
+		endIdx := findBraceBlockEnd(lines, i)
+		docText, docStart, docEnd := readPrecedingSlashComment(lines, i-1)
+		bodySlice := ""
+		if endIdx > i {
+			bodySlice = strings.Join(lines[i+1:endIdx], "\n")
+		}
+		var innerComments []string
+		for k := i + 1; k < endIdx && k < len(lines); k++ {
+			kt := strings.TrimSpace(lines[k])
+			if strings.HasPrefix(kt, "//") || strings.HasPrefix(kt, "/*") {
+				innerComments = append(innerComments, stripCommentDelimiters(kt))
+			}
+		}
+		out.Funcs = append(out.Funcs, analyzedFunc{
+			Key:              name,
+			Name:             name,
+			Signature:        sig,
+			StartLine:        i + 1,
+			EndLine:          endIdx + 1,
+			BodyNonBlank:     countNonBlankCodeLines(bodySlice, "//"),
+			MaxNesting:       estimateBraceNesting(bodySlice),
+			HasComplexOps:    containsComplexConstructs(bodySlice),
+			DocText:          docText,
+			DocStartLine:     docStart,
+			DocEndLine:       docEnd,
+			InternalComments: innerComments,
+		})
+	}
+	return out
+}
 
 // analyzeTSJSSource quét header đầu tệp và các khai báo function/arrow component/class trong tệp TS/TSX/JS/JSX.
 func analyzeTSJSSource(src string) *analyzedFile {

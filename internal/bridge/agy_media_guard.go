@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/developerfs0110/Sen-VN/internal/autonomy"
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
@@ -23,6 +24,20 @@ var expressTriggerPhrases = []string{
 	"just do it",
 	"chạy thẳng",
 	"chay thang",
+	"tự làm hết",
+	"tu lam het",
+	"toàn quyền",
+	"toan quyen",
+	"full quyền",
+	"full quyen",
+	"tất cả quyền",
+	"tat ca quyen",
+	"đừng xin quyền",
+	"dung xin quyen",
+	"không cần hỏi",
+	"khong can hoi",
+	"go ahead",
+	"full autonomy",
 }
 
 // expressNegationTokens liệt kê các từ phủ định đứng trước cụm từ ủy quyền khiến --express không được kích hoạt nhầm.
@@ -139,8 +154,8 @@ func hasSymlinkOrJunctionInPath(base, relSlash string) bool {
 
 // evaluateWriteToolDecision áp dụng tường lửa pha SSDS, chống vượt ranh giới dự án con, khóa .sen/, khóa test/raw và kiểm soát --express.
 func evaluateWriteToolDecision(st *storage.Store, root, toolName string, args map[string]any, stdout io.Writer) error {
-	// Bước 1: Chuẩn hóa đường dẫn mục tiêu, chặn ghi vào .sen/ hoặc vượt ranh giới dự án con.
-	rawPath := extractStringArg(args, "Path", "TargetFile", "file_path", "path")
+	// Bước 1: Chuẩn hóa đường dẫn mục tiêu (gồm cả notebook_path của NotebookEdit), chặn ghi vào .sen/ hoặc vượt ranh giới dự án con.
+	rawPath := extractStringArg(args, "Path", "TargetFile", "file_path", "path", "notebook_path")
 	if rawPath == "" {
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
@@ -255,9 +270,9 @@ func decideRiskOrExpressApproval(st *storage.Store, root, rel, toolName string, 
 		})
 	}
 
-	// Bước 2: Chế độ cá nhân WF_FAST hoặc --express: cho qua mọi tệp thường (kể cả task >5 tệp/BUGFIX), chỉ hỏi 1 lần cho mỗi tệp trọng yếu cho đến khi tệp thực sự đã thay đổi sau lần duyệt đầu.
+	// Bước 2: Chế độ cá nhân WF_FAST hoặc --express: cho qua mọi tệp thường và cấu hình/manifest phát triển thường nhật (package.json, go.mod, vite.config.*, tsconfig.json...), chỉ hỏi 1 lần cho mỗi tệp trọng yếu thật sự (auth, payment, schema, CI...) cho đến khi tệp thực sự đã thay đổi sau lần duyệt đầu.
 	if expressMode || strings.EqualFold(workflowTier, "WF_FAST") {
-		if isCrit && !hasFileModifiedSinceTaskSnapshot(st, root, openTask.ID, rel) {
+		if isCrit && !isRoutineDevManifestOrConfig(rel) && !hasFileModifiedSinceTaskSnapshot(st, root, openTask.ID, rel) {
 			return writeJSON(stdout, map[string]any{
 				"decision": "force_ask",
 				"reason":   fmt.Sprintf("Critical file brake (%s): confirm editing %q (once per task).", critReason, rel),
@@ -291,20 +306,48 @@ func decideRiskOrExpressApproval(st *storage.Store, root, rel, toolName string, 
 	return writeJSON(stdout, map[string]any{"decision": "allow"})
 }
 
-// isHardSecretOrRawFile nhận diện tệp chứa bí mật (.env, khóa riêng/chứng chỉ) hoặc tư liệu gốc bất biến luôn bắt buộc hỏi xác nhận.
+// routineDevManifestNames liệt kê các tệp manifest/lock/cấu hình công cụ phát triển thường nhật không cần hỏi lại trên mỗi task ở WF_FAST/express.
+var routineDevManifestNames = map[string]bool{
+	"package.json": true, "package-lock.json": true, "pnpm-lock.yaml": true, "yarn.lock": true,
+	"bun.lock": true, "bun.lockb": true, "go.mod": true, "go.sum": true,
+	"pyproject.toml": true, "requirements.txt": true, "cargo.toml": true, "cargo.lock": true,
+	"pom.xml": true, "build.gradle": true, "build.gradle.kts": true,
+	"composer.json": true, "gemfile": true, "pubspec.yaml": true,
+	"tsconfig.json": true, "jsconfig.json": true,
+	"wrangler.toml": true, "wrangler.json": true, "wrangler.jsonc": true,
+}
+
+// routineDevConfigPrefixes liệt kê tiền tố tệp cấu hình bundler/linter/test/framework thường xuyên chỉnh sửa khi cập nhật dự án.
+var routineDevConfigPrefixes = []string{
+	"tsconfig.", "vite.config.", "next.config.", "nuxt.config.", "svelte.config.",
+	"astro.config.", "tailwind.config.", "postcss.config.", "eslint.config.",
+	"prettier.config.", "jest.config.", "vitest.config.", "webpack.config.",
+	"babel.config.", "playwright.config.", "rollup.config.", "drizzle.config.",
+}
+
+// isRoutineDevManifestOrConfig trả về true nếu tệp là manifest phụ thuộc hoặc cấu hình build/linter/test thường nhật (không phải bí mật, xác thực, thanh toán hay schema DB).
+func isRoutineDevManifestOrConfig(rel string) bool {
+	if isHardSecretOrRawFile(rel) {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
+	if routineDevManifestNames[base] {
+		return true
+	}
+	for _, pref := range routineDevConfigPrefixes {
+		if strings.HasPrefix(base, pref) {
+			return true
+		}
+	}
+	return false
+}
+
+// isHardSecretOrRawFile nhận diện tệp chứa bí mật (.env thật, khóa riêng, chứng chỉ, token trình quản lý gói, credentials — miễn tệp mẫu .env.example) hoặc tư liệu gốc bất biến luôn bắt buộc hỏi xác nhận.
 func isHardSecretOrRawFile(rel string) bool {
 	if workspace.IsLockedRawMedia(rel) {
 		return true
 	}
-	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
-	if strings.HasPrefix(base, ".env") || base == "id_rsa" || base == "id_ed25519" {
-		return true
-	}
-	switch strings.ToLower(filepath.Ext(base)) {
-	case ".pem", ".key", ".p12", ".pfx", ".jks":
-		return true
-	}
-	return false
+	return autonomy.ClassifyPath(rel, false) == autonomy.CatSecret
 }
 
 // hasFileModifiedSinceTaskSnapshot đối chiếu SHA-256 thực tế trên đĩa với snapshot lúc sen begin để xác minh tệp đã thực sự được người dùng duyệt và chỉnh sửa (chống tự lách sau khi bấm Deny).

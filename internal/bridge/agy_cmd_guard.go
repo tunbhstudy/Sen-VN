@@ -267,6 +267,9 @@ func SenArgsGateReasons(rest []string) []string {
 		if val, ok := extractFlagValue(clean, rest, j, "comments"); ok && val == "off" {
 			out = append(out, "SEN-STD-CODE-001 Gate: Human confirmation required before disabling Code Comment checks via `--comments off`.")
 		}
+		if val, ok := extractFlagValue(clean, rest, j, "web-guard"); ok && val == "off" {
+			out = append(out, "SEC-WEB-GUARD-01 Gate: Human confirmation required before disabling Web Source Guard via `--web-guard off`.")
+		}
 		if val, ok := extractFlagValue(clean, rest, j, "mode"); ok && val == "personal" {
 			out = append(out, "SSDS Governance Mode Gate: Human confirmation required before switching project governance to `--mode personal`.")
 		}

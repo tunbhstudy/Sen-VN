@@ -42,13 +42,13 @@ func resolveHookWorkspace(defaultStore *storage.Store, defaultRoot string, p hoo
 	return opened, effRoot, payloadRoot, func() { _ = opened.Close() }
 }
 
-// extractPayloadTargetPath trích xuất đường dẫn tệp đích từ ToolCall hoặc ToolInput trong sự kiện PreToolUse.
+// extractPayloadTargetPath trích xuất đường dẫn tệp đích từ ToolCall hoặc ToolInput trong sự kiện PreToolUse (gồm cả notebook_path).
 func extractPayloadTargetPath(p hookPayload) string {
 	if p.ToolCall != nil {
-		return extractStringArg(p.ToolCall.Args, "Path", "TargetFile", "file_path", "path")
+		return extractStringArg(p.ToolCall.Args, "Path", "TargetFile", "file_path", "path", "notebook_path")
 	}
 	if len(p.ToolInput) > 0 {
-		return extractStringArg(p.ToolInput, "Path", "TargetFile", "file_path", "path")
+		return extractStringArg(p.ToolInput, "Path", "TargetFile", "file_path", "path", "notebook_path")
 	}
 	return ""
 }
@@ -141,16 +141,18 @@ func normalizeArgsForNestedProject(effRoot, payloadRoot string, args map[string]
 	if effRoot == "" || payloadRoot == "" || sameDirPath(effRoot, payloadRoot) || len(args) == 0 {
 		return args
 	}
-	rawPath := extractStringArg(args, "Path", "TargetFile", "file_path", "path")
+	// Bước 1: Chỉ quy chiếu lại đường dẫn tương đối khi dự án con đích khác thư mục làm việc của payload.
+	rawPath := extractStringArg(args, "Path", "TargetFile", "file_path", "path", "notebook_path")
 	if rawPath == "" || filepath.IsAbs(rawPath) {
 		return args
 	}
+	// Bước 2: Chuyển đường dẫn tương đối về hệ quy chiếu của dự án con đích trên bản sao tham số.
 	absTarget := filepath.Join(payloadRoot, filepath.FromSlash(rawPath))
 	if rel, err := workspace.NormalizeRelPath(effRoot, absTarget); err == nil {
 		cloned := make(map[string]any, len(args))
 		updatedKey := false
 		for k, v := range args {
-			if k == "Path" || k == "TargetFile" || k == "file_path" || k == "path" {
+			if k == "Path" || k == "TargetFile" || k == "file_path" || k == "path" || k == "notebook_path" {
 				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
 					cloned[k] = rel
 					updatedKey = true

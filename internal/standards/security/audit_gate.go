@@ -18,7 +18,7 @@ type auditReviewPayload struct {
 // IsCodeDomainProfile trả về true nếu chuyên ngành dự án có chứa mã nguồn cần bắt buộc kiểm toán an ninh trước push/deploy.
 func IsCodeDomainProfile(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
-	return p == "" || p == "code" || p == "web"
+	return p == "" || p == "code" || p == "web" || p == "web-public" || p == "web-internal"
 }
 
 // LatestVerifiedCodeEvidence trả về entry_hash và thời điểm tạo của bằng chứng mã nguồn mới nhất (từ chối fail-closed nếu lần verify mới nhất bị lỗi).

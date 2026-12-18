@@ -33,6 +33,7 @@ type DoneOptions struct {
 	SEOStandard          string
 	CommentStandard      string
 	SecurityStandard     string
+	WebGuardStandard     string
 	SkipSEO              bool
 	SkipComments         bool
 	SkipSecurity         bool
@@ -134,7 +135,7 @@ func EvaluateDoneGateWithOpts(
 		if err != nil {
 			return nil, fmt.Errorf("SEN-STD-SEC-001 audit error: %w", err)
 		}
-		if strings.EqualFold(opts.DomainProfile, "web") {
+		if shouldRunWebGuardStandard(opts.DomainProfile, opts.WebGuardStandard, opts.SkipSecurity) {
 			wgRep, wgErr := security.AuditWebSourceGuard(root)
 			if wgErr != nil {
 				return nil, fmt.Errorf("SEC-WEB-GUARD-01 audit error: %w", wgErr)

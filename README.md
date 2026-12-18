@@ -4,7 +4,7 @@
 
 **Deterministic AI Software Engineering, Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`), Web SEO, Diff-Aware Comment & Trust-Once Git/CI Referee (`sen`)**
 
-[![Version](https://img.shields.io/badge/version-1.8.1-blue?style=flat-square)](docs/releases/README.md)
+[![Version](https://img.shields.io/badge/version-1.9.0-blue?style=flat-square)](docs/releases/README.md)
 [![Go Report](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat-square&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Standard](https://img.shields.io/badge/Standard-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
@@ -13,7 +13,7 @@
 
 ### 📑 NAVIGATION TABS
 
-| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 📋 [**Release Notes v1.8.1**](docs/releases/v1.8.1.md) |
+| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Setup Guide**](docs/installation/README.md) | 📋 [**Release Notes v1.9.0**](docs/releases/v1.9.0.md) |
 |:---:|:---:|:---:|:---:|
 
 ---
@@ -124,6 +124,9 @@ For complete options and detailed environment setup, visit [**Setup Hub (docs/in
 - **Verification Timeout Option:** `sen status --set-timeout <seconds>` (30–7200) changes the `sen verify`/`sen done` timeout and re-signs the config; it is a governance command, so a human must confirm it.
 - **Windows CRLF-Safe Integrity**, **Node Test Runner Support** (`node --test`), **Proportional DOC-001 Gate**, seven independent security-hardening rounds — see [Release Notes v1.8.0](docs/releases/v1.8.0.md) (Vietnamese) and [CHANGELOG.md](CHANGELOG.md).
 - **Human Confirmation Code (v1.8.1):** human-only commands (`--decide`, `--autonomy`, `sen mission start`, `--rekey-hmac`) ask you to type back a 6-character code shown on a visible console; an agent launching sen in a hidden console cannot approve — see [Release Notes v1.8.1](docs/releases/v1.8.1.md) (Vietnamese).
+- **Smoother Personal Workflows & In-Flight Narration:** in `WF_FAST` and `--express`, routine manifests and tooling configs (`package.json`, `go.mod`, `tsconfig.json`, `vite.config.*`, `.env.example`, etc.) no longer trigger per-task approval popups, while real secrets, auth/payment/schema files, and deletions stay guarded. Hook directives and `AGENTS.md` also instruct the agent to narrate 1–2 sentences before each batch of edits or commands rather than staying silent until the end. See the [2026-12-18 comprehensive review](docs/reviews/2026-12-18-sen-vn-comprehensive-review.md).
+- **Conversation Auto-Archive (`sen archive`):** after 4 hours of inactivity, Sen summarizes each Antigravity, Claude Code, or Codex conversation into a single secret-scrubbed `.senchat.md` file (turn-by-turn timeline + lossless replay) for cloud backup via `--dir` or `rclone` (`--rclone-remote`), driven by Stop-hook sweeps and `sen archive schedule --install` (Windows Task Scheduler) and restored on any new machine with `sen archive restore <file>`.
+- **Diagnostics, Safe Uninstall, Web Profiles, GitLab CI & MCP (`sen doctor`, `sen uninstall`, `sen mcp`):** `sen doctor` audits binary/PATH/HMAC keys/hooks/archive health; `sen uninstall [--global] [--confirm]` cleanly strips Sen hooks while keeping user hooks; `--profile web-public|web-internal` and `--web-guard auto|on|off` let internal dashboards skip public SEO/anti-inspect without weakening core security (`SEN-STD-SEC-001` also checks dynamic `fetch()` SSRF redirects, and `SEN-STD-CODE-001` now covers `.rs`, `.cs`, `.java`, `.dart`); `sen done --watch-ci` supports GitLab CI via `glab`; and `sen mcp` serves a lightweight JSON-RPC 2.0 MCP server over stdin/stdout.
 
 ---
 

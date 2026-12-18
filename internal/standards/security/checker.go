@@ -48,6 +48,8 @@ var (
 	reMaxRedirectsZero = regexp.MustCompile(`\bmaxRedirects\s*:\s*0\b`)
 	rePyReqDynamicURL  = regexp.MustCompile(`\brequests\.(?:get|request|post|head)\s*\(\s*[a-zA-Z_][a-zA-Z0-9_.]*`)
 	reAllowRedirFalse  = regexp.MustCompile(`\ballow_redirects\s*=\s*False\b`)
+	reFetchDynamicURL  = regexp.MustCompile(`\bfetch\s*\(\s*[a-zA-Z_$][a-zA-Z0-9_$.]*`)
+	reFetchSafeRedir   = regexp.MustCompile(`(?i)\bredirect\s*:\s*["'](?:manual|error)["']`)
 	reXFFHeaderRead    = regexp.MustCompile(`(?i)x-forwarded-for`)
 	reRateLimitUsage   = regexp.MustCompile(`(?i)\b(?:checkRateLimit|rateLimit|RateLimiter|resetRateLimit)\b`)
 	reMultiHopIPTest   = regexp.MustCompile(`(?i)(?:\d{1,3}(?:\.\d{1,3}){3}\s*,\s*\d{1,3}(?:\.\d{1,3}){3}|x-forwarded-for[^\n]{0,80},)`)
@@ -193,6 +195,7 @@ func scanSourceFile(rel, content string, changedLines map[int]bool, testCorpus s
 	isRouteHandler := isRuntimeRouteHandlerPath(rel)
 	hasMaxRedirZero := reMaxRedirectsZero.MatchString(content)
 	hasAllowRedirFalse := reAllowRedirFalse.MatchString(content)
+	hasFetchSafeRedir := reFetchSafeRedir.MatchString(content)
 	touchedAny := false
 
 	// Bước 1: Quét từng dòng thay đổi để chặn mật khẩu gắn cứng, fallback bí mật lỏng lẻo, auto-seed trong API và XFF[0].
@@ -206,7 +209,7 @@ func scanSourceFile(rel, content string, changedLines map[int]bool, testCorpus s
 			continue
 		}
 		touchedAny = true
-		checkLineShortcutsAndBoundaries(rel, lineNo, trimmed, isRouteHandler, hasMaxRedirZero, hasAllowRedirFalse, rep)
+		checkLineShortcutsAndBoundaries(rel, lineNo, trimmed, isRouteHandler, hasMaxRedirZero, hasAllowRedirFalse, hasFetchSafeRedir, rep)
 	}
 
 	// Bước 2: Đối chiếu bằng chứng kiểm thử đối kháng (chống ngộ nhận Unit Test xanh trên luồng IP proxy và SSRF crawler).
@@ -215,13 +218,14 @@ func scanSourceFile(rel, content string, changedLines map[int]bool, testCorpus s
 	}
 }
 
-// checkLineShortcutsAndBoundaries kiểm tra một dòng mã thực thi đối với 5 quy tắc SEC-SHORTCUT-01..03 và SEC-BOUNDARY-01..02.
-func checkLineShortcutsAndBoundaries(rel string, lineNo int, trimmed string, isRoute, hasMaxRedirZero, hasAllowRedirFalse bool, rep *SecurityReport) {
+// checkLineShortcutsAndBoundaries kiểm tra một dòng mã thực thi đối với các quy tắc SEC-SHORTCUT-01..03 và SEC-BOUNDARY-01..02 (gồm axios, requests và fetch SSRF).
+func checkLineShortcutsAndBoundaries(rel string, lineNo int, trimmed string, isRoute, hasMaxRedirZero, hasAllowRedirFalse, hasFetchSafeRedir bool, rep *SecurityReport) {
 	if reHardcodedSecret.MatchString(trimmed) {
 		addFinding(rep, "SEC-SHORTCUT-01", rel, lineNo,
 			"hardcoded default password/secret literal detected (developer convenience shortcut) — enforce Fail-Fast via required environment variable")
 	}
-	if (reEnvFallbackJS.MatchString(trimmed) && !strings.Contains(trimmed, "NODE_ENV")) || reEnvFallbackPy.MatchString(trimmed) {
+	codeOnly := stripNonCodeComments(trimmed)
+	if (reEnvFallbackJS.MatchString(codeOnly) && !strings.Contains(codeOnly, "NODE_ENV")) || reEnvFallbackPy.MatchString(codeOnly) {
 		addFinding(rep, "SEC-SHORTCUT-02", rel, lineNo,
 			"insecure secret environment fallback literal detected — fail fast on missing secret instead of supplying a static fallback")
 	}
@@ -241,6 +245,11 @@ func checkLineShortcutsAndBoundaries(rel string, lineNo int, trimmed string, isR
 	if rePyReqDynamicURL.MatchString(trimmed) && !hasAllowRedirFalse && strings.Contains(strings.ToLower(rel), "crawl") {
 		addFinding(rep, "SEC-BOUNDARY-02", rel, lineNo,
 			"dynamic outbound requests call in crawler missing `allow_redirects=False` — vulnerable to HTTP 30x redirect SSRF bypass")
+	}
+	lowerRel := strings.ToLower(rel)
+	if reFetchDynamicURL.MatchString(codeOnly) && !hasFetchSafeRedir && (strings.Contains(lowerRel, "crawl") || strings.Contains(lowerRel, "proxy")) {
+		addFinding(rep, "SEC-BOUNDARY-02", rel, lineNo,
+			"dynamic outbound fetch() call in crawler/proxy missing `redirect: 'manual'` or `'error'` — vulnerable to HTTP 30x redirect SSRF bypass")
 	}
 }
 

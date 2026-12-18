@@ -50,6 +50,10 @@ Khi bật:
 
 Agent nhận thông điệp `[SEN AUTONOMY] Deferred D-n …` và được dặn không thử lại hay lách luật.
 
+> **Mẹo cho dự án do Sen tự tạo từ đầu (Greenfield / cá nhân):**
+> - Ở chế độ mặc định (`WF_FAST`), Sen đã miễn hộp thoại xin duyệt cho các tệp manifest/cấu hình phát triển thường nhật (`package.json`, `go.mod`, `tsconfig.json`, `vite.config.*`, `tailwind.config.*`, `.env.example`...).
+> - Nếu bạn muốn Sen **không bao giờ dừng hỏi quyền** cả khi sửa test cũ (`--allow-edit-tests`), xóa tệp thường (`--allow-delete`) hoặc sửa tệp trọng yếu phi-bí-mật (`auth`, `config`...), hãy tự gõ **`sen status --autonomy on`** một lần trong terminal của dự án đó. Mọi thao tác thường sẽ tự chạy kèm nhật ký kiểm toán, chỉ 3 nhóm thực sự nguy hiểm (schema DB/xóa dữ liệu, secret, thanh toán) mới xếp vào hàng chờ `.sen/decisions.json`.
+
 ### Hàng đợi quyết định (Decision Queue)
 
 ```bash

@@ -24,12 +24,13 @@ import (
 	"github.com/developerfs0110/Sen-VN/internal/workspace"
 )
 
-// VerifyOptions cấu hình các tiêu chuẩn kiểm định tự động (SEO Web, Comment mã nguồn và An ninh SEN-STD-SEC-001) chạy kèm trong sen verify.
+// VerifyOptions cấu hình các tiêu chuẩn kiểm định tự động (SEO Web, Comment mã nguồn, An ninh SEN-STD-SEC-001 và WebGuard) chạy kèm trong sen verify.
 type VerifyOptions struct {
 	DomainProfile    string
 	SEOStandard      string
 	CommentStandard  string
 	SecurityStandard string
+	WebGuardStandard string
 	SkipSEO          bool
 	SkipComments     bool
 	SkipSecurity     bool
@@ -276,12 +277,11 @@ func shouldRunCommentStandard(profile, setting string, skip bool) bool {
 	case "on":
 		return true
 	default:
-		p := strings.ToLower(strings.TrimSpace(profile))
-		return p == "" || p == "code" || p == "web"
+		return workspace.IsCodeOrWebProfile(profile)
 	}
 }
 
-// shouldRunSEOStandard quyết định có kích hoạt kiểm định SEN-STD-SEO-001 hay không theo cấu hình và chuyên ngành dự án.
+// shouldRunSEOStandard quyết định có kích hoạt kiểm định SEN-STD-SEO-001 hay không theo cấu hình và chuyên ngành dự án (miễn web-internal ở chế độ auto).
 func shouldRunSEOStandard(profile, setting string, skip bool) bool {
 	if skip {
 		return false
@@ -292,7 +292,7 @@ func shouldRunSEOStandard(profile, setting string, skip bool) bool {
 	case "on":
 		return true
 	default:
-		return strings.EqualFold(strings.TrimSpace(profile), "web")
+		return workspace.IsWebPublicProfile(profile)
 	}
 }
 
@@ -307,8 +307,22 @@ func shouldRunSecurityStandard(profile, setting string, skip bool) bool {
 	case "on":
 		return true
 	default:
-		p := strings.ToLower(strings.TrimSpace(profile))
-		return p == "" || p == "code" || p == "web"
+		return workspace.IsCodeOrWebProfile(profile)
+	}
+}
+
+// shouldRunWebGuardStandard quyết định có bật lớp chống dò source SEC-WEB-GUARD-01 hay không (mặc định bật trên web/web-public, tắt trên web-internal).
+func shouldRunWebGuardStandard(profile, setting string, skipSecurity bool) bool {
+	if skipSecurity {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(setting)) {
+	case "off":
+		return false
+	case "on":
+		return true
+	default:
+		return workspace.IsWebPublicProfile(profile)
 	}
 }
 
@@ -377,7 +391,7 @@ func finalizeTaskVerification(
 					lines = append(lines, fmt.Sprintf("[%s] %s:%d — %s", f.RuleID, f.File, f.Line, f.Message))
 				}
 				policyErr = fmt.Errorf("SEN-STD-SEC-001 security violation (%d): %s", len(secRep.Findings), strings.Join(lines, "; "))
-			} else if strings.EqualFold(resolvedProf, "web") {
+			} else if shouldRunWebGuardStandard(resolvedProf, opts.WebGuardStandard, opts.SkipSecurity) {
 				wgRep, wgErr := security.AuditWebSourceGuard(root)
 				if wgErr != nil {
 					policyErr = fmt.Errorf("SEC-WEB-GUARD-01 audit error: %w", wgErr)

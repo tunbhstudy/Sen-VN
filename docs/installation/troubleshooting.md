@@ -120,3 +120,30 @@ Nhật ký can thiệp hook (`.sen/harness_tamper.log`) là nhật ký "dính": 
 2. `cd` vào đúng thư mục dự án, rồi tự gõ `sen init` trong PowerShell, Windows Terminal, cmd hoặc terminal Unix (không dùng cửa sổ mintty của Git Bash).
 3. Đọc dòng kết quả. `Harness tamper log cleared (...)` nghĩa là đã xóa xong. `Harness tamper log NOT cleared (...)` sẽ kèm lý do, ví dụ stdin không phải console, đang trong mission, hoặc không nối được harness nào. Hãy xử lý theo lý do đó rồi chạy lại.
 
+---
+
+## 10. Dự án Sen tự tạo vẫn bật hộp thoại xin quyền khi cập nhật?
+
+### Nguyên nhân:
+1. Chế độ tự hành không người trực (`sen status --autonomy on`) mặc định **TẮT**, nên các cờ rủi ro như `--allow-edit-tests` (sửa tệp test đã viết ở task trước), `--allow-delete` (xóa tệp) hoặc sửa các tệp trọng yếu (`auth`, `payment`, `schema`, `.github/*`) vẫn hiện hộp thoại `force_ask`.
+2. Trên các bản cũ hơn, ngay cả các tệp thường nhật như `package.json`, `go.mod`, `vite.config.*`, `tsconfig.json`, `.env.example` cũng bị hỏi lại ở mỗi task mới.
+
+### Cách xử lý:
+1. Cập nhật lên bản mới nhất (đã miễn `force_ask` cho manifest/cấu hình phát triển thường nhật và `.env.example` trên `WF_FAST` / `--express`).
+2. Với dự án cá nhân bạn muốn giao toàn quyền cập nhật không ngắt quãng, chạy **một lần** trong terminal của dự án:
+   ```powershell
+   sen status --autonomy on
+   ```
+   Khi đó Sen tự duyệt (kèm nhật ký) mọi thao tác thường, kể cả `--allow-edit-tests` và `--allow-delete`, chỉ hoãn 3 nhóm trọng yếu (schema DB/xóa dữ liệu, bí mật thật, thanh toán) vào hàng chờ `sen status --decisions`.
+
+---
+
+## 11. Tại sao AI chạy im lặng cả chuỗi rồi mới giải thích ở cuối?
+
+### Nguyên nhân:
+Trên các bản cũ, chỉ thị hook `BuildNarrationLanguageDirective` tuy gắn nhãn `GIẢI THÍCH=BẬT` nhưng thiếu câu lệnh tường minh buộc mô hình xuất văn bản **trước** mỗi lượt gọi tool. Khi mô hình gọi nhiều tool liên tiếp mà không kèm văn bản trợ lý, giao diện thu gọn các tool call khiến người dùng chỉ thấy giải thích ở tin nhắn cuối.
+
+### Cách xử lý:
+Cập nhật và build lại `sen`, sau đó chạy `sen init --overwrite-agents` trong dự án để đồng bộ quy tắc **In-Flight Execution Narration** mới vào `AGENTS.md` và hook.
+
+

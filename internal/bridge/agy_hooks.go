@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/developerfs0110/Sen-VN/internal/archive"
 	"github.com/developerfs0110/Sen-VN/internal/redact"
 	"github.com/developerfs0110/Sen-VN/internal/ssds"
 	"github.com/developerfs0110/Sen-VN/internal/standards/security"
@@ -317,6 +318,8 @@ func handleStopHook(st *storage.Store, root string, p hookPayload, stdout io.Wri
 			"reason":   closureReason,
 		})
 	}
+	// Quét sao lưu thụ động các cuộc trò chuyện đã im lặng >= 4h (giới hạn 15 phút/lần, không chặn luồng).
+	archive.MaybeBackgroundSweep()
 	return writeJSON(stdout, map[string]any{"decision": "allow"})
 }
 
@@ -394,12 +397,16 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 	if !writeToolNames[toolName] {
 		return writeJSON(stdout, map[string]any{"decision": "allow"})
 	}
-	// apply_patch (Codex) có thể chạm nhiều tệp trong một lần gọi: thẩm định từng tệp, tệp đầu tiên không được cho qua sẽ quyết định.
+	// apply_patch (Codex) có thể chạm hoặc xóa nhiều tệp trong một lần gọi: thẩm định từng tệp (giữ cờ xóa để kích hoạt phanh xóa tệp), tệp đầu tiên không được cho qua sẽ quyết định.
 	if toolName == "apply_patch" {
-		if patchPaths := extractApplyPatchPaths(tc.Args); len(patchPaths) > 0 {
-			for _, pp := range patchPaths {
+		if patchTargets := extractApplyPatchTargets(tc.Args); len(patchTargets) > 0 {
+			for _, pt := range patchTargets {
+				effTool := toolName
+				if pt.Deleting {
+					effTool = "delete_file"
+				}
 				var one bytes.Buffer
-				if err := evaluateSingleWrite(st, root, payloadRoot, toolName, map[string]any{"path": pp}, &one); err != nil {
+				if err := evaluateSingleWrite(st, root, payloadRoot, effTool, map[string]any{"path": pt.Path}, &one); err != nil {
 					return err
 				}
 				if dec := decodeCoreResponse(one.Bytes()); dec["decision"] != "allow" {
@@ -521,24 +528,38 @@ func joinArgvArg(args map[string]any, keys ...string) string {
 	return ""
 }
 
-// extractApplyPatchPaths đọc danh sách tệp bị chạm trong patch Codex (*** Add/Update/Delete File: <path>, *** Move to: <path>).
-func extractApplyPatchPaths(args map[string]any) []string {
+// applyPatchTarget biểu diễn một tệp bị chạm trong patch Codex cùng cờ đánh dấu thao tác xóa tệp.
+type applyPatchTarget struct {
+	Path     string
+	Deleting bool
+}
+
+// extractApplyPatchTargets đọc danh sách tệp và cờ xóa (*** Delete File:) trong patch Codex.
+func extractApplyPatchTargets(args map[string]any) []applyPatchTarget {
 	// Bước 1: Lấy nội dung patch từ trường input/patch hoặc từ argv ["apply_patch", "<patch>"].
 	patch := extractStringArg(args, "input", "patch")
 	if patch == "" {
 		patch = joinArgvArg(args, "command", "cmd")
 	}
-	// Bước 2: Quét từng dòng tiêu đề tệp của patch và loại trùng lặp.
-	var out []string
-	seen := map[string]bool{}
+	// Bước 2: Quét từng dòng tiêu đề tệp của patch, hợp nhất cờ Deleting nếu cùng tệp xuất hiện nhiều lần.
+	var out []applyPatchTarget
+	idxByPath := map[string]int{}
 	for _, line := range strings.Split(patch, "\n") {
 		t := strings.TrimSpace(line)
 		for _, prefix := range []string{"*** Add File:", "*** Update File:", "*** Delete File:", "*** Move to:"} {
 			if strings.HasPrefix(t, prefix) {
 				p := strings.TrimSpace(strings.TrimPrefix(t, prefix))
-				if p != "" && !seen[p] {
-					seen[p] = true
-					out = append(out, p)
+				if p == "" {
+					continue
+				}
+				del := prefix == "*** Delete File:"
+				if idx, exists := idxByPath[p]; exists {
+					if del {
+						out[idx].Deleting = true
+					}
+				} else {
+					idxByPath[p] = len(out)
+					out = append(out, applyPatchTarget{Path: p, Deleting: del})
 				}
 			}
 		}
@@ -546,42 +567,55 @@ func extractApplyPatchPaths(args map[string]any) []string {
 	return out
 }
 
-// enforcePrePushSecurityAuditGate kiểm tra cổng security-audit và toàn vẹn đĩa trước mọi lệnh push/deploy (kể cả khi gọi từ thư mục mẹ sang dự án con).
+// extractApplyPatchPaths đọc danh sách tệp bị chạm trong patch Codex (*** Add/Update/Delete File: <path>, *** Move to: <path>).
+func extractApplyPatchPaths(args map[string]any) []string {
+	targets := extractApplyPatchTargets(args)
+	out := make([]string, 0, len(targets))
+	for _, pt := range targets {
+		out = append(out, pt.Path)
+	}
+	return out
+}
+
+// enforcePrePushSecurityAuditGate kiểm tra cổng security-audit và toàn vẹn đĩa trên sổ cái của đúng dự án mà từng đoạn push/deploy nhắm tới (git -C, cd), kể cả khi gọi từ thư mục mẹ hay từ một dự án Sen khác.
 func enforcePrePushSecurityAuditGate(st *storage.Store, root, payloadRoot, cmdLine string) (string, string) {
 	isPush, target := commandIsPushOrDeploy(cmdLine)
 	if !isPush {
 		return "", ""
 	}
-	// Bước 1: Nếu đang đứng trực tiếp trong một dự án Sen có mã nguồn -> kiểm tra toàn vẹn đĩa và biên bản security-audit mới nhất.
-	if st != nil {
-		return checkStorePrePushSecurityAudit(st, root, target)
-	}
-	// Bước 2: Nếu gọi từ thư mục mẹ (st == nil) -> truy vết thư mục con qua cd/Set-Location/git -C để kiểm tra sổ cái dự án đích.
 	baseDir := strings.TrimSpace(payloadRoot)
 	if baseDir == "" {
 		baseDir = strings.TrimSpace(root)
 	}
-	for _, rawDir := range extractCommandTargetDirs(cmdLine) {
-		cand := rawDir
-		if !filepath.IsAbs(cand) && baseDir != "" {
-			cand = filepath.Join(baseDir, cand)
-		}
-		childRoot, found := workspace.ResolveNearestProjectRoot(cand, baseDir)
-		if !found || childRoot == "" {
+	// Bước 1: Xác định thư mục thực thi của từng đoạn push; đoạn nào mơ hồ thì đánh dấu phải kiểm thêm thư mục hiện tại.
+	dirs, unresolved := resolvePushTargetDirs(cmdLine, baseDir)
+	if len(dirs) == 0 {
+		unresolved = true
+	}
+	// Bước 2: Mỗi dự án Sen đích khác dự án hiện tại phải tự đạt cổng trên sổ cái của chính nó; đích không phải dự án Sen hoặc dùng tệp gitdir thì vẫn kiểm thư mục hiện tại.
+	for _, d := range dirs {
+		pr, ok := resolvePushProjectRoot(d, baseDir)
+		if !ok {
+			unresolved = true
 			continue
 		}
-		childDB := filepath.Join(childRoot, ".sen", "state.db")
-		if _, err := os.Stat(childDB); err != nil {
+		if st != nil && sameProjectRoot(pr, root) {
+			unresolved = true
 			continue
 		}
-		if childSt, err := storage.Open(childDB); err == nil {
-			dec, reason := checkStorePrePushSecurityAudit(childSt, childRoot, target)
-			_ = childSt.Close()
-			if dec != "" {
-				return dec, reason
-			}
-			return "", ""
+		if gitDirIsRedirectFile(pr) {
+			unresolved = true
 		}
+		if dec, reason := prePushLedgerCheck(pr, target); dec != "" {
+			return dec, reason
+		}
+	}
+	if !unresolved {
+		return "", ""
+	}
+	// Bước 3: Đoạn mơ hồ hoặc push ngay tại chỗ -> áp cổng cho dự án hiện tại; thư mục mẹ đa dự án thì hỏi người dùng.
+	if st != nil {
+		return prePushStoreCheck(st, root, target)
 	}
 	if baseDir != "" && workspace.IsUmbrellaMultiProjectDir(baseDir) {
 		return "force_ask", fmt.Sprintf("SEN-STD-SEC-001 Umbrella Push/Deploy Gate: xác nhận người dùng trước khi chạy `%s` từ thư mục mẹ đa dự án.", target)

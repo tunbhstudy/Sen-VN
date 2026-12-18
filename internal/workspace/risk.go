@@ -242,6 +242,11 @@ func countDistinctParentDirs(workspaceRoot string, files []string) int {
 	return len(dirs)
 }
 
+// envTemplateSafeNames liệt kê các tệp mẫu biến môi trường không chứa bí mật thật.
+var envTemplateSafeNames = map[string]bool{
+	".env.example": true, ".env.sample": true, ".env.template": true, ".env.dist": true, ".env.defaults": true,
+}
+
 // fileHighRiskReason trả về lý do nếu đường dẫn chạm tới tệp cấu hình, CI/CD, SQL, tư liệu gốc hoặc phân hệ nhạy cảm.
 func fileHighRiskReason(workspaceRoot, raw string) string {
 	rel, err := NormalizeRelPath(workspaceRoot, raw)
@@ -253,7 +258,8 @@ func fileHighRiskReason(workspaceRoot, raw string) string {
 	}
 	lower := strings.ToLower(rel)
 	base := strings.ToLower(filepath.Base(rel))
-	if exactHighRiskFiles[base] || strings.HasPrefix(base, ".env") || strings.HasPrefix(base, "docker-compose") {
+	isEnvSecret := strings.HasPrefix(base, ".env") && !envTemplateSafeNames[base]
+	if exactHighRiskFiles[base] || isEnvSecret || strings.HasPrefix(base, "docker-compose") {
 		return fmt.Sprintf("sensitive file %s", rel)
 	}
 	if strings.HasPrefix(lower, ".github/") || strings.HasPrefix(lower, ".gitlab/") || strings.HasSuffix(lower, ".sql") {
