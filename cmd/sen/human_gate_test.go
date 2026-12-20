@@ -28,6 +28,9 @@ func TestHumanOnlyCommandsRefusedWithoutTerminalOrInsideMission(t *testing.T) {
 		{"status", []string{"--autonomy=on"}},
 		{"mission", []string{"start", "--goal", "x y", "--permission", "bypass", "--detach"}},
 		{"mission", []string{"run", "261214-230000"}},
+		{"uninstall", []string{"--confirm", "--purge-ledger"}},
+		{"archive", []string{"config", "--rclone-remote", "evil:bucket"}},
+		{"archive", []string{"schedule", "--install"}},
 	}
 	withTerminal(t, false)
 	for _, c := range cases {
@@ -53,13 +56,26 @@ func TestHumanOnlyCommandsRefusedWithoutTerminalOrInsideMission(t *testing.T) {
 	}
 }
 
-// TestGovernanceRefusedOnlyUnderAutonomyWithoutTerminal kiểm tra lệnh quản trị bị chặn khi tự hành bật mà không có người ở terminal; phiên thường giữ nguyên luồng duyệt của IDE.
+// TestGovernanceRefusedOnlyUnderAutonomyWithoutTerminal kiểm tra cờ vượt cổng nghiêm trọng (H1) luôn bị từ chối khi không có terminal, và --allow-edit-tests bị chặn dưới tự hành (AUTO/G11).
 func TestGovernanceRefusedOnlyUnderAutonomyWithoutTerminal(t *testing.T) {
 	root := t.TempDir()
 	withTerminal(t, false)
 	t.Setenv("SEN_AUTONOMY", "off")
-	if err := enforceHumanGate(root, "done", []string{"--skip-security", "--push"}); err != nil {
-		t.Fatalf("supervised session keeps IDE-confirmed flow: %v", err)
+	// H1: --skip-security, --sync-baseline luôn bị từ chối trong tiến trình khi không có terminal, bất kể tự hành tắt hay bật.
+	for _, tc := range []struct {
+		cmd  string
+		rest []string
+	}{
+		{"done", []string{"--skip-security", "--push"}},
+		{"status", []string{"--sync-baseline"}},
+	} {
+		if err := enforceHumanGate(root, tc.cmd, tc.rest); err == nil {
+			t.Errorf("H1 critical bypass %s %v must be refused without terminal even when autonomy=off", tc.cmd, tc.rest)
+		}
+	}
+	// Phiên có người trực (autonomy=off) vẫn giữ luồng duyệt IDE cho cờ thường như --allow-edit-tests.
+	if err := enforceHumanGate(root, "begin", []string{"T1", "--reqs", "R1", "--files", "a_test.go", "--allow-edit-tests"}); err != nil {
+		t.Fatalf("supervised session keeps IDE-confirmed flow for --allow-edit-tests: %v", err)
 	}
 	t.Setenv("SEN_AUTONOMY", "on")
 	for _, rest := range [][]string{{"--skip-security", "--push"}, {"--allow-main"}} {
@@ -70,9 +86,45 @@ func TestGovernanceRefusedOnlyUnderAutonomyWithoutTerminal(t *testing.T) {
 	if err := enforceHumanGate(root, "status", []string{"--approve"}); err == nil {
 		t.Errorf("autonomous agent must not self-approve")
 	}
-	if err := enforceHumanGate(root, "begin", []string{"T1", "--reqs", "R1", "--files", "a_test.go", "--allow-edit-tests"}); err != nil {
-		t.Errorf("routine flag stays auto-approved under autonomy: %v", err)
+	// AUTO/G11: dưới tự hành, --allow-edit-tests và --allow-delete tuyệt đối không còn được tự duyệt.
+	if err := enforceHumanGate(root, "begin", []string{"T1", "--reqs", "R1", "--files", "a_test.go", "--allow-edit-tests"}); err == nil {
+		t.Errorf("AUTO/G11: --allow-edit-tests must be refused under autonomy without terminal")
 	}
+	if err := enforceHumanGate(root, "begin", []string{"T1", "--reqs", "R1", "--files", "a.go", "--allow-delete"}); err == nil {
+		t.Errorf("AUTO/G11: --allow-delete must be refused under autonomy without terminal")
+	}
+	// Cờ vận hành thường (--clean-repo) vẫn được tự duyệt dưới tự hành.
+	if err := enforceHumanGate(root, "status", []string{"--clean-repo"}); err != nil {
+		t.Errorf("routine flag --clean-repo stays auto-approved under autonomy: %v", err)
+	}
+}
+
+// TestG9DoneSuiteOverrideBlocked kiểm tra cổng G9 chặn ghi đè bộ test dưới tự hành/mission và chặn thu hẹp bằng -run/-k/--grep.
+func TestG9DoneSuiteOverrideBlocked(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultSignedCfgForTest([]string{"go", "test", "./..."})
+	t.Setenv("SEN_AUTONOMY", "off")
+	t.Setenv("SEN_MISSION", "")
+	// Thu hẹp bộ test bằng -run phải bị chặn ngay cả khi autonomy tắt.
+	if _, err := resolveDoneSuiteArgs(root, cfg, []string{"go", "test", "-run", "TestTrivial", "./..."}); err == nil {
+		t.Fatalf("G9 must block narrowing -run filter override when signed project_verify_cmd is configured")
+	}
+	// Khi tự hành bật, mọi ghi đè khác với project_verify_cmd đều bị chặn.
+	t.Setenv("SEN_AUTONOMY", "on")
+	if _, err := resolveDoneSuiteArgs(root, cfg, []string{"go", "version"}); err == nil {
+		t.Fatalf("G9 must block arbitrary suite override under autonomy")
+	}
+	// Truyền rỗng sẽ tự dùng đúng project_verify_cmd đã ký.
+	got, err := resolveDoneSuiteArgs(root, cfg, nil)
+	if err != nil || len(got) != 3 || got[2] != "./..." {
+		t.Fatalf("expected signed project_verify_cmd, got %v err=%v", got, err)
+	}
+}
+
+// defaultSignedCfgForTest tạo cấu hình giả lập chứa ProjectVerifyCmd phục vụ kiểm thử đơn vị cổng G9.
+func defaultSignedCfgForTest(verifyCmd []string) (cfg Config) {
+	cfg.ProjectVerifyCmd = verifyCmd
+	return cfg
 }
 
 // TestDetachedRunnerNonceIsSingleUse kiểm tra runner nền chỉ chạy được với mã một lần khớp, mã dùng xong bị hủy và mã sai bị từ chối.

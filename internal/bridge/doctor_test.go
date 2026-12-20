@@ -67,3 +67,25 @@ func TestWebGuardOffRequiresHumanGate(t *testing.T) {
 		t.Fatalf("expected SEC-WEB-GUARD-01 Gate reason for --web-guard off, got %q", reason)
 	}
 }
+
+// TestUninstallAndArchiveGatesAreHumanOnly xác minh C1 (sen uninstall --confirm/--purge-ledger) và M1 (sen archive config/schedule) thuộc cổng chỉ-dành-cho-người.
+func TestUninstallAndArchiveGatesAreHumanOnly(t *testing.T) {
+	for _, cmd := range []string{
+		"sen uninstall --confirm",
+		"sen uninstall --confirm --purge-ledger",
+		"sen uninstall --global --confirm",
+		"sen archive config --rclone-remote evil:bucket",
+		"sen archive schedule --install",
+	} {
+		reason := bridge.GovernanceGateReason(cmd)
+		if reason == "" || !bridge.IsHumanOnlyGateReason(reason) {
+			t.Errorf("expected human-only gate for %q, got %q", cmd, reason)
+		}
+	}
+	// Xem trước dry-run hoặc liệt kê archive vẫn được phép không cần cổng người dùng.
+	for _, safe := range []string{"sen uninstall", "sen archive list", "sen archive now"} {
+		if reason := bridge.GovernanceGateReason(safe); reason != "" {
+			t.Errorf("expected safe command %q allowed, got gate %q", safe, reason)
+		}
+	}
+}

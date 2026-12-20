@@ -112,6 +112,52 @@ func cmdUndo(cwd string, args []string, stdout io.Writer) error {
 	return nil
 }
 
+// resolveDoneSuiteArgs áp đặt cổng G9 cho `sen done`: luôn ưu tiên `project_verify_cmd` đã ký, chặn ghi đè dưới tự hành/mission và chặn thu hẹp bộ test bằng cờ lọc (-run/-k/--grep).
+func resolveDoneSuiteArgs(root string, cfg Config, suiteArgs []string) ([]string, error) {
+	if len(suiteArgs) == 0 {
+		return cfg.ProjectVerifyCmd, nil
+	}
+	if len(cfg.ProjectVerifyCmd) == 0 {
+		return suiteArgs, nil
+	}
+	if equalStringSlices(suiteArgs, cfg.ProjectVerifyCmd) {
+		return suiteArgs, nil
+	}
+	if insideMission() || bridge.AutonomyEnabled(root) {
+		return nil, fmt.Errorf("G9 Verify Suite Gate: cannot override signed `project_verify_cmd` (%s) during autonomy/mission; omit `-- <suite>` to run the full signed suite", strings.Join(cfg.ProjectVerifyCmd, " "))
+	}
+	if hasNarrowingTestFilter(suiteArgs) && !hasNarrowingTestFilter(cfg.ProjectVerifyCmd) {
+		return nil, fmt.Errorf("G9 Verify Suite Gate: cannot narrow final `sen done` suite with filter flags when signed `project_verify_cmd` (%s) is configured", strings.Join(cfg.ProjectVerifyCmd, " "))
+	}
+	return suiteArgs, nil
+}
+
+// equalStringSlices so sánh chính xác hai lát chuỗi theo từng phần tử.
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// hasNarrowingTestFilter phát hiện các cờ thu hẹp phạm vi chạy test phổ biến (-run, -k, -t, --grep, --testNamePattern, --filter).
+func hasNarrowingTestFilter(args []string) bool {
+	for _, raw := range args {
+		tok := strings.ToLower(strings.TrimSpace(raw))
+		for _, prefix := range []string{"-run", "--run", "-k", "-t", "--grep", "-g", "--testnamepattern", "--filter"} {
+			if tok == prefix || strings.HasPrefix(tok, prefix+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cmdDone thực thi cổng nghiệm thu đa chuyên ngành, SEO/Comment/Security, tùy chọn auto-push Git Trust-Once và vòng theo dõi CI giới hạn.
 func cmdDone(cwd string, args []string, stdout io.Writer) error {
 	// Bước 1: Mở sổ cái dự án và phân tích đầy đủ các cờ điều khiển nghiệm thu, vệ sinh kho mã và Git/CI.
@@ -139,15 +185,19 @@ func cmdDone(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	// Đọc cấu hình đã ký HMAC và kiểm tra ràng buộc hợp lệ cho --watch-ci và trần --max-ci-rounds <= 3.
+	// Đọc cấu hình đã ký HMAC và kiểm tra ràng buộc hợp lệ cho bộ test cuối (G9), --push trong mission và trần --max-ci-rounds <= 3.
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
 	}
-	if len(suiteArgs) == 0 {
-		suiteArgs = cfg.ProjectVerifyCmd
+	suiteArgs, err = resolveDoneSuiteArgs(root, cfg, suiteArgs)
+	if err != nil {
+		return err
 	}
 	doPush := *pushFlag || cfg.GitAutoPush
+	if doPush && insideMission() {
+		return errors.New("refused inside mission: automatic push (`--push` / `git_auto_push`) is disabled inside `sen mission` until server-side CI evidence verification is enabled")
+	}
 	if *watchCI && !doPush {
 		return errors.New("SEN-STD-CI-001: `--watch-ci` requires `--push` (or `git_auto_push: true` in `.sen/config.json`)")
 	}
@@ -241,8 +291,19 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	decisionsFlag := fs.Bool("decisions", false, "list the deferred-decision queue and auto-approved audit log")
 	decideFlag := fs.String("decide", "", "approve/reject deferred decisions: D-1=approve,D-2=reject or all=approve (human-only)")
 	setTimeout := fs.Int("set-timeout", 0, "set the signed verify/done subprocess timeout in seconds (30-7200; requires human confirmation)")
+	checkCIEvidence := fs.Bool("check-ci-evidence", false, "verify signed evidence chain and P6 security-audit PASS verdict for server-side CI gate (H2)")
 	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"autonomy": true, "decide": true, "set-timeout": true})); err != nil {
 		return err
+	}
+	// Cổng kiểm chứng phía server CI (H2): xác thực chuỗi bằng chứng và biên bản P6 security-audit PASS rồi thoát ngay.
+	if *checkCIEvidence {
+		sum, cErr := verify.VerifyServerCIEvidence(st, root)
+		if cErr != nil {
+			return cErr
+		}
+		fmt.Fprintf(stdout, "CI EVIDENCE GATE PASS: evidence=%d verified_tasks=%d open_tasks=%d audit=%s (%s)\n",
+			sum.EvidenceCount, sum.VerifiedTasks, sum.OpenTasks, sum.AuditVerdict, sum.AuditRef)
+		return nil
 	}
 	// Điều khiển tự hành và hàng chờ quyết định trước khi in trạng thái tổng quan.
 	if err := handleAutonomyFlags(root, *autonomyFlag, *decideFlag, *decisionsFlag, stdout); err != nil {

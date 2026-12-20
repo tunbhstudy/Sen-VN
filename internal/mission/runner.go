@@ -115,9 +115,13 @@ func Run(ctx context.Context, m *Mission, backends []Backend, h Hooks, o Options
 	cooldownUntil := map[string]time.Time{}
 	next := 0
 	for {
-		// Bước 1: Kiểm tra điều kiện dừng (ctx, STOP, hạn giờ, hết mục).
+		// Bước 1: Kiểm tra điều kiện dừng (ctx, STOP, hạn giờ, trần --max-turns, hết mục).
 		if stop := m.checkStop(ctx, h.Now()); stop != "" {
 			return m.finish(stop, h)
+		}
+		if m.MaxTurns > 0 && m.TotalTurns >= m.MaxTurns {
+			m.Notes = append(m.Notes, fmt.Sprintf("dừng an toàn do đạt trần --max-turns (%d/%d)", m.TotalTurns, m.MaxTurns))
+			return m.finish(StatusBudget, h)
 		}
 		it := m.NextPending()
 		if it == nil {
@@ -137,7 +141,20 @@ func Run(ctx context.Context, m *Mission, backends []Backend, h Hooks, o Options
 			h.Sleep(wait)
 			continue
 		}
-		// Bước 3: Giao mục cho agent với các task còn mở từ lần trước và ghi nhận số quyết định chờ duyệt trước khi chạy.
+		// Bước 2b: Với WF_STANDARD/WF_CRITICAL (3 pha), chạy Pha Contract/Acceptance Test-Author trước lần Implement đầu tiên.
+		if IsThreePhaseTier(m.WorkflowTier) && !it.ContractDone {
+			author := SelectReviewerBackend(b, backends, m.ReviewerAgent)
+			h.logf("item %02d phase-0 contract-test-author via %s", it.Index, author.Name())
+			_, _ = runOnce(ctx, author, m.Root, BuildContractTestPrompt(m, *it), o.AgentTimeout, h.Log)
+			m.TotalTurns++
+			it.ContractDone = true
+			_ = m.Save()
+			if m.MaxTurns > 0 && m.TotalTurns >= m.MaxTurns {
+				m.Notes = append(m.Notes, fmt.Sprintf("dừng an toàn sau pha contract test do đạt --max-turns (%d/%d)", m.TotalTurns, m.MaxTurns))
+				return m.finish(StatusBudget, h)
+			}
+		}
+		// Bước 3: Giao mục cho Implementer với các task còn mở từ lần trước và ghi nhận số quyết định chờ duyệt trước khi chạy.
 		prefix := m.TaskPrefix(*it)
 		before, err := h.Inspect(prefix)
 		if err != nil {
@@ -156,17 +173,48 @@ func Run(ctx context.Context, m *Mission, backends []Backend, h Hooks, o Options
 			_ = m.Save()
 			continue
 		}
+		m.TotalTurns++
 		it.Attempts++
 		it.Agent = b.Name()
-		// Bước 5: Chấm điểm bằng sổ cái Sen — chỉ VERIFIED và không còn task OPEN mới được tính là xong.
+		// Bước 5: Chấm điểm bằng sổ cái Sen — chỉ VERIFIED và không còn task OPEN mới được tính là xong; nếu bật ReviewRequired thì chạy Pha Independent Reviewer khác tiến trình/model.
 		after, err := h.Inspect(prefix)
 		if err != nil {
 			return fmt.Errorf("inspect ledger: %w", err)
 		}
 		it.TaskIDs = mergeIDs(it.TaskIDs, after.Verified, after.Open)
 		m.grade(it, after, pendingBefore, h, out, runErr)
+		if it.Status == ItemDone && m.ReviewRequired {
+			m.runIndependentReviewPhase(ctx, it, b, backends, h, o, out)
+		}
 		_ = m.Save()
 	}
+}
+
+// runIndependentReviewPhase chạy tiến trình Independent Reviewer (ưu tiên khác model), ký HMAC biên bản và quay lại sửa (<= 3 vòng) nếu bị REJECT.
+func (m *Mission) runIndependentReviewPhase(ctx context.Context, it *Item, impl Backend, backends []Backend, h Hooks, o Options, implOut string) {
+	revBackend := SelectReviewerBackend(impl, backends, m.ReviewerAgent)
+	gitDiff := gitOutput(m.Root, "diff", "HEAD")
+	h.logf("item %02d independent review via %s (impl=%s)", it.Index, revBackend.Name(), it.Agent)
+	revOut, _ := runOnce(ctx, revBackend, m.Root, BuildIndependentReviewPrompt(m, *it, gitDiff, implOut), o.AgentTimeout, h.Log)
+	m.TotalTurns++
+	verdict, notes := ParseReviewVerdict(revOut)
+	it.Reviewer = revBackend.Name()
+	it.ReviewVerdict = verdict
+	it.ReviewNotes = notes
+	it.ReviewSig = SignReviewEvidence(m.Root, m.ID, it.Index, it.Agent, it.Reviewer, verdict)
+	if verdict == ReviewPass {
+		h.logf("item %02d INDEPENDENT REVIEW PASS (reviewer=%s)", it.Index, it.Reviewer)
+		return
+	}
+	it.RejectCount++
+	it.LastError = fmt.Sprintf("Independent Reviewer (%s) REJECTED: %s", it.Reviewer, notes)
+	if it.Attempts >= MaxAttemptsPerItem {
+		it.Status = ItemQuarantined
+		h.logf("item %02d QUARANTINED after reviewer REJECT on attempt %d/%d", it.Index, it.Attempts, MaxAttemptsPerItem)
+		return
+	}
+	it.Status = ItemPending
+	h.logf("item %02d returned to PENDING after reviewer REJECT (reject #%d)", it.Index, it.RejectCount)
 }
 
 // grade cập nhật trạng thái một mục sau lượt chạy: DONE, BLOCKED_ON_DECISION, QUARANTINED (sau khi undo) hoặc giữ PENDING để thử lại.

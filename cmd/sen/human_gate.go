@@ -56,8 +56,15 @@ func enforceHumanGate(root, cmd string, rest []string) error {
 		}
 		return confirmHuman(reason)
 	}
-	// Lệnh quản trị khác: khi tự hành bật không có người duyệt từng lệnh, nên agent không được tự chạy.
-	if bridge.AutonomyEnabled(root) {
+	// Cờ bỏ qua cổng an ninh, đặt lại baseline hoặc tự phê duyệt (H1) luôn cần người ở terminal bất kể chế độ tự hành bật hay tắt.
+	if requestsCriticalBypass(cmd, rest) {
+		if !interactive {
+			return fmt.Errorf("refused: critical governance bypass must be typed by the human in an interactive terminal (not by an AI agent, script, or mission). %s", reason)
+		}
+		return confirmHuman(reason)
+	}
+	// Lệnh quản trị khác: khi tự hành bật hoặc đang chạy trong mission không có người duyệt từng lệnh, nên agent không được tự chạy.
+	if bridge.AutonomyEnabled(root) || insideMission() {
 		if !interactive {
 			return fmt.Errorf("refused while unattended autonomy is on: run this governance command yourself in a terminal. %s", reason)
 		}
@@ -77,6 +84,16 @@ func enforceHumanGate(root, cmd string, rest []string) error {
 func requestsRekey(cmd string, rest []string) bool {
 	for _, r := range bridge.SenArgsGateReasons(append([]string{cmd}, rest...)) {
 		if strings.Contains(r, "`--rekey-hmac`") {
+			return true
+		}
+	}
+	return false
+}
+
+// requestsCriticalBypass nhận diện các cờ vượt cổng nghiêm trọng (--skip-security, --sync-baseline) phải luôn do người dùng trực tiếp gõ ở terminal (H1).
+func requestsCriticalBypass(cmd string, rest []string) bool {
+	for _, r := range bridge.SenArgsGateReasons(append([]string{cmd}, rest...)) {
+		if strings.Contains(r, "`--skip-security`") || strings.Contains(r, "`--sync-baseline`") {
 			return true
 		}
 	}

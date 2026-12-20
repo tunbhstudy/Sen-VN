@@ -144,27 +144,49 @@ func PathKey(relPath string) string {
 	return slash
 }
 
-// IsTestFile nhận diện tệp kiểm thử tự động theo quy ước đặt tên phổ biến của Go, Python, JS/TS và PowerShell.
+// IsTestFile nhận diện tệp kiểm thử tự động và dữ liệu fixture/snapshot theo quy ước phổ biến của Go, Python, JS/TS, Rust, C#, Java, Dart và PowerShell (H4).
 func IsTestFile(relPath string) bool {
-	base := strings.ToLower(filepath.Base(filepath.FromSlash(relPath)))
+	clean := strings.ToLower(strings.Trim(filepath.ToSlash(strings.ReplaceAll(relPath, "\\", "/")), "/"))
+	parts := strings.Split(clean, "/")
+	base := parts[len(parts)-1]
+	// Khóa thư mục kiểm thử/dữ liệu mẫu chuẩn (__tests__/, testdata/, tests/*.rs).
+	for _, seg := range parts[:len(parts)-1] {
+		if seg == "__tests__" || seg == "testdata" {
+			return true
+		}
+		if seg == "tests" && strings.HasSuffix(base, ".rs") {
+			return true
+		}
+	}
 	switch {
-	case strings.HasSuffix(base, "_test.go"):
-		return true
-	case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"):
-		return true
-	case strings.HasSuffix(base, "_test.py"):
-		return true
-	case strings.HasSuffix(base, ".test.ts"), strings.HasSuffix(base, ".test.tsx"),
-		strings.HasSuffix(base, ".test.js"), strings.HasSuffix(base, ".test.jsx"):
-		return true
-	case strings.HasSuffix(base, ".spec.ts"), strings.HasSuffix(base, ".spec.tsx"),
-		strings.HasSuffix(base, ".spec.js"), strings.HasSuffix(base, ".spec.jsx"):
-		return true
-	case strings.HasSuffix(base, ".tests.ps1"):
+	case strings.HasSuffix(base, "_test.go"),
+		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
+		strings.HasSuffix(base, "_test.py"),
+		strings.HasSuffix(base, ".test.ts"), strings.HasSuffix(base, ".test.tsx"),
+		strings.HasSuffix(base, ".test.js"), strings.HasSuffix(base, ".test.jsx"),
+		strings.HasSuffix(base, ".test.mjs"), strings.HasSuffix(base, ".test.cjs"),
+		strings.HasSuffix(base, ".spec.ts"), strings.HasSuffix(base, ".spec.tsx"),
+		strings.HasSuffix(base, ".spec.js"), strings.HasSuffix(base, ".spec.jsx"),
+		strings.HasSuffix(base, ".spec.mjs"), strings.HasSuffix(base, ".spec.cjs"),
+		strings.HasSuffix(base, ".tests.ps1"),
+		strings.HasSuffix(base, "tests.cs"), strings.HasSuffix(base, "test.cs"),
+		strings.HasSuffix(base, "test.java"), strings.HasSuffix(base, "tests.java"),
+		strings.HasSuffix(base, "_test.dart"),
+		strings.HasSuffix(base, ".snap"):
 		return true
 	default:
 		return false
 	}
+}
+
+// IsLockedRunnerConfig nhận diện các tệp cấu hình bộ chạy test có thể bị lợi dụng để làm giả kết quả VERIFIED (C2).
+func IsLockedRunnerConfig(relPath string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(relPath)))
+	switch base {
+	case "conftest.py", "pytest.ini", "tox.ini", "directory.build.props", "directory.build.targets":
+		return true
+	}
+	return strings.HasPrefix(base, "jest.config.") || strings.HasPrefix(base, "vitest.config.")
 }
 
 // IsLockedRawMedia kiểm tra xem đường dẫn có nằm trong các thư mục tư liệu gốc bất biến (raw, master, footage, originals) hay không.
@@ -182,9 +204,9 @@ func IsLockedRawMedia(relPath string) bool {
 	return false
 }
 
-// IsLockedAsset xác định tệp có thuộc diện khóa bất biến (tệp kiểm thử có sẵn hoặc tư liệu gốc raw/master) hay không.
+// IsLockedAsset xác định tệp có thuộc diện khóa bất biến (tệp kiểm thử có sẵn, cấu hình runner hoặc tư liệu gốc raw/master) hay không.
 func IsLockedAsset(relPath string) bool {
-	return IsTestFile(relPath) || IsLockedRawMedia(relPath)
+	return IsTestFile(relPath) || IsLockedRunnerConfig(relPath) || IsLockedRawMedia(relPath)
 }
 
 // IsDestructiveOrCriticalFile kiểm tra xem tệp mục tiêu có chạm vào đường dẫn nhạy cảm, cấu hình trọng yếu hoặc tư liệu gốc hay không.

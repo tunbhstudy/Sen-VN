@@ -2,6 +2,15 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.10.0] - 2026-12-19
+
+### Added
+- Multi-phase cross-model sen mission: supports 2-phase (WF_FAST: implementer followed by independent reviewer) and 3-phase (WF_STANDARD and WF_CRITICAL: contract test-author, implementer, and independent reviewer) orchestration with automatic cross-model reviewer selection (Claude and Codex), `--reviewer`, `--workflow`, `--max-turns`, runner-signed HMAC review evidence, and reviewer summary in REPORT.md.
+- Anti-fake test gates: structured test parsing for go test -json and JUnit XML rejecting all-skipped runs, new skip and .only detector with --allow-edit-tests exception, test count regression check, bugfix red-before-green check, diff coverage reporting (advisory on WF_FAST, hard gate >= 75% on WF_STANDARD and WF_CRITICAL), and server-side CI evidence gate via `--check-ci-evidence`.
+
+### Fixed
+- Security hardening: sen uninstall and sen archive config or schedule now require interactive human confirmation; --allow-edit-tests and --allow-delete are deferred to the decision queue under autonomy; --skip-security and --sync-baseline are enforced in-process; sen done locks the signed project verify command against narrowing filters and disables auto-push inside sen mission; runner environment filtering strips code-injection variables and sets GOENV=off while preserving safe Go toolchain settings; go test blocks -exec, -toolexec, -overlay and -modfile; test locking expands to Rust, C#, Java, Dart, snapshot and runner config files; secret redaction covers JSON passwords, npm tokens, HuggingFace tokens and Azure SAS signatures; archive restore wraps history in untrusted transcript tags; Codex missions verify hook files before launch; MCP locks to workspace root; and bare file paths preserve session language.
+
 ## [1.9.0] - 2026-12-19
 
 ### Changed

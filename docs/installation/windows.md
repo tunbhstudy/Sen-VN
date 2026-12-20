@@ -45,7 +45,7 @@ sen sdlc version
 
 Kết quả hiển thị tương tự:
 ```text
-Sen-VN: v1.9.0 | Pinned SSDS Version: uninitialized | Bundled/Available: [1.0.0 1.1.0]
+Sen-VN: v1.10.0 | Pinned SSDS Version: uninitialized | Bundled/Available: [1.0.0 1.1.0]
 ```
 
 ---

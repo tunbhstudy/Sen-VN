@@ -66,7 +66,11 @@ func missionStart(root string, args []string, stdout io.Writer) error {
 	noBranch := fs.Bool("no-branch", false, "không tạo nhánh Git sen/mission-<id>")
 	permission := fs.String("permission", mission.PermissionSafe, "safe|bypass")
 	agentTimeout := fs.String("agent-timeout", "45m", "thời gian tối đa mỗi lượt agent")
-	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"goal": true, "spec": true, "agents": true, "until": true, "max-items": true, "permission": true, "agent-timeout": true})); err != nil {
+	reviewer := fs.String("reviewer", "", "agent reviewer độc lập (mặc định tự chọn khác model với implementer)")
+	workflow := fs.String("workflow", "WF_FAST", "WF_FAST (2 pha) | WF_STANDARD | WF_CRITICAL (3 pha)")
+	maxTurns := fs.Int("max-turns", 0, "giới hạn tổng số lượt agent tối đa cho mission (0 = không giới hạn)")
+	noReview := fs.Bool("no-review", false, "tắt pha Independent Reviewer sau mỗi mục")
+	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"goal": true, "spec": true, "agents": true, "until": true, "max-items": true, "permission": true, "agent-timeout": true, "reviewer": true, "workflow": true, "max-turns": true})); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(root, ".sen", "state.db")); err != nil {
@@ -82,7 +86,8 @@ func missionStart(root string, args []string, stdout io.Writer) error {
 	now := time.Now()
 	m := &mission.Mission{
 		ID: mission.NewID(now), Root: root, Goal: strings.TrimSpace(*goal), Agents: splitCSV(*agents),
-		Permission: *permission, MaxItems: *maxItems, AgentTimeout: *agentTimeout, Status: mission.StatusPlanned, CreatedAt: now,
+		ReviewerAgent: strings.TrimSpace(*reviewer), ReviewRequired: !*noReview, WorkflowTier: strings.ToUpper(strings.TrimSpace(*workflow)),
+		MaxTurns: *maxTurns, Permission: *permission, MaxItems: *maxItems, AgentTimeout: *agentTimeout, Status: mission.StatusPlanned, CreatedAt: now,
 	}
 	if *spec != "" {
 		raw, err := os.ReadFile(resolveUnder(root, *spec))

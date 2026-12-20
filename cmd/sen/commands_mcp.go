@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/mcp"
@@ -13,11 +14,20 @@ import (
 
 // cmdMCP khởi động máy chủ JSON-RPC 2.0 MCP trên stdin/stdout (không in banner phiên bản ra stdout để giữ luồng JSON thuần).
 func cmdMCP(cwd string, stdin io.Reader, stdout io.Writer) error {
-	// Bước 1: Tạo trình chạy nội bộ chuyển tiếp từng lệnh MCP sang RunInDir với bộ đệm stdout/stderr tách biệt.
+	// Bước 1: Ghim cứng mọi lệnh MCP trong phạm vi workspace gốc cwd (chặn truyền project trỏ sang thư mục ngoài — L1).
+	absRoot, _ := filepath.Abs(cwd)
 	runSub := func(project string, argv ...string) (string, error) {
-		effDir := cwd
-		if strings.TrimSpace(project) != "" {
-			effDir = strings.TrimSpace(project)
+		effDir := absRoot
+		if p := strings.TrimSpace(project); p != "" {
+			cand, err := filepath.Abs(p)
+			if err != nil {
+				return "", fmt.Errorf("invalid project path: %v", err)
+			}
+			rel, rErr := filepath.Rel(absRoot, cand)
+			if rErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "", fmt.Errorf("MCP Workspace Lock (L1): project path %q is outside pinned workspace root %q", p, absRoot)
+			}
+			effDir = cand
 		}
 		var outBuf, errBuf bytes.Buffer
 		code := RunInDir(effDir, argv, strings.NewReader(""), &outBuf, &errBuf)
@@ -101,18 +111,6 @@ func cmdMCP(cwd string, stdin io.Reader, stdout io.Writer) error {
 				argv := []string{"begin", strArg(args, "task_id"), "--reqs", strArg(args, "reqs"), "--files", strArg(args, "files")}
 				if k := strArg(args, "kind"); k != "" {
 					argv = append(argv, "--kind", k)
-				}
-				return runSub(strArg(args, "project"), argv...)
-			},
-		},
-		{
-			Name:        "sen_undo",
-			Description: "Roll back an open Sen-VN task byte-for-byte to its pre-edit snapshot.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"project": map[string]any{"type": "string"}, "task_id": map[string]any{"type": "string"}}},
-			Handler: func(args map[string]any) (string, error) {
-				argv := []string{"undo"}
-				if tid := strArg(args, "task_id"); tid != "" {
-					argv = append(argv, tid)
 				}
 				return runSub(strArg(args, "project"), argv...)
 			},

@@ -211,9 +211,12 @@ func GovernanceGateReason(cmdLine string) string {
 	return ""
 }
 
-// IsHumanOnlyGateReason cho biết lý do cổng thuộc nhóm lệnh chỉ người dùng tự chạy (duyệt quyết định, bật/tắt tự hành, khởi chạy mission).
+// IsHumanOnlyGateReason cho biết lý do cổng thuộc nhóm lệnh chỉ người dùng tự chạy (duyệt quyết định, bật/tắt tự hành, khởi chạy mission, gỡ hook/xóa sổ cái, cấu hình archive).
 func IsHumanOnlyGateReason(reason string) bool {
-	return strings.Contains(reason, "Autonomy Gate") || strings.Contains(reason, "Mission Gate")
+	return strings.Contains(reason, "Autonomy Gate") ||
+		strings.Contains(reason, "Mission Gate") ||
+		strings.Contains(reason, "Uninstall Gate") ||
+		strings.Contains(reason, "Archive Gate")
 }
 
 // IsRoutineGateReason cho biết lý do cổng thuộc nhóm cờ rủi ro thường được tự duyệt khi tự hành.
@@ -226,8 +229,8 @@ func IsRoutineGateReason(reason string) bool {
 	return false
 }
 
-// autonomyRoutineGovernanceFlags là các cờ lõi buộc hỏi khi có người trực nhưng được tự duyệt (có ghi vết) khi chạy tự hành.
-var autonomyRoutineGovernanceFlags = []string{"`--allow-delete`", "`--allow-edit-tests`", "`--clean-repo`", "`--sync-upstream`", "`--install-toolchain`"}
+// autonomyRoutineGovernanceFlags là các cờ lõi buộc hỏi khi có người trực nhưng được tự duyệt (có ghi vết) khi chạy tự hành; --allow-edit-tests và --allow-delete luôn phải vào hàng chờ người duyệt (G11).
+var autonomyRoutineGovernanceFlags = []string{"`--clean-repo`", "`--sync-upstream`", "`--install-toolchain`"}
 
 // autonomyHookPolicy biến đổi phản hồi lõi tại PreToolUse khi tự hành bật: giữ nguyên deny cứng, hoãn nhóm quan trọng, tự cho phép phần còn lại.
 func autonomyHookPolicy(st *storage.Store, root string, ctx HookContext, raw []byte, resp map[string]any) map[string]any {

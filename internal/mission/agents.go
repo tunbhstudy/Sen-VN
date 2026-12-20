@@ -70,6 +70,11 @@ func (b *commandBackend) Run(ctx context.Context, dir, prompt string, logW io.Wr
 	if b.promptArg && isBatchScript(b.bin) {
 		return "", fmt.Errorf("agent %s: {prompt} cannot be passed as an argument to a .cmd/.bat script (cmd.exe would interpret it); remove {prompt} so the prompt is sent on stdin", b.name)
 	}
+	if b.name == "codex" && strings.HasPrefix(strings.ToLower(filepath.Base(b.bin)), "codex") {
+		if err := VerifyCodexHooksPresent(dir); err != nil {
+			return "", err
+		}
+	}
 	cmd := exec.CommandContext(ctx, b.bin, b.build(dir, prompt, outPath)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "SEN_AUTONOMY=on", "SEN_MISSION=1")
@@ -106,6 +111,17 @@ func NewClaudeBackend(bin, permission string) Backend {
 		}
 		return append(args, "--permission-mode", "acceptEdits", "--allowedTools", strings.Join(claudeSafeTools, ","))
 	}}
+}
+
+// VerifyCodexHooksPresent kiểm tra `.codex/hooks.json` và `.codex/config.toml` tồn tại và không rỗng trước khi chạy Codex với --dangerously-bypass-hook-trust.
+func VerifyCodexHooksPresent(dir string) error {
+	for _, rel := range []string{filepath.Join(".codex", "hooks.json"), filepath.Join(".codex", "config.toml")} {
+		info, err := os.Stat(filepath.Join(dir, rel))
+		if err != nil || info.IsDir() || info.Size() == 0 {
+			return fmt.Errorf("codex hook integrity check failed: missing or empty %s (re-run `sen init` before launching codex mission)", rel)
+		}
+	}
+	return nil
 }
 
 // NewCodexBackend tạo backend Codex headless (`codex exec`) với sandbox ghi trong workspace và tin cậy hook Sen của dự án.

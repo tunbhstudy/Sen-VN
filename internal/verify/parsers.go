@@ -179,6 +179,18 @@ func ValidateCommandArgs(normBin string, args []string) error {
 		if first == "run" {
 			return errors.New("`go run` is forbidden in sen verify/done (use `go test`, `go build`, or `go vet`)")
 		}
+		// Chặn các cờ tiêm tiến trình/ghi đè tệp biên dịch của Go (-exec, -toolexec, -overlay, -modfile) (C2).
+		for _, a := range args[1:] {
+			la := strings.ToLower(strings.TrimSpace(a))
+			name := la
+			if i := strings.IndexByte(name, '='); i >= 0 {
+				name = name[:i]
+			}
+			name = strings.TrimPrefix(strings.TrimPrefix(name, "-"), "-")
+			if name == "exec" || name == "toolexec" || name == "overlay" || name == "modfile" {
+				return fmt.Errorf("`go %s` flag %q is forbidden in sen verify/done (can execute arbitrary binaries or substitute source/module files)", first, a)
+			}
+		}
 	case "npx":
 		hasNoInstall := false
 		for _, a := range args {
@@ -410,8 +422,18 @@ func ParseTestRun(bin string, args []string, stdout string, exitCode int) (strin
 	}
 }
 
-// parseGoTestOutput đếm số hàm TestXxx hoặc gói thực thi thật sự, chặn [no test files], [no tests to run] và kết quả (cached).
+// parseGoTestOutput đếm số hàm TestXxx hoặc gói thực thi thật sự (ưu tiên G5 `go test -json`), chặn toàn bộ skip, [no test files], [no tests to run] và kết quả (cached).
 func parseGoTestOutput(stdout string, exitCode int) (string, int, error) {
+	// Ưu tiên phân tích luồng có cấu trúc `go test -json` (G5) nếu có.
+	if rep, ok := ParseGoTestJSON(stdout); ok {
+		if exitCode == 0 && rep.Passed == 0 {
+			if rep.Skipped > 0 {
+				return "TEST", 0, fmt.Errorf("zero tests passed: all %d executed Go test(s) were skipped (G5/G6)", rep.Skipped)
+			}
+			return "TEST", 0, errors.New("zero tests executed in go test -json output (G5)")
+		}
+		return "TEST", rep.Passed, nil
+	}
 	passFuncs := len(reGoPassFunc.FindAllStringIndex(stdout, -1))
 	okRealPkgs := 0
 	sawCached := false

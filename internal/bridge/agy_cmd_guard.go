@@ -237,6 +237,8 @@ func SenArgsGateReasons(rest []string) []string {
 	sawReview := false
 	sawVersion := false
 	sawMission := false
+	sawUninstall := false
+	sawArchive := false
 	skipNext := false
 	for j, arg := range rest {
 		clean := normalizeShellToken(arg)
@@ -249,13 +251,27 @@ func SenArgsGateReasons(rest []string) []string {
 			skipNext = true
 			continue
 		}
-		// Bước 2: Khởi chạy mission (agent headless có thể chạy bypass, tách nền) là quyền riêng của người dùng.
+		// Bước 2: Khởi chạy mission, gỡ hook/xóa sổ cái (C1) và cấu hình/lập lịch archive cloud (M1) là quyền riêng của người dùng.
 		if clean == "mission" {
 			sawMission = true
 			continue
 		}
 		if sawMission && (clean == "start" || clean == "run") {
 			out = append(out, "Sen Mission Gate: Human confirmation required — AI agent cannot launch or resume `sen mission "+clean+"` (headless agents, detached runner).")
+		}
+		if clean == "uninstall" {
+			sawUninstall = true
+			continue
+		}
+		if sawUninstall && (matchesBoolFlag(clean, "confirm") || matchesBoolFlag(clean, "purge-ledger") || matchesBoolFlag(clean, "global")) {
+			out = append(out, "Sen Uninstall Gate: Human confirmation required — AI agent cannot uninstall hooks or purge ledger via `sen uninstall`.")
+		}
+		if clean == "archive" {
+			sawArchive = true
+			continue
+		}
+		if sawArchive && (clean == "config" || clean == "schedule") {
+			out = append(out, "Sen Archive Gate: Human confirmation required — AI agent cannot modify archive cloud config or OS scheduler via `sen archive "+clean+"`.")
 		}
 		// Bước 3: Cờ boolean quản trị và cờ tắt chuẩn có giá trị.
 		if reason := boolFlagGateReason(clean); reason != "" {

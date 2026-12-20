@@ -59,6 +59,10 @@ var (
 	reSlackTok   = regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`)
 	reBearer     = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
 	reKVSecret   = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|DSN)[A-Z0-9_]*\s*[:=]\s*)([^\s"']+|"[^"]*"|'[^']*')`)
+	reJSONSecret = regexp.MustCompile(`(?i)("(?:[a-z0-9_]*(?:password|passwd|secret|token|api_?key|private_?key|credential)[a-z0-9_]*)"\s*:\s*")([^"]+)(")`)
+	reNpmToken   = regexp.MustCompile(`\bnpm_[A-Za-z0-9]{20,}\b`)
+	reHFToken    = regexp.MustCompile(`\bhf_[A-Za-z0-9]{20,}\b`)
+	reAzureSAS   = regexp.MustCompile(`(?i)([?&]sig=)([A-Za-z0-9%+/=]{16,})`)
 )
 
 // FilterEnv loại bỏ các biến môi trường chứa từ khóa nhạy cảm trước khi khởi chạy tiến trình kiểm thử con.
@@ -121,6 +125,10 @@ func ScrubText(s string) string {
 	res = reAWSKey.ReplaceAllString(res, "[REDACTED]")
 	res = reSlackTok.ReplaceAllString(res, "[REDACTED]")
 	res = reBearer.ReplaceAllString(res, "${1}[REDACTED]")
+	res = reJSONSecret.ReplaceAllString(res, "${1}[REDACTED]${3}")
+	res = reNpmToken.ReplaceAllString(res, "[REDACTED]")
+	res = reHFToken.ReplaceAllString(res, "[REDACTED]")
+	res = reAzureSAS.ReplaceAllString(res, "${1}[REDACTED]")
 	res = reKVSecret.ReplaceAllString(res, "${1}[REDACTED]")
 	return res
 }

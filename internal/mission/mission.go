@@ -25,39 +25,51 @@ const (
 	StatusCompleted = "COMPLETED"
 	StatusStopped   = "STOPPED"
 	StatusDeadline  = "DEADLINE"
+	StatusBudget    = "BUDGET_STOPPED"
 	StatusPlanned   = "PLANNED"
 )
 
 // MaxAttemptsPerItem là số lần thử tối đa cho mỗi mục trước khi cách ly (đồng bộ với giới hạn <= 3 vòng sửa của Sen).
 const MaxAttemptsPerItem = 3
 
-// Item là một mục công việc có thể kiểm chứng độc lập trong mission.
+// Item là một mục công việc có thể kiểm chứng độc lập trong mission, kèm biên bản review độc lập ký HMAC (Đợt 3).
 type Item struct {
-	Index     int      `json:"index"`
-	Text      string   `json:"text"`
-	Status    string   `json:"status"`
-	Attempts  int      `json:"attempts"`
-	Agent     string   `json:"agent,omitempty"`
-	TaskIDs   []string `json:"task_ids,omitempty"`
-	LastError string   `json:"last_error,omitempty"`
+	Index         int      `json:"index"`
+	Text          string   `json:"text"`
+	Status        string   `json:"status"`
+	Attempts      int      `json:"attempts"`
+	Agent         string   `json:"agent,omitempty"`
+	Reviewer      string   `json:"reviewer,omitempty"`
+	ReviewVerdict string   `json:"review_verdict,omitempty"`
+	ReviewNotes   string   `json:"review_notes,omitempty"`
+	ReviewSig     string   `json:"review_sig,omitempty"`
+	RejectCount   int      `json:"reject_count,omitempty"`
+	ContractDone  bool     `json:"contract_done,omitempty"`
+	TaskIDs       []string `json:"task_ids,omitempty"`
+	LastError     string   `json:"last_error,omitempty"`
 }
 
-// Mission là toàn bộ trạng thái bền vững của một lần giao việc tự hành.
+// Mission là toàn bộ trạng thái bền vững của một lần giao việc tự hành (hỗ trợ 2/3 pha, chéo model và giới hạn lượt --max-turns).
 type Mission struct {
-	ID           string    `json:"id"`
-	Root         string    `json:"root"`
-	Goal         string    `json:"goal"`
-	Agents       []string  `json:"agents"`
-	Permission   string    `json:"permission"`
-	Until        time.Time `json:"until,omitempty"`
-	MaxItems     int       `json:"max_items"`
-	AgentTimeout string    `json:"agent_timeout"`
-	Branch       string    `json:"branch,omitempty"`
-	Notes        []string  `json:"notes,omitempty"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
-	FinishedAt   time.Time `json:"finished_at,omitempty"`
-	Items        []Item    `json:"items"`
+	ID             string    `json:"id"`
+	Root           string    `json:"root"`
+	Goal           string    `json:"goal"`
+	Agents         []string  `json:"agents"`
+	ReviewerAgent  string    `json:"reviewer_agent,omitempty"`
+	ReviewRequired bool      `json:"review_required,omitempty"`
+	WorkflowTier   string    `json:"workflow_tier,omitempty"`
+	MaxTurns       int       `json:"max_turns,omitempty"`
+	TotalTurns     int       `json:"total_turns,omitempty"`
+	Permission     string    `json:"permission"`
+	Until          time.Time `json:"until,omitempty"`
+	MaxItems       int       `json:"max_items"`
+	AgentTimeout   string    `json:"agent_timeout"`
+	Branch         string    `json:"branch,omitempty"`
+	Notes          []string  `json:"notes,omitempty"`
+	Status         string    `json:"status"`
+	CreatedAt      time.Time `json:"created_at"`
+	FinishedAt     time.Time `json:"finished_at,omitempty"`
+	Items          []Item    `json:"items"`
 }
 
 // Dir trả về thư mục lưu trạng thái mission (.sen/mission/<id>), nằm trong vùng Sen bỏ qua khi kiểm tra toàn vẹn.

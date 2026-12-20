@@ -51,7 +51,11 @@ func DetectPromptLanguage(prompt string) string {
 			}
 		}
 	}
-	// 3. Nếu chứa chữ cái Latin ASCII mà không khớp dấu hiệu tiếng Việt -> coi là tiếng Anh ("en").
+	// 3. Nếu chuỗi chỉ là 1 token đơn không có khoảng trắng (đường dẫn tệp, URL, mã lệnh như `docs/foo.html`), không ép đổi ngôn ngữ để giữ nguyên ngôn ngữ phiên trước.
+	if !strings.ContainsAny(trimmed, " \t\r\n") && (strings.ContainsAny(trimmed, `/\.:_-`) || strings.HasPrefix(lower, "http")) {
+		return ""
+	}
+	// 4. Nếu chứa chữ cái Latin ASCII mà không khớp dấu hiệu tiếng Việt -> coi là tiếng Anh ("en").
 	for _, r := range lower {
 		if r >= 'a' && r <= 'z' {
 			return "en"

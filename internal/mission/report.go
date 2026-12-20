@@ -32,10 +32,14 @@ func BuildReport(m *Mission) string {
 	for _, n := range m.Notes {
 		fmt.Fprintf(&sb, "- _Ghi chú:_ %s\n", n)
 	}
-	// Bước 2: Bảng chi tiết từng mục.
-	sb.WriteString("\n## Các mục công việc\n\n| # | Trạng thái | Lần thử | Agent | Task | Mục |\n|---|---|---|---|---|---|\n")
+	// Bước 2: Bảng chi tiết từng mục (gồm thông tin Reviewer độc lập và số lần bị bác).
+	sb.WriteString("\n## Các mục công việc\n\n| # | Trạng thái | Lần thử | Agent | Reviewer / Phán quyết | Task | Mục |\n|---|---|---|---|---|---|---|\n")
 	for _, it := range m.Items {
-		fmt.Fprintf(&sb, "| %02d | %s | %d | %s | %s | %s |\n", it.Index, it.Status, it.Attempts, it.Agent,
+		revCol := "-"
+		if it.Reviewer != "" || it.ReviewVerdict != "" {
+			revCol = fmt.Sprintf("%s: %s (bác: %d)", it.Reviewer, it.ReviewVerdict, it.RejectCount)
+		}
+		fmt.Fprintf(&sb, "| %02d | %s | %d | %s | %s | %s | %s |\n", it.Index, it.Status, it.Attempts, it.Agent, revCol,
 			strings.Join(it.TaskIDs, ", "), strings.ReplaceAll(it.Text, "|", "\\|"))
 	}
 	for _, it := range m.Items {

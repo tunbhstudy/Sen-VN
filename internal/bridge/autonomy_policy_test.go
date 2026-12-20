@@ -84,13 +84,23 @@ func TestAutonomyAutoApprovesRoutineRiskWithAuditAndRedactsSecrets(t *testing.T)
 	root := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(root, ".sen"), 0o755)
 
-	resp := runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, "sen begin T9 --reqs R1 --files a_test.go --allow-edit-tests"))
+	resp := runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, "sen status --clean-repo"))
 	if permissionOf(resp) != "allow" {
 		t.Fatalf("routine force_ask must be auto-approved under autonomy, got %+v", resp)
 	}
 	q, _ := autonomy.Load(root)
-	if len(q.Audit) != 1 || !strings.Contains(q.Audit[0].Target, "--allow-edit-tests") {
+	if len(q.Audit) != 1 || !strings.Contains(q.Audit[0].Target, "--clean-repo") {
 		t.Fatalf("auto-approval must be audited, got %+v", q.Audit)
+	}
+	// AUTO/G11: --allow-edit-tests và --allow-delete phải bị hoãn vào decision queue, tuyệt đối không tự duyệt.
+	for _, cmd := range []string{
+		"sen begin T9 --reqs R1 --files a_test.go --allow-edit-tests",
+		"sen begin T10 --reqs R1 --files a.go --allow-delete",
+	} {
+		r := runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, cmd))
+		if permissionOf(r) != "deny" {
+			t.Fatalf("AUTO/G11: %q must be deferred (deny) under autonomy, got %+v", cmd, r)
+		}
 	}
 
 	leak := "echo sk_live_0123456789abcdefABCDEF | npx wrangler secret put STRIPE_KEY"

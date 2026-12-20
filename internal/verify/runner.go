@@ -84,6 +84,82 @@ type execResult struct {
 	execErr        error
 }
 
+// stripRunnerInjectionEnv loại các biến môi trường tiêm mã/cờ biên dịch nguy hiểm cho mọi runner kiểm thử (C2).
+func stripRunnerInjectionEnv(env []string) []string {
+	blocked := map[string]bool{
+		"NODE_OPTIONS":   true,
+		"NODE_PATH":      true,
+		"GOFLAGS":        true,
+		"PYTEST_ADDOPTS": true,
+		"PYTEST_PLUGINS": true,
+		"RUSTFLAGS":      true,
+		"RUBYOPT":        true,
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		idx := strings.IndexByte(kv, '=')
+		if idx <= 0 {
+			continue
+		}
+		key := strings.ToUpper(strings.TrimSpace(kv[:idx]))
+		if blocked[key] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// hardenGoEnv bảo lưu các khóa hợp lệ (GOPROXY/GOPRIVATE/GONOSUMDB/GOSUMDB/GOTOOLCHAIN) từ `go env` rồi khóa GOENV=off và GOWORK=off (nếu dự án không có go.work) để chặn lách qua `go env -w GOFLAGS=...` (C2).
+func hardenGoEnv(ctx context.Context, goBin, root string, env []string) []string {
+	safeKeys := []string{"GOPROXY", "GOPRIVATE", "GONOSUMDB", "GOSUMDB", "GOTOOLCHAIN"}
+	preserved := map[string]string{}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	q := exec.CommandContext(qctx, goBin, append([]string{"env"}, safeKeys...)...)
+	q.Dir = root
+	if raw, err := q.Output(); err == nil {
+		lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
+		for i, k := range safeKeys {
+			if i < len(lines) {
+				if v := strings.TrimSpace(lines[i]); v != "" {
+					preserved[k] = v
+				}
+			}
+		}
+	}
+	// Loại bỏ GOENV, GOFLAGS, GOWORK (nếu không có go.work) cùng các khóa sẽ được gán lại tường minh.
+	hasGoWork := false
+	if _, err := os.Stat(filepath.Join(root, "go.work")); err == nil {
+		hasGoWork = true
+	}
+	drop := map[string]bool{"GOENV": true, "GOFLAGS": true, "GOTOOLCHAIN": true, "GOPROXY": true, "GOPRIVATE": true, "GONOSUMDB": true, "GOSUMDB": true}
+	if !hasGoWork {
+		drop["GOWORK"] = true
+	}
+	out := make([]string, 0, len(env)+len(safeKeys)+2)
+	for _, kv := range env {
+		idx := strings.IndexByte(kv, '=')
+		if idx <= 0 {
+			continue
+		}
+		if drop[strings.ToUpper(strings.TrimSpace(kv[:idx]))] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for _, k := range safeKeys {
+		if v, ok := preserved[k]; ok {
+			out = append(out, k+"="+v)
+		}
+	}
+	out = append(out, "GOENV=off")
+	if !hasGoWork {
+		out = append(out, "GOWORK=off")
+	}
+	return out
+}
+
 // stripNodePreloadEnv loại mọi biến NODE_* (trừ NODE_ENV, NODE_EXTRA_CA_CERTS) khỏi môi trường `node --test`: NODE_OPTIONS nạp mã giả lập kết quả, NODE_PATH đổi hướng phân giải module, các biến khác đổi hành vi runner.
 func stripNodePreloadEnv(env []string) []string {
 	out := env[:0:0]
@@ -117,12 +193,15 @@ func executeFilteredSubprocess(ctx context.Context, root string, allowedBins []s
 
 	cmd := exec.CommandContext(tctx, resolvedBin, cmdArgs[1:]...)
 	cmd.Dir = root
-	filteredEnv := redact.FilterEnv(os.Environ())
+	filteredEnv := stripRunnerInjectionEnv(redact.FilterEnv(os.Environ()))
 	if managedBins := ManagedToolchainBinDirs(); len(managedBins) > 0 {
 		filteredEnv = prependPathEnv(filteredEnv, managedBins)
 	}
-	if NormalizeBinName(cmdArgs[0]) == "node" {
+	normBin := NormalizeBinName(cmdArgs[0])
+	if normBin == "node" {
 		filteredEnv = stripNodePreloadEnv(filteredEnv)
+	} else if normBin == "go" {
+		filteredEnv = hardenGoEnv(tctx, resolvedBin, root, filteredEnv)
 	}
 	cmd.Env = filteredEnv
 
@@ -335,8 +414,13 @@ func finalizeTaskVerification(
 	res *execResult,
 	opts VerifyOptions,
 ) (*storage.Evidence, error) {
-	// Bước 1: Kiểm tra kết quả chạy test rỗng và ràng buộc độ mạnh TEST bắt buộc cho task sửa lỗi (BUGFIX).
+	// Bước 1: Kiểm tra kết quả chạy test rỗng, chặn thêm mới t.Skip/.only/.skip (G6) và ràng buộc độ mạnh TEST cho task sửa lỗi (BUGFIX).
 	policyErr := res.zeroTestErr
+	if policyErr == nil && res.rawExitCode == 0 && !workspace.TaskAllowsEditTests(root, task.ID) {
+		if skipFindings := DetectNewSkipOrOnly(root, task.ScopeFiles, loadTaskPreSnapshots(st, root, task.ID)); len(skipFindings) > 0 {
+			policyErr = fmt.Errorf("G6 Anti-Regression Gate: %s", strings.Join(skipFindings, "; "))
+		}
+	}
 	if policyErr == nil && taskRequiresTestStrength(st, task) && (res.strength != "TEST" || res.testsRan <= 0) {
 		policyErr = fmt.Errorf("BUGFIX task %q requires TEST verification strength with tests_ran > 0 (got %s, tests_ran=%d)",
 			task.ID, res.strength, res.testsRan)

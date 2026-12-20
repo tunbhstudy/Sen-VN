@@ -4,6 +4,7 @@ Danh mục toàn bộ các bản phát hành chính thức của **Sen-VN**:
 
 | Phiên bản | Ngày phát hành | Điểm nhấn chính | Chi tiết Tiếng Việt | English Details |
 |:---:|:---:|---|:---:|:---:|
+| **v1.10.0** | 2026-12-19 | **Hệ cổng chống test giả (G1–G11), `sen mission` 2/3 pha + Reviewer độc lập chéo model ký HMAC (H3), `--max-turns`, cổng server CI `--check-ci-evidence` (H2), vá C1/C2/H1/H4/M1/M2/L1/L2.** | [🇻🇳 **Bản Tiếng Việt**](v1.10.0.md) | [📋 **CHANGELOG**](../../CHANGELOG.md#1100---2026-12-19) |
 | **v1.9.0** | 2026-12-19 | **Sao lưu hội thoại 4h (`sen archive` + Google Drive `rclone`), `sen doctor`, `sen uninstall`, `sen mcp`, `web-internal` + `--web-guard`, GitLab CI (`glab`), `fetch()` SSRF, Rust/C#/Java/Dart & 4 bản vá bảo mật.** | [🇻🇳 **Bản Tiếng Việt**](v1.9.0.md) | [📋 **CHANGELOG**](../../CHANGELOG.md#190---2026-12-19) |
 | **v1.8.1** | 2026-12-15 | **Bản vá bảo mật**: lệnh chỉ dành cho người yêu cầu gõ lại mã xác nhận trên console hiển thị (chặn agent mở console ẩn), `--rekey-hmac` luôn cần terminal, bộ test không còn tạo khóa rác. | [🇻🇳 **Bản Tiếng Việt**](v1.8.1.md) | [📋 **CHANGELOG**](../../CHANGELOG.md#181---2026-12-15) |
 | **v1.8.0** | 2026-12-15 | **Đa harness Antigravity / Claude Code / Codex, chế độ tự hành & `sen mission`**: hàng chờ quyết định ký HMAC (chỉ chờ người với schema DB/xóa dữ liệu, secret, thanh toán), giao việc headless khi vắng mặt, `sen status --set-timeout`, 7 vòng gia cố bảo mật độc lập. | [🇻🇳 **Bản Tiếng Việt**](v1.8.0.md) | [📋 **CHANGELOG**](../../CHANGELOG.md#180---2026-12-15) |
