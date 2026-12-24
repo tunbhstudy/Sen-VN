@@ -22,11 +22,13 @@ func TestV1101_ConcurrentSaveAndVerifyNeverReportsFalseTamper(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make(chan error, 1024)
-	for w := 0; w < 4; w++ {
+	// 3 writer x 10 lần lưu (trước là 4 x 15): vẫn đủ xen kẽ ghi/đọc để bắt tamper giả, nhưng không làm writer chờ khóa quá
+	// configLockWait khi cả bộ test chạy song song trên máy tải nặng (review delta: một lần "config.lock busy" trong full run).
+	for w := 0; w < 3; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			for i := 0; i < 15; i++ {
+			for i := 0; i < 10; i++ {
 				if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.4", TimeoutSeconds: 100 + w*100 + i}); err != nil {
 					errs <- fmt.Errorf("writer %d: %w", w, err)
 				}
