@@ -287,16 +287,24 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 // configLockStale là tuổi tối đa của tệp khóa ghi cấu hình; quá hạn nghĩa là tiến trình ghi đã chết giữa chừng.
 const configLockStale = 10 * time.Second
 
+// configLockWait là thời gian tối đa chờ lấy khóa (dưới configLockStale): mỗi lần ghi có 4 lần fsync, máy đang tải nặng với
+// nhiều hook song song có thể phải xếp hàng vài giây.
+const configLockWait = 8 * time.Second
+
 // acquireConfigLock giữ khóa liên tiến trình .sen/config.lock trong lúc ghi bộ 3 tệp cấu hình (hai hook chạy song song
 // không được xen kẽ config.json của bên này với config.sha256 của bên kia).
 func acquireConfigLock(senDir string) (func(), error) {
 	lock := filepath.Join(senDir, "config.lock")
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(configLockWait)
 	for {
 		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			_ = f.Close()
 			return func() { _ = os.Remove(lock) }, nil
+		}
+		// Chỉ chờ khi khóa đang bị giữ (tồn tại, hoặc Windows báo access denied lúc tệp khóa đang chờ xóa); lỗi khác (thiếu thư mục .sen...) trả về ngay.
+		if !os.IsExist(err) && !os.IsPermission(err) {
+			return nil, err
 		}
 		if fi, sErr := os.Stat(lock); sErr == nil && time.Since(fi.ModTime()) > configLockStale {
 			_ = os.Remove(lock)
@@ -344,7 +352,8 @@ func VerifyHMAC(data, key []byte, expectedHex string) bool {
 var configVerifyRetryDelay = 60 * time.Millisecond
 
 // VerifySignedConfig kiểm tra nghiêm ngặt .sen/config.json, .sen/config.sha256 và bắt buộc .sen/config.hmac (chống hạ cấp HMAC).
-// Lần đầu không khớp thì chờ tiến trình đang ghi (nếu có) và đọc lại đúng một lần rồi mới kết luận tamper.
+// Lần đầu không khớp thì chờ một nhịp rồi đọc lại đúng một lần TRONG khóa ghi .sen/config.lock (người ghi giữ cùng khóa,
+// nên lần đọc lại luôn thấy bộ 3 tệp nhất quán) trước khi kết luận tamper.
 // Trả về exists=false, err=nil khi cả 3 tệp đều vắng: bên gọi muốn ghi cấu hình phải tự kiểm dấu vết dự án cũ (khóa, bản sao)
 // trước khi coi đây là dự án mới (xem bridge.ConfigAbsenceTamperReason).
 func VerifySignedConfig(root string) (*RuntimeConfig, bool, error) {
@@ -352,8 +361,13 @@ func VerifySignedConfig(root string) (*RuntimeConfig, bool, error) {
 	if err == nil {
 		return cfg, exists, nil
 	}
-	waitConfigLock(root, time.Second)
 	time.Sleep(configVerifyRetryDelay)
+	if release, lErr := acquireConfigLock(filepath.Join(root, ".sen")); lErr == nil {
+		defer release()
+	} else {
+		// Không lấy được khóa (thư mục chỉ đọc, khóa bận quá lâu): vẫn chờ người ghi xong rồi đọc lại như cũ.
+		waitConfigLock(root, time.Second)
+	}
 	return verifySignedConfigOnce(root)
 }
 
