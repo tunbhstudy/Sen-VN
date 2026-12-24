@@ -111,6 +111,69 @@ func runRepairConfig(root string, st *storage.Store, stdout io.Writer) error {
 	return nil
 }
 
+// acceptHooksReason là lý do hiển thị trong thử thách xác nhận của `--accept-hooks`.
+const acceptHooksReason = "Sen Autonomy Gate: sign the non-Sen hooks listed above via `sen status --accept-hooks`; they will no longer be reported as tamper and keep full power over tool calls (any new or changed hook, or a changed target exe/script, is reported again)."
+
+// runAcceptHooks cài đặt `sen status --accept-hooks` (review delta, D1): lối DUY NHẤT để ký nhận hook không phải của Sen
+// (PreToolUse/PermissionRequest của công cụ khác). Chỉ chạy ở terminal tương tác ngoài mission, hiện đầy đủ từng hook (tệp,
+// sự kiện, matcher, lệnh kèm đối số, tệp exe/script đích và băm nội dung) TRƯỚC khi hỏi mã xác nhận, rồi chỉ ký đúng những
+// hook đã hiện mà vẫn còn y nguyên lúc ký.
+func runAcceptHooks(root string, stdout io.Writer) error {
+	// Bước 1: Phòng thủ chiều sâu ngoài cổng enforceHumanGate: không TTY hoặc trong mission thì từ chối.
+	if !stdinIsTerminal() || insideMission() {
+		return fmt.Errorf("refused: `sen status --accept-hooks` must be typed by the human in an interactive terminal (not by an AI agent, script, or mission)")
+	}
+	// Bước 2: Liệt kê đầy đủ, không cắt ngắn, để người dùng thấy chính xác lệnh nào sẽ được tin.
+	hooks := bridge.ListForeignHooks(root)
+	if len(hooks) == 0 {
+		fmt.Fprintln(stdout, "No non-Sen PreToolUse/PermissionRequest hooks found in the Claude Code/Codex settings Sen checks; nothing to sign.")
+		return nil
+	}
+	pending := 0
+	fmt.Fprintf(stdout, "Non-Sen hooks that will be signed (%d). A signed hook keeps full power: a PreToolUse hook can rewrite tool calls after Sen's check, a PermissionRequest hook can approve what Sen asked you about.\n", len(hooks))
+	for i, h := range hooks {
+		state := "NEW"
+		if h.Acknowledged {
+			state = "already signed"
+		} else {
+			pending++
+		}
+		matcher := h.Matcher
+		if matcher == "" {
+			matcher = "(none)"
+		}
+		fmt.Fprintf(stdout, "\n[%d] %s — %s, matcher %s [%s]\n", i+1, h.File, h.Event, matcher, state)
+		fmt.Fprintf(stdout, "    command: %s\n", h.Command)
+		if len(h.Targets) == 0 {
+			fmt.Fprintln(stdout, "    target exe/script: (none resolved)")
+		}
+		for _, t := range h.Targets {
+			fmt.Fprintf(stdout, "    target exe/script: %s\n", t)
+		}
+	}
+	fmt.Fprintf(stdout, "\n%d new, %d already signed. Hooks not in this list (including ones removed since) will not be signed.\n", pending, len(hooks)-pending)
+
+	// Bước 3: Mã challenge trên console thật SAU khi đã hiện danh sách.
+	if err := confirmHuman(acceptHooksReason); err != nil {
+		return err
+	}
+
+	// Bước 4: Ký đúng các hook đã hiện mà vẫn còn y nguyên lúc ký.
+	signed, err := bridge.AcknowledgeForeignHooks(root, hooks)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Signed %d non-Sen hook(s).", len(signed))
+	if len(signed) < len(hooks) {
+		fmt.Fprintf(stdout, " %d hook(s) changed or disappeared while you were confirming and were NOT signed; re-run `sen status --accept-hooks` to review them.", len(hooks)-len(signed))
+	}
+	fmt.Fprintln(stdout)
+	if bridge.HarnessTamperEvents(root) > 0 {
+		fmt.Fprintln(stdout, "The harness tamper log still holds earlier events; once `sen doctor` shows no current hook problem, run `sen init` yourself in this terminal to archive it.")
+	}
+	return nil
+}
+
 // safeRepairedConfig ép các giá trị an toàn lên cấu hình nền: autonomy off (nonce mới), express off và điền bù mặc định v1.4.
 func safeRepairedConfig(root string, st *storage.Store, base Config) (Config, error) {
 	cfg := base

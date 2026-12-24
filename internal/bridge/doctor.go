@@ -103,12 +103,12 @@ func checkProjectLedgerAndHooks(root string, rep *DoctorReport) {
 	}
 	// Kiểm tra tính toàn vẹn hook Harness và nhật ký can thiệp dính.
 	if problems := CheckHarnessWiring(root); len(problems) > 0 {
-		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Harness Hooks", Status: "FAIL", Detail: strings.Join(problems, "; "), FixHint: "Run `sen init` in an interactive terminal to restore hooks"})
+		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Harness Hooks", Status: "FAIL", Detail: strings.Join(problems, "; "), FixHint: "Yourself in an interactive terminal: run `sen init` to restore Sen hooks; for non-Sen hooks you installed on purpose, run `sen status --accept-hooks` to review and sign them"})
 	} else {
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Harness Hooks", Status: "PASS", Detail: "wired harnesses clean (" + strings.Join(loadHarnessRecord(root), ",") + ")"})
 	}
 	if ev := HarnessTamperEvents(root); ev > 0 {
-		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Tamper Log", Status: "FAIL", Detail: fmt.Sprintf("%d recorded event(s) blocking verify/done", ev), FixHint: "Fix the root cause, then yourself in PowerShell/Windows Terminal run `sen init` (hook tamper) or `sen status --repair-config` (config tamper); both archive the log"})
+		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Tamper Log", Status: "FAIL", Detail: fmt.Sprintf("%d recorded event(s) blocking verify/done", ev), FixHint: "Fix the root cause, then yourself in PowerShell/Windows Terminal run `sen init` (hook tamper; after `sen status --accept-hooks` for intended non-Sen hooks) or `sen status --repair-config` (config tamper); both archive the log"})
 	} else {
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Tamper Log", Status: "PASS", Detail: "0 events"})
 	}

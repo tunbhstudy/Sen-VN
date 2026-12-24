@@ -293,12 +293,20 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	setTimeout := fs.Int("set-timeout", 0, "set the signed verify/done subprocess timeout in seconds (30-7200; requires human confirmation)")
 	checkCIEvidence := fs.Bool("check-ci-evidence", false, "verify signed evidence chain and P6 security-audit PASS verdict for server-side CI gate (H2)")
 	repairConfig := fs.Bool("repair-config", false, "human-only: show the diff, re-sign .sen/config.json with safe values (autonomy off) and archive the tamper log")
+	acceptHooks := fs.Bool("accept-hooks", false, "human-only: list non-Sen PreToolUse/PermissionRequest hooks with full command and target files, then sign them after a typed confirmation code")
 	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"autonomy": true, "decide": true, "set-timeout": true})); err != nil {
 		return err
+	}
+	if *repairConfig && *acceptHooks {
+		return fmt.Errorf("run `sen status --repair-config` and `sen status --accept-hooks` separately (each asks for its own confirmation)")
 	}
 	// Lối phục hồi cấu hình hỏng/bị xóa chạy trước mọi bước nạp cấu hình khác (các bước đó sẽ thất bại khi chữ ký hỏng).
 	if *repairConfig {
 		return runRepairConfig(root, st, stdout)
+	}
+	// Ký nhận hook lạ: chỉ người dùng ở terminal, sau khi đã xem danh sách đầy đủ (review delta, D1).
+	if *acceptHooks {
+		return runAcceptHooks(root, stdout)
 	}
 	// Cổng kiểm chứng phía server CI (H2): xác thực chuỗi bằng chứng và biên bản P6 security-audit PASS rồi thoát ngay.
 	if *checkCIEvidence {

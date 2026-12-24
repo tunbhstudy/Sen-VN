@@ -340,6 +340,7 @@ var boolFlagGates = []struct{ flags, reason string }{
 	{"decide", "Sen Autonomy Gate: Human confirmation required — AI agent cannot approve or reject deferred decisions via `--decide`."},
 	{"autonomy", "Sen Autonomy Gate: Human confirmation required before toggling unattended autonomy via `--autonomy`."},
 	{"repair-config", "Sen Autonomy Gate: Human confirmation required — `--repair-config` re-signs .sen/config.json (autonomy off) and archives the tamper log; only the human may run it."},
+	{"accept-hooks", "Sen Autonomy Gate: Human confirmation required — `--accept-hooks` signs non-Sen PreToolUse/PermissionRequest hooks so they are no longer reported as tamper; only the human may review and accept them."},
 	{"sync-upstream", "Supply-Chain Security Gate: Human confirmation required before pulling and syncing upstream companion/reference repositories via `--sync-upstream`."},
 }
 

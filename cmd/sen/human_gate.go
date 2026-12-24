@@ -41,9 +41,10 @@ func enforceHumanGate(root, cmd string, rest []string) error {
 	interactive := stdinIsTerminal() && !insideMission()
 	// `--repair-config` đứng một mình: chỉ cần terminal tương tác ở đây; thử thách mã được chạy bên trong lệnh SAU khi người dùng
 	// đã thấy khác biệt cấu hình (một lần gõ mã). Đi kèm cờ quản trị khác thì vẫn qua cổng thường bên dưới.
-	if onlyRepairConfigGate(cmd, rest) {
+	// `--accept-hooks` đứng một mình cũng vậy: mã được hỏi SAU khi người dùng đã thấy danh sách hook sẽ ký (review delta, D1).
+	if flag := onlySelfChallengingGate(cmd, rest); flag != "" {
 		if !interactive {
-			return fmt.Errorf("refused: `sen status --repair-config` must be typed by the human in an interactive terminal (not by an AI agent, script, or mission). %s", reason)
+			return fmt.Errorf("refused: `sen status %s` must be typed by the human in an interactive terminal (not by an AI agent, script, or mission). %s", flag, reason)
 		}
 		return nil
 	}
@@ -100,6 +101,23 @@ func requestsRekey(cmd string, rest []string) bool {
 
 // onlyRepairConfigGate báo lệnh là `status` và lý do cổng DUY NHẤT tìm thấy là của `--repair-config`.
 func onlyRepairConfigGate(cmd string, rest []string) bool {
+	return onlyStatusFlagGate(cmd, rest, "`--repair-config`")
+}
+
+// onlySelfChallengingGate trả về tên cờ khi lệnh chỉ chứa đúng một cờ tự hỏi mã bên trong lệnh (sau khi hiện nội dung cho
+// người dùng xem): `--repair-config` hoặc `--accept-hooks`; ngược lại trả về chuỗi rỗng (đi qua cổng thường).
+func onlySelfChallengingGate(cmd string, rest []string) string {
+	switch {
+	case onlyRepairConfigGate(cmd, rest):
+		return "--repair-config"
+	case onlyStatusFlagGate(cmd, rest, "`--accept-hooks`"):
+		return "--accept-hooks"
+	}
+	return ""
+}
+
+// onlyStatusFlagGate báo lệnh là `status` và mọi lý do cổng tìm thấy đều thuộc cờ marker (ví dụ "`--repair-config`").
+func onlyStatusFlagGate(cmd string, rest []string, marker string) bool {
 	if cmd != "status" {
 		return false
 	}
@@ -108,7 +126,7 @@ func onlyRepairConfigGate(cmd string, rest []string) bool {
 		return false
 	}
 	for _, r := range reasons {
-		if !strings.Contains(r, "`--repair-config`") {
+		if !strings.Contains(r, marker) {
 			return false
 		}
 	}

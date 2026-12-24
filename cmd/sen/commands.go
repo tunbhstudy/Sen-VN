@@ -163,15 +163,16 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	if hErr != nil {
 		return hErr
 	}
-	// Người dùng ở terminal thật ghi nhận các hook không phải của Sen đang có (vd. hook của Orca trong cấu hình Claude toàn cục)
-	// để chúng không bị coi là tamper; hook lạ mới/bị sửa sau thời điểm này vẫn bị phát hiện. Agent chạy init thì không đổi gì.
-	if acked, aErr := bridge.AcknowledgeForeignHooks(root); aErr != nil {
-		fmt.Fprintf(stdout, "warning: cannot record acknowledged non-Sen hooks: %v\n", aErr)
-	} else if len(acked) > 0 {
-		fmt.Fprintf(stdout, "Acknowledged %d non-Sen hook(s) present now (they will not be reported as tamper; any new or changed one will):\n", len(acked))
-		for _, l := range acked {
-			fmt.Fprintf(stdout, "  - %s\n", l)
+	// Hook không phải của Sen KHÔNG được ký nhận ở đây (review delta, D1): init chỉ nhắc, người dùng tự xem và ký bằng
+	// `sen status --accept-hooks` (TTY + mã challenge, hiện lệnh đầy đủ và tệp exe/script trước khi ký).
+	pendingForeign := 0
+	for _, h := range bridge.ListForeignHooks(root) {
+		if !h.Acknowledged {
+			pendingForeign++
 		}
+	}
+	if pendingForeign > 0 {
+		fmt.Fprintf(stdout, "Found %d non-Sen PreToolUse/PermissionRequest hook(s) that are not acknowledged; they are reported as tamper. If you installed them on purpose, review and sign them yourself with `sen status --accept-hooks` in an interactive terminal.\n", pendingForeign)
 	}
 	// Chỉ người dùng ở terminal thật (ngoài mission) mới xóa được nhật ký can thiệp hook; agent chạy lại init chỉ khôi phục hook, không xóa dấu vết.
 	reportHarnessTamperClear(root, len(wired) > 0, stdout)

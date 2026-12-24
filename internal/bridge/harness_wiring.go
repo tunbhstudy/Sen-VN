@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -319,12 +321,169 @@ func claudeSettingsProblems(root, path string, wired bool) []string {
 
 // foreignHook là một hook không phải của Sen (PreToolUse lạ hoặc PermissionRequest) kèm vân tay để người dùng ghi nhận.
 type foreignHook struct {
-	fp, problem, label string
+	fp, problem string
+	info        ForeignHook
 }
 
+// ForeignHook mô tả một hook lạ để người dùng xem đầy đủ trước khi ký nhận (`sen status --accept-hooks`).
+type ForeignHook struct {
+	Fingerprint  string   // vân tay ký nhận: tệp, sự kiện, matcher, nội dung hook và băm tệp exe/script mà hook gọi
+	File         string   // tệp cấu hình chứa hook
+	Event        string   // PreToolUse hoặc PermissionRequest
+	Matcher      string   // matcher của nhóm hook
+	Command      string   // lệnh đầy đủ kèm đối số (không cắt ngắn)
+	Targets      []string // tệp exe/script mà lệnh trỏ tới, kèm băm nội dung (hoặc ghi chú không tìm thấy)
+	Acknowledged bool     // đã có trong bản ký nhận hợp lệ hiện tại
+}
+
+// foreignHookMaxHashBytes giới hạn kích thước tệp được băm toàn bộ (hook được kiểm ở mỗi lượt prompt); tệp lớn hơn chỉ
+// được ghi nhận theo kích thước + thời điểm sửa (giới hạn đã biết, ghi trong ghi chú phát hành).
+const foreignHookMaxHashBytes = 32 << 20
+
+// foreignHookScriptExt là phần mở rộng coi như tệp exe/script khi xuất hiện làm đối số của lệnh hook.
+var foreignHookScriptExt = map[string]bool{
+	".exe": true, ".cmd": true, ".bat": true, ".ps1": true, ".psm1": true, ".sh": true, ".bash": true, ".py": true,
+	".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".rb": true, ".pl": true, ".php": true, ".jar": true, ".vbs": true,
+}
+
+// reWinEnvRef bắt biến môi trường kiểu %NAME% trong lệnh hook.
+var reWinEnvRef = regexp.MustCompile(`%([A-Za-z_][A-Za-z0-9_()]*)%`)
+
+// splitForeignHookWords tách lệnh hook lạ thành các từ, tôn trọng dấu nháy đơn/kép (đủ để tìm tệp exe/script, không phải trình phân tích shell đầy đủ).
+func splitForeignHookWords(s string) []string {
+	var out []string
+	var cur strings.Builder
+	quote := rune(0)
+	has := false
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote, has = r, true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if has || cur.Len() > 0 {
+				out = append(out, cur.String())
+			}
+			cur.Reset()
+			has = false
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if has || cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// expandHookEnv thay biến môi trường %NAME%, $NAME, ${NAME} và ~ đầu từ để tìm đúng tệp mà hook sẽ chạy.
+func expandHookEnv(tok string) string {
+	tok = reWinEnvRef.ReplaceAllStringFunc(tok, func(m string) string {
+		if v, ok := os.LookupEnv(strings.Trim(m, "%")); ok {
+			return v
+		}
+		return m
+	})
+	tok = os.ExpandEnv(tok)
+	if tok == "~" || strings.HasPrefix(tok, "~/") || strings.HasPrefix(tok, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			tok = home + tok[1:]
+		}
+	}
+	return tok
+}
+
+// hashHookTarget trả về mô tả nội dung tệp: sha256 nếu nhỏ hơn giới hạn, ngược lại kích thước + thời điểm sửa.
+func hashHookTarget(path string) string {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	if fi.Size() > foreignHookMaxHashBytes {
+		return fmt.Sprintf("size=%d mtime=%d (too large to hash)", fi.Size(), fi.ModTime().UnixNano())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return "sha256=" + hex.EncodeToString(sum[:])
+}
+
+// hookCommandTargets tìm các tệp exe/script mà lệnh hook gọi: từ đầu tiên (tra PATH nếu không có thư mục) và mọi đối số trông
+// như đường dẫn hoặc có phần mở rộng script (kể cả dạng --opt=path). Đường dẫn tương đối tính theo thư mục dự án (cwd của hook).
+func hookCommandTargets(root string, words []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for i, w := range words {
+		if i >= 32 {
+			break
+		}
+		w = expandHookEnv(w)
+		if j := strings.LastIndex(w, "="); j >= 0 && strings.HasPrefix(w, "-") {
+			w = w[j+1:]
+		}
+		if w == "" || strings.HasPrefix(w, "-") || (strings.HasPrefix(w, "/") && len(w) <= 3 && runtimeIsWindows()) {
+			continue
+		}
+		hasSep := strings.ContainsAny(w, `/\`)
+		ext := strings.ToLower(filepath.Ext(w))
+		var cand string
+		switch {
+		case i == 0 && !hasSep:
+			if p, err := exec.LookPath(w); err == nil {
+				cand = p
+			} else {
+				key := w + "|missing"
+				if !seen[key] {
+					seen[key] = true
+					out = append(out, w+" (not found on PATH)")
+				}
+				continue
+			}
+		case hasSep || foreignHookScriptExt[ext]:
+			cand = w
+			if !filepath.IsAbs(cand) {
+				cand = filepath.Join(root, cand)
+			}
+		default:
+			continue
+		}
+		if abs, err := filepath.Abs(cand); err == nil {
+			cand = abs
+		}
+		digest := hashHookTarget(cand)
+		if digest == "" {
+			if i == 0 || foreignHookScriptExt[ext] {
+				key := cand + "|missing"
+				if !seen[key] {
+					seen[key] = true
+					out = append(out, cand+" (file not found)")
+				}
+			}
+			continue
+		}
+		if !seen[cand] {
+			seen[cand] = true
+			out = append(out, cand+" "+digest)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// runtimeIsWindows báo đang chạy trên Windows (đối số /c, /k của cmd.exe không phải đường dẫn).
+func runtimeIsWindows() bool { return filepath.Separator == '\\' }
+
 // foreignHookEntries liệt kê từng hook PreToolUse không phải hook Sen đúng mẫu (có thể sửa lệnh/updatedInput sau khi Sen duyệt)
-// và mọi hook PermissionRequest (có thể tự duyệt force_ask của Sen). Vân tay gồm tệp, sự kiện, matcher và nội dung hook: sửa
-// bất kỳ phần nào (hoặc chuyển sang tệp khác) đều thành hook mới chưa được ghi nhận.
+// và mọi hook PermissionRequest (có thể tự duyệt force_ask của Sen). Vân tay gồm tệp, sự kiện, matcher, nội dung hook và băm
+// nội dung các tệp exe/script mà hook gọi: sửa bất kỳ phần nào (hoặc chuyển sang tệp khác, hoặc thay script) đều thành hook
+// mới chưa được ghi nhận.
 func foreignHookEntries(root, rel string, doc map[string]any, harness string) []foreignHook {
 	hooks, _ := doc["hooks"].(map[string]any)
 	relS := filepath.ToSlash(rel)
@@ -349,12 +508,20 @@ func foreignHookEntries(root, rel string, doc map[string]any, harness string) []
 					continue
 				}
 				canon, _ := json.Marshal(map[string]any{"matcher": group["matcher"], "hook": hk})
-				sum := sha256.Sum256([]byte(relS + "|" + event + "|" + string(canon)))
 				cmd, _ := hm["command"].(string)
-				if len(cmd) > 100 {
-					cmd = cmd[:100] + "..."
+				words := splitForeignHookWords(cmd)
+				if args, ok := hm["args"].([]any); ok {
+					for _, a := range args {
+						s := fmt.Sprint(a)
+						words = append(words, s)
+						cmd += " " + strconv.Quote(s)
+					}
 				}
-				out = append(out, foreignHook{fp: hex.EncodeToString(sum[:]), problem: problem, label: fmt.Sprintf("%s %s: %s", relS, event, cmd)})
+				targets := hookCommandTargets(root, words)
+				sum := sha256.Sum256([]byte(relS + "|" + event + "|" + string(canon) + "|targets:" + strings.Join(targets, "\n")))
+				matcher, _ := group["matcher"].(string)
+				info := ForeignHook{Fingerprint: hex.EncodeToString(sum[:]), File: relS, Event: event, Matcher: matcher, Command: cmd, Targets: targets}
+				out = append(out, foreignHook{fp: info.Fingerprint, problem: problem, info: info})
 			}
 		}
 	}
@@ -469,25 +636,55 @@ func loadForeignHookAck(root string) map[string]bool {
 	return set
 }
 
-// AcknowledgeForeignHooks ghi nhận (ký HMAC) các hook lạ hiện có để chúng không còn bị coi là tamper. Chỉ có hiệu lực khi
-// `sen init` do người dùng chạy ở terminal thật (cùng điều kiện đổi ghim đường dẫn sen); agent/mission chạy init thì không
-// đổi gì. Trả về nhãn các hook đã ghi nhận để in ra cho người dùng thấy.
-func AcknowledgeForeignHooks(root string) ([]string, error) {
-	if !hookPinHuman {
-		return nil, nil
+// ListForeignHooks trả về mọi hook lạ hiện có (không trùng vân tay) kèm lệnh đầy đủ, tệp exe/script đích và trạng thái đã ký
+// nhận hay chưa, để `sen status --accept-hooks` hiện cho người dùng xem TRƯỚC khi ký.
+func ListForeignHooks(root string) []ForeignHook {
+	ack := loadForeignHookAck(root)
+	seen := map[string]bool{}
+	var out []ForeignHook
+	for _, e := range currentForeignHooks(root) {
+		if seen[e.fp] {
+			continue
+		}
+		seen[e.fp] = true
+		info := e.info
+		info.Acknowledged = ack[e.fp]
+		out = append(out, info)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].File != out[j].File {
+			return out[i].File < out[j].File
+		}
+		if out[i].Event != out[j].Event {
+			return out[i].Event < out[j].Event
+		}
+		return out[i].Command < out[j].Command
+	})
+	return out
+}
+
+// AcknowledgeForeignHooks ký HMAC đúng các hook lạ người dùng vừa xem (shown) mà vẫn còn y nguyên lúc ký: hook bị đổi/thêm
+// giữa lúc hiện danh sách và lúc ký không được ký (chống tráo đổi). Tập ký nhận thay thế hoàn toàn tập cũ (hook đã gỡ rơi ra).
+// Không tự kiểm tra người dùng: chỉ được gọi từ `sen status --accept-hooks` sau cổng TTY + mã challenge (confirmHuman).
+// Trả về các hook đã được ký.
+func AcknowledgeForeignHooks(root string, shown []ForeignHook) ([]ForeignHook, error) {
 	if fi, err := os.Stat(filepath.Join(root, ".sen")); err != nil || !fi.IsDir() {
-		return nil, nil
+		return nil, fmt.Errorf("project is not initialized (run `sen init` first)")
+	}
+	want := map[string]bool{}
+	for _, h := range shown {
+		want[h.Fingerprint] = true
 	}
 	set := map[string]bool{}
-	var fps, labels []string
+	var fps []string
+	var signed []ForeignHook
 	for _, e := range currentForeignHooks(root) {
-		if set[e.fp] {
+		if set[e.fp] || !want[e.fp] {
 			continue
 		}
 		set[e.fp] = true
 		fps = append(fps, e.fp)
-		labels = append(labels, e.label)
+		signed = append(signed, e.info)
 	}
 	sort.Strings(fps)
 	ackPath, macPath := foreignHookAckPaths(root)
@@ -510,8 +707,7 @@ func AcknowledgeForeignHooks(root string) ([]string, error) {
 	if err := workspace.WriteFileAtomic(macPath, []byte(workspace.ComputeHMAC(foreignHookAckPayload(data), key)+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	sort.Strings(labels)
-	return labels, nil
+	return signed, nil
 }
 
 // containsString báo danh sách có chứa phần tử s.
@@ -884,5 +1080,5 @@ func HarnessWiringError(root string) error {
 	if len(problems) == 0 {
 		return nil
 	}
-	return fmt.Errorf("Sen harness hooks or config were tampered with: %s. Review the changes, then yourself in an interactive terminal re-run `sen init` to restore hooks (this archives the tamper log), or `sen status --repair-config` if .sen/config.json fails verification or was deleted", strings.Join(problems, "; "))
+	return fmt.Errorf("Sen harness hooks or config were tampered with: %s. Review the changes, then yourself in an interactive terminal re-run `sen init` to restore Sen hooks (this archives the tamper log), `sen status --accept-hooks` to review and sign non-Sen hooks you installed on purpose (e.g. another tool's PreToolUse/PermissionRequest hooks), or `sen status --repair-config` if .sen/config.json fails verification or was deleted", strings.Join(problems, "; "))
 }
