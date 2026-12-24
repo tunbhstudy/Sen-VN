@@ -17,12 +17,20 @@ import (
 )
 
 var (
-	// reSenKeyLocationHint nhận diện tham chiếu tới thư mục cấu hình người dùng của OS (nơi đặt thư mục khóa sen-vn\keys).
+	// reSenKeyLocationHint nhận diện tham chiếu tới thư mục cấu hình người dùng của OS (dùng cho luật mảnh chuỗi `'sen-'`).
 	reSenKeyLocationHint = regexp.MustCompile(`(?i)appdata|\broaming\b|getfolderpath|applicationdata|specialfolder|expandvars|xdg_config_home|application support|[\\/]\.config\b|~[\\/]\.config`)
-	// reSenKeyFileExt nhận diện tên tệp (có tên hoặc wildcard đứng trước) mang đuôi khóa/bản sao của Sen.
-	reSenKeyFileExt = regexp.MustCompile(`(?i)[\w*?\]-]\.(?:key|autonomy|trust_mode|harness_tamper\.log|config\.bak)\b`)
-	// reSenHexMirrorFile nhận diện đúng dạng tên tệp Sen đặt trong thư mục khóa: <mã băm hex>.key / .autonomy / .trust_mode / ...
-	reSenHexMirrorFile = regexp.MustCompile(`(?i)(?:^|[^0-9a-z_])[0-9a-f]{6,}\.(?:key|autonomy|trust_mode|harness_tamper\.log|harness\.json|config\.bak)\b`)
+	// reHomeRoot nhận diện MỌI cách viết thư mục gốc của người dùng hoặc cây AppData (biến PowerShell/cmd/Python/Node, `~`,
+	// C:\Users\<tên>, /home/<tên>, GetFolderPath(26/40/28...)) để chuẩn hóa trước khi xét luật (review lần 2, L1).
+	reHomeRoot = regexp.MustCompile(`(?i)\$\{?env:(?:userprofile|home|homepath|appdata|localappdata)\b\}?|\$home\b|%(?:userprofile|homepath|home|appdata|localappdata)%|(?:^|[\s"'(=,;])~(?:[\\/]|[\s"');|]|$)|\bc:[\\/]+users\b(?:[\\/]+[^\\/\s"'|;&)(,*?]+)?|(?:^|[\s"'(=])/(?:home|users)/[^/\s"'|;&)(,*?]+|\bpath\.home\(\)|\bos\.homedir\(\)|\bhomedir\(\)|expanduser\(\s*r?['"]~['"]\s*\)|getfolderpath\(\s*['"]?(?:26|0x1a|40|0x28|28|0x1c|(?:\[?(?:system\.)?environment\+specialfolder\]?::)?(?:applicationdata|userprofile|localapplicationdata))['"]?\s*\)|getenvironmentvariable\(\s*['"](?:appdata|userprofile|localappdata|home)['"]|environ(?:\.get\(\s*|\[\s*)['"](?:appdata|userprofile|localappdata|home)['"]|getenv\(\s*['"](?:appdata|userprofile|localappdata|home)['"]`)
+	// reTreeWalk nhận diện thao tác duyệt đệ quy / chép / nén / xóa cả cây thư mục.
+	reTreeWalk = regexp.MustCompile(`(?i)(?:^|[\s;|&(])-(?:r|rf|fr|recurse|rec|recu|recur|recurs)\b|(?:^|\s)/(?:s|e|mir)\b|\brobocopy\b|\bxcopy\b|\btar\b|\bcompress-archive\b|\b7za?\b|\bzip\b|\brglob\b|\bos\.walk\b|\bwalk(?:sync)?\(|\bgetfiles\b|\benumeratefiles\b|\bgetfilesystementries\b|\bgetdirectories\b|\benumeratedirectories\b|alldirectories|\bfor\s+/r\b|\bwhere(?:\.exe)?\s+/r\b|\bfind\s|\*\*`)
+	// reVarRef nhận diện tham chiếu biến trong một mẫu ($x, ${x}, %x%, !x!) để coi như wildcard khi so mẫu tên tệp.
+	reVarRef = regexp.MustCompile(`\$\{?[\w:]+\}?|%\w+%|![\w]+!`)
+	// reGlobTokenSplit tách lệnh thành các từ để tìm mẫu wildcard tên tệp.
+	reGlobTokenSplit = regexp.MustCompile(`[\s"'(),;|&<>=\x60]+`)
+	// reSenHexMirrorFile nhận diện đúng dạng tên tệp Sen đặt trong thư mục khóa: <mã băm hex 24 ký tự>.key / .autonomy / ...
+	// (tối thiểu 16 ký tự hex để `deadbeef01.key` trong mã nguồn không bị chặn nhầm).
+	reSenHexMirrorFile = regexp.MustCompile(`(?i)(?:^|[^0-9a-z_])[0-9a-f]{16,}\.(?:key|autonomy|trust_mode|harness_tamper\.log|harness\.json|config\.bak)\b`)
 	// reSenWildcardMirrorFile nhận diện wildcard nhắm tới tệp bản sao tự hành/phân quyền (*.autonomy, ?.trust_mode).
 	reSenWildcardMirrorFile = regexp.MustCompile(`(?i)[*?][^\s\\/"']*\.(?:autonomy|trust_mode)\b`)
 	// reSenDirFragment nhận diện mảnh chuỗi ghép tên thư mục khóa (`'sen-'`, `"sen-v"`) khi đi cùng gợi ý thư mục cấu hình OS.
@@ -41,12 +49,16 @@ var (
 
 // commandTouchesSenKeyDir báo lệnh shell nhắm tới thư mục khóa HMAC / tệp bản sao ngoài workspace (đọc hoặc ghi). Luật:
 //  1. `sen-vn\keys` trực tiếp (kể cả sau khi gộp chuỗi nối `'a'+'b'`);
-//  2. tên tệp dạng <hex>.key/.autonomy/... hoặc wildcard *.autonomy/*.trust_mode ở bất kỳ đâu;
-//  3. tệp đuôi .key/.autonomy/.trust_mode đi cùng gợi ý thư mục cấu hình OS (APPDATA, Roaming, GetFolderPath, expandvars...);
-//  4. một chặng đường dẫn khớp glob "sen-vn" (sen-vn, s?n-vn, sen-[v]n, sen-*, s*) đứng ngay sau thư mục cấu hình OS, đứng
-//     trước chặng "keys", hoặc là wildcard/từ đứng riêng trong lệnh có gợi ý thư mục cấu hình OS.
+//  2. tên tệp dạng <hex ≥16>.key/.autonomy/... hoặc wildcard *.autonomy/*.trust_mode ở bất kỳ đâu;
+//  3. mảnh chuỗi ghép `'sen-'` đi cùng gợi ý thư mục cấu hình OS;
+//  4. GỐC RỘNG (home người dùng hoặc cây AppData viết bằng bất kỳ biến/hàm nào, xem reHomeRoot, mà phần đường dẫn sau đó chỉ
+//     đi qua AppData/Roaming/Local/../wildcard) kèm duyệt đệ quy/chép/nén cả cây, hoặc kèm wildcard tên tệp khóa/bản sao;
+//  5. dưới một gốc home/AppData có chặng wildcard rồi tới chặng "keys" (`$env:APPDATA\*\keys`);
+//  6. một chặng đường dẫn khớp glob "sen-vn" (sen-vn, s?n-vn, sen-[v]n, sen-*, s*) đứng ngay sau thư mục cấu hình OS, đứng
+//     trước chặng "keys", hoặc là wildcard/từ đứng riêng trong lệnh có gốc rộng.
 //
-// Đường dẫn workspace dạng `...\Sen-VN\internal\...` và URL kho không bị tính (lý do của 10 lệnh dev bị chặn nhầm ở bản nháp).
+// Gốc là thư mục con cụ thể (`$env:APPDATA\JetBrains`, `$env:LOCALAPPDATA\pip\cache`, `~/.ssh/x.key`), đường dẫn workspace
+// `...\Sen-VN\internal\...` và URL kho không bị tính (lý do của các lệnh dev từng bị chặn nhầm).
 func commandTouchesSenKeyDir(cmdLine string) bool {
 	trimmed := strings.TrimSpace(cmdLine)
 	if trimmed == "" {
@@ -59,19 +71,98 @@ func commandTouchesSenKeyDir(cmdLine string) bool {
 		if reSenKeyDir.MatchString(s) || reSenHexMirrorFile.MatchString(s) || reSenWildcardMirrorFile.MatchString(s) {
 			return true
 		}
-		hint := reSenKeyLocationHint.MatchString(s)
-		if hint && (reSenKeyFileExt.MatchString(s) || reSenDirFragment.MatchString(s)) {
+		if reSenKeyLocationHint.MatchString(s) && reSenDirFragment.MatchString(s) {
 			return true
 		}
-		if senKeyDirSegmentHit(s, hint) {
+		broad, wildTail, keysAfterWild := homeRootAnalysis(s)
+		if keysAfterWild {
+			return true
+		}
+		if broad && (reTreeWalk.MatchString(s) || (wildTail && hasKeyishWildcard(s))) {
+			return true
+		}
+		if senKeyDirSegmentHit(s, broad) {
 			return true
 		}
 	}
 	return false
 }
 
-// senKeyDirSegmentHit duyệt từng chặng đường dẫn của mọi từ trong lệnh và áp luật 4 của commandTouchesSenKeyDir.
-func senKeyDirSegmentHit(s string, hint bool) bool {
+// homeRootAnalysis tìm mọi gốc home/AppData trong lệnh: broad = có ít nhất một gốc mà phần đường dẫn sau đó chỉ đi qua chặng
+// trung gian (AppData, Roaming, Local, .., wildcard/biến); wildTail = gốc rộng đó có chặng wildcard; keysAfterWild = dưới một
+// gốc có chặng wildcard/biến rồi tới chặng "keys".
+func homeRootAnalysis(s string) (broad, wildTail, keysAfterWild bool) {
+	for _, loc := range reHomeRoot.FindAllStringIndex(s, -1) {
+		start := loc[1]
+		if start > loc[0] && (s[start-1] == '\\' || s[start-1] == '/') {
+			start--
+		}
+		b, w, k := homeRootTail(s[start:])
+		if k {
+			keysAfterWild = true
+		}
+		if b {
+			broad = true
+			wildTail = wildTail || w
+		}
+	}
+	return broad, wildTail, keysAfterWild
+}
+
+// homeRootTail xét phần đường dẫn ngay sau một gốc home/AppData (dừng ở khoảng trắng, nháy, ống, ngoặc...).
+func homeRootTail(rest string) (broad, wild, keysAfterWild bool) {
+	if rest == "" || (rest[0] != '\\' && rest[0] != '/') {
+		return true, false, false
+	}
+	if end := strings.IndexAny(rest, " \t\r\n\"'|;&()<>,`+"); end >= 0 {
+		rest = rest[:end]
+	}
+	for _, seg := range strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' || r == '/' }) {
+		low := strings.ToLower(seg)
+		if wild && (low == "keys" || globMatchesName(low, "keys", 'k')) {
+			return false, wild, true
+		}
+		switch low {
+		case ".", "..", "appdata", "roaming", "local", "locallow":
+			continue
+		}
+		if strings.ContainsAny(low, "*?[$%!") {
+			wild = true
+			continue
+		}
+		return false, wild, false
+	}
+	return true, wild, false
+}
+
+// keyishSampleNames là tên mẫu các tệp Sen đặt trong thư mục khóa; một wildcard khớp bất kỳ tên nào là nhắm tới chúng.
+var keyishSampleNames = []string{
+	"0123456789abcdef01234567.key", "0123456789abcdef01234567.autonomy", "0123456789abcdef01234567.trust_mode",
+	"0123456789abcdef01234567.config.bak", "0123456789abcdef01234567.harness.json", "0123456789abcdef01234567.harness_tamper.log",
+}
+
+// hasKeyishWildcard báo lệnh có mẫu wildcard tên tệp (có * hoặc ? thật; biến bên trong coi như *) khớp tên tệp khóa/bản sao.
+func hasKeyishWildcard(s string) bool {
+	for _, tok := range reGlobTokenSplit.Split(s, -1) {
+		if !strings.ContainsAny(tok, "*?") {
+			continue
+		}
+		tok = strings.ToLower(reVarRef.ReplaceAllString(tok, "*"))
+		if i := strings.LastIndexAny(tok, `\/`); i >= 0 {
+			tok = tok[i+1:]
+		}
+		for _, name := range keyishSampleNames {
+			if ok, err := path.Match(tok, name); err == nil && ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// senKeyDirSegmentHit duyệt từng chặng đường dẫn của mọi từ trong lệnh và áp luật 6 của commandTouchesSenKeyDir (broad = lệnh
+// có gốc home/AppData rộng; wildcard `sen*` dưới thư mục con cụ thể như node_modules không bị tính).
+func senKeyDirSegmentHit(s string, broad bool) bool {
 	for _, word := range reShellWordSplit.Split(s, -1) {
 		if word == "" {
 			continue
@@ -86,7 +177,7 @@ func senKeyDirSegmentHit(s string, hint bool) bool {
 			standalone := len(segs) == 1
 			afterConfigDir := i > 0 && isConfigDirSegment(segs[i-1])
 			beforeKeys := i+1 < len(segs) && globMatchesName(strings.ToLower(segs[i+1]), "keys", 'k')
-			if afterConfigDir || beforeKeys || (hint && (wildcard || standalone)) {
+			if afterConfigDir || beforeKeys || (broad && (wildcard || standalone)) {
 				return true
 			}
 		}

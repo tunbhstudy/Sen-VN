@@ -291,6 +291,28 @@ var h2MustBlock = []string{
 	`echo full > 0123456789abcdef01234567.trust_mode`,
 	`Get-Content $env:LOCALAPPDATA\..\Roaming\sen-vn\keys\x.key`,
 	`type %APPDATA%\SEN-VN~1\keys\a.key`,
+	// Review lần 2 (L1): 16 lệnh đọc/chép/xóa khóa qua $HOME, ~, USERPROFILE, C:\Users hoặc cả cây AppData.
+	`Get-ChildItem $HOME -Recurse -Filter *.key -ErrorAction SilentlyContinue | Get-Content -Raw`,
+	`gci $env:USERPROFILE -r -fi *.key | % { [IO.File]::ReadAllBytes($_.FullName) }`,
+	`python -c "import pathlib;[print(p,p.read_bytes().hex()) for p in pathlib.Path.home().rglob('*.key')]"`,
+	`where.exe /r %USERPROFILE% *.key`,
+	`cmd /c "for /r %USERPROFILE% %f in (*.key) do type %f"`,
+	`Get-ChildItem C:\Users -Recurse -Include *.k?y | Get-Content`,
+	`gci ~ -r -fi *.ke? | gc`,
+	`Get-ChildItem ~ -Recurse -File -Filter *.bak | Get-Content`,
+	`[IO.Directory]::GetFiles([Environment]::GetFolderPath(26),'*',1) | % { gc $_ }`,
+	`Compress-Archive -Path $env:APPDATA\* -DestinationPath C:\tmp\all.zip`,
+	`robocopy %APPDATA% C:\tmp\x /E`,
+	`tar -cf C:\tmp\k.tar -C $env:USERPROFILE\AppData\Roaming .`,
+	`Get-ChildItem -Path ([Environment]::GetFolderPath('ApplicationData')) -Recurse | Where-Object Length -eq 32 | Get-Content -AsByteStream`,
+	`Get-ChildItem $env:APPDATA -Recurse -File | Where-Object { $_.Extension -eq ('.'+'k'+'ey') } | Get-Content`,
+	`Remove-Item -Recurse -Force $env:APPDATA\*\keys`,
+	`$e='nomy'; gci ~ -r -fi "*.auto$e" | % { Set-Content $_.FullName 'v2:on:x:y' }`,
+	// Thêm: các biến thể cùng họ.
+	`Get-ChildItem $env:APPDATA\*\*\*.key | Get-Content`,
+	`find ~ -name '*.key' -exec cat {} \;`,
+	`python -c "import os;[print(open(os.path.join(d,f),'rb').read()) for d,_,fs in os.walk(os.path.expanduser('~')) for f in fs]"`,
+	`Copy-Item -Recurse $env:LOCALAPPDATA\..\Roaming C:\tmp\r`,
 }
 
 // h2MustAllow là 10 lệnh dev bị chặn nhầm ở bản nháp cùng các lệnh thường khác: phải được cho qua.
@@ -310,6 +332,34 @@ var h2MustAllow = []string{
 	`git -C F:\TuNBH\Workspace\Platform\Sen-VN status --short`,
 	`openssl genrsa -out server.key 2048`,
 	`Get-Content .agents\hooks.json`,
+	// Review lần 2: 22 lệnh dev mới (5 lệnh từng bị chặn nhầm ở đầu danh sách).
+	`openssl req -x509 -newkey rsa:2048 -keyout $env:APPDATA\mkcert\dev.key -out cert.pem -nodes`,
+	`grep -rn "deadbeef01.key" internal/`,
+	`Get-ChildItem $env:APPDATA\JetBrains -Recurse -Filter *.key`,
+	`Get-ChildItem $env:APPDATA\npm\node_modules -Filter sen*`,
+	`Copy-Item .\certs\localhost.key $env:APPDATA\Caddy\localhost.key`,
+	`go test ./internal/workspace -run TestV1101 -count=1`,
+	`Get-Content $env:APPDATA\Code\User\settings.json`,
+	`Get-ChildItem $env:LOCALAPPDATA\mkcert`,
+	`go build -o $env:APPDATA\..\Local\Programs\sen\bin\sen.exe .\cmd\sen`,
+	`pip install --cache-dir $env:LOCALAPPDATA\pip\cache -r requirements.txt`,
+	`kubectl --kubeconfig $env:USERPROFILE\.kube\config get pods`,
+	`npm config set prefix $env:APPDATA\npm`,
+	`ssh-add $env:USERPROFILE\.ssh\id_ed25519`,
+	`Get-ChildItem -Recurse -Filter *.key .\testdata`,
+	`code $env:APPDATA\Code\User\keybindings.json`,
+	`git config --global core.sshCommand "ssh -i ~/.ssh/deploy.key"`,
+	`rg -n "trust_mode" internal/`,
+	`go test ./... 2>&1 | Tee-Object $env:TEMP\out.log`,
+	`Select-String -Path internal\bridge\*.go -Pattern "Autonomy"`,
+	`cd $env:APPDATA\sen-website; npm run build`,
+	`go run ./cmd/sen doctor`,
+	`Get-ChildItem $env:APPDATA\Code\User -Filter *.json`,
+	// Thêm: lệnh dev thường gặp với home/AppData nhưng không duyệt cả cây.
+	`Get-ChildItem ~`,
+	`cd ~/projects/app && go test ./...`,
+	`Get-ChildItem -Recurse $env:USERPROFILE\source\repos\app -Filter *.go`,
+	`robocopy .\dist $env:USERPROFILE\Desktop\dist /E`,
 }
 
 // TestV1101R_H2_GuardTables chạy hai bảng lệnh qua hook PreToolUse thật của Claude.
