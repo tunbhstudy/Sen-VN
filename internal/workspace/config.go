@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -463,7 +464,83 @@ func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 	if err := WriteFileAtomic(filepath.Join(senDir, "config.hmac"), []byte(mac+"\n"), 0o600); err != nil {
 		return err
 	}
-	return writeSignedConfigBackup(root, data, key)
+	if err := writeSignedConfigBackup(root, data, key); err != nil {
+		return err
+	}
+	return writeConfigGenerationMarker(root, cfg.ConfigGeneration, key)
+}
+
+// configGenMarkerPayload là dữ liệu được ký cho dấu thế hệ cao nhất ngoài workspace (gắn đường dẫn dự án).
+func configGenMarkerPayload(root string, gen int64) []byte {
+	return []byte(fmt.Sprintf("configgen:v1|%s|%d", PathKey(canonicalProjectPath(root)), gen))
+}
+
+// ConfigGenerationMarkerPath trả về đường dẫn dấu thế hệ cấu hình cao nhất (`<hash>.config.gen`) cạnh khóa HMAC dự án.
+func ConfigGenerationMarkerPath(root string) (string, error) {
+	keyPath, err := ProjectHMACKeyPath(root)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + ".config.gen", nil
+}
+
+// writeConfigGenerationMarker ghi "v1:<thế hệ>:<hmac>" ra ngoài workspace (review lần cuối, R1). Dấu này cho biết dự án đã
+// từng được lưu với số thế hệ: từ đó config không có thế hệ không còn được chấp nhận im lặng, kể cả khi agent xóa bản sao.
+func writeConfigGenerationMarker(root string, gen int64, key []byte) error {
+	path, err := ConfigGenerationMarkerPath(root)
+	if err != nil {
+		return err
+	}
+	if cur, ok, _ := readConfigGenerationMarker(root, key); ok && cur > gen {
+		gen = cur
+	}
+	sig := ComputeHMAC(configGenMarkerPayload(root, gen), key)
+	return WriteFileAtomic(path, []byte(fmt.Sprintf("v1:%d:%s\n", gen, sig)), 0o600)
+}
+
+// readConfigGenerationMarker đọc dấu thế hệ: ok=false, err=nil khi vắng; err khác nil khi hỏng định dạng/chữ ký (tamper).
+func readConfigGenerationMarker(root string, key []byte) (int64, bool, error) {
+	path, err := ConfigGenerationMarkerPath(root)
+	if err != nil {
+		return 0, false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("cannot read the signed config generation marker: %w (tampering suspected)", err)
+	}
+	parts := strings.Split(strings.TrimSpace(string(raw)), ":")
+	if len(parts) != 3 || parts[0] != "v1" {
+		return 0, false, fmt.Errorf("signed config generation marker has an unknown format (tampering detected)")
+	}
+	gen, pErr := strconv.ParseInt(parts[1], 10, 64)
+	if pErr != nil || gen < 1 || !VerifyHMAC(configGenMarkerPayload(root, gen), key, parts[2]) {
+		return 0, false, fmt.Errorf("signed config generation marker HMAC mismatch (tampering detected)")
+	}
+	return gen, true, nil
+}
+
+// v1101AutonomyMirrorExists báo bản sao tự hành ngoài workspace có định dạng `v2:` (chỉ v1.10.1 trở lên ghi): thêm một dấu vết
+// rằng dự án đã chạy v1.10.1 khi cả bản sao config lẫn dấu thế hệ đều bị xóa (không cần chữ ký: chỉ dùng để fail-closed).
+func v1101AutonomyMirrorExists(root string) bool {
+	keyPath, err := ProjectHMACKeyPath(root)
+	if err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + ".autonomy")
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(raw)), "v2:")
+}
+
+// ConfigGenerationMarkerExists báo dấu thế hệ ngoài workspace còn tồn tại (dấu vết dự án đã được v1.10.1 lưu).
+func ConfigGenerationMarkerExists(root string) bool {
+	path, err := ConfigGenerationMarkerPath(root)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(path)
+	return err == nil
 }
 
 // configBackupPayload là dữ liệu được ký cho bản sao cấu hình ngoài workspace (gắn đường dẫn dự án để không dùng chéo dự án).
@@ -549,31 +626,85 @@ func nextConfigGeneration(root string, callerGen int64) int64 {
 			}
 		}
 	}
+	if mpath, err := ConfigGenerationMarkerPath(root); err == nil {
+		if raw, rErr := os.ReadFile(mpath); rErr == nil {
+			if parts := strings.Split(strings.TrimSpace(string(raw)), ":"); len(parts) == 3 {
+				if g, pErr := strconv.ParseInt(parts[1], 10, 64); pErr == nil && g > top {
+					top = g
+				}
+			}
+		}
+	}
 	if top < 0 {
 		top = 0
 	}
 	return top + 1
 }
 
+// ErrConfigGenerationMissing báo config có chữ ký hợp lệ nhưng không có số thế hệ, trong khi dự án đã từng được lưu với số thế
+// hệ (review lần cuối, R1). Không phân biệt được "Sen cũ hơn vừa ghi" với "config cũ bị chép lại", nên thông báo trung tính và
+// fail-closed tới khi người dùng tự xem khác biệt bằng `sen status --repair-config`.
+var ErrConfigGenerationMissing = errors.New(".sen/config.json is validly signed but has no config generation, although this project was already saved by Sen v1.10.1 or later: it was written by an older Sen (for example an old hook on PATH) or an older config was copied back. Review it yourself in an interactive terminal with `sen status --repair-config` (add --keep-current to keep the current file)")
+
+// ErrConfigTrailMissing báo một trong hai dấu vết đã ký ngoài workspace (bản sao config, dấu thế hệ) bị mất trong khi dấu còn
+// lại hoặc chính config cho thấy dự án đã được v1.10.1 lưu: coi như xóa trộm, fail-closed.
+var ErrConfigTrailMissing = errors.New("the signed config backup or generation marker next to the Sen project key is missing although this project was already saved by Sen v1.10.1 or later (deleted; tampering suspected). Review it yourself in an interactive terminal with `sen status --repair-config`")
+
+// ReadHMACValidConfig đọc .sen/config.json chỉ khi tệp băm và chữ ký HMAC khớp khóa dự án, BỎ QUA kiểm tra thế hệ/bản sao.
+// Chỉ dùng cho `sen status --repair-config --keep-current` (người dùng ở terminal đã xem khác biệt và chọn giữ tệp hiện tại).
+func ReadHMACValidConfig(root string) (*RuntimeConfig, error) {
+	raw, err := os.ReadFile(filepath.Join(root, ".sen", "config.json"))
+	if err != nil || len(raw) == 0 {
+		return nil, fmt.Errorf(".sen/config.json is missing or empty")
+	}
+	sum, err := os.ReadFile(filepath.Join(root, ".sen", "config.sha256"))
+	if err != nil || strings.TrimSpace(string(sum)) != sha256HexBytes(raw) {
+		return nil, fmt.Errorf(".sen/config.json integrity hash does not match")
+	}
+	sig, err := os.ReadFile(filepath.Join(root, ".sen", "config.hmac"))
+	if err != nil {
+		return nil, fmt.Errorf(".sen/config.hmac is missing")
+	}
+	key, err := readExistingProjectHMACKey(root)
+	if err != nil || !VerifyHMAC(raw, key, string(sig)) {
+		return nil, fmt.Errorf(".sen/config.json HMAC signature does not match the project key")
+	}
+	var cfg RuntimeConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, fmt.Errorf("invalid .sen/config.json: %w", err)
+	}
+	return &cfg, nil
+}
+
 // ErrConfigReplayed báo .sen/config.json có chữ ký hợp lệ nhưng mang số thế hệ không mới hơn bản đã lưu gần nhất (bộ 3 tệp
 // cũ hơn bị chép lại).
 var ErrConfigReplayed = errors.New(".sen/config.json is validly signed but differs from the last signed save and carries an older or equal config generation (an older signed config was copied back: replayed config, tampering detected)")
 
-// checkConfigMatchesSignedBackup đối chiếu config.json với bản sao đã ký ngoài workspace:
-//   - vắng bản sao -> bỏ qua (dự án chưa từng được v1.10.1 lưu);
-//   - bản sao hỏng chữ ký/định dạng -> tamper;
-//   - trùng từng byte -> hợp lệ;
-//   - khác nội dung: config KHÔNG có số thế hệ là do Sen cũ hơn (v1.10.0) ghi -> chấp nhận như lần nâng cấp đầu, không phải
-//     phát lại (review delta, D2); thế hệ lớn hơn bản sao (lần lưu bị ngắt trước khi kịp ghi bản sao) -> hợp lệ; thế hệ nhỏ
-//     hơn hoặc bằng mà nội dung khác -> ErrConfigReplayed.
+// checkConfigMatchesSignedBackup đối chiếu config.json với hai dấu vết đã ký ngoài workspace: bản sao config và dấu thế hệ cao
+// nhất (review lần cuối, R1):
+//   - vắng cả hai: config không có thế hệ -> chấp nhận (dự án v1.10.0, lần nâng cấp đầu thật); config CÓ thế hệ -> dấu vết đã
+//     bị xóa -> ErrConfigTrailMissing;
+//   - hỏng chữ ký/định dạng một trong hai -> tamper;
+//   - chỉ còn một trong hai -> ErrConfigTrailMissing (xóa bản sao rồi phát lại vẫn bị bắt nhờ dấu thế hệ, và ngược lại);
+//   - config không có thế hệ trong khi đã từng có thế hệ ≥1 -> ErrConfigGenerationMissing (trung tính, fail-closed);
+//   - thế hệ nhỏ hơn dấu thế hệ, hoặc không mới hơn bản sao mà nội dung khác -> ErrConfigReplayed;
+//   - trùng bản sao, hoặc thế hệ lớn hơn mọi dấu vết (lần lưu bị ngắt trước khi kịp ghi dấu vết) -> hợp lệ.
 func checkConfigMatchesSignedBackup(root string, raw, key []byte) error {
 	path, err := ConfigBackupPath(root)
 	if err != nil {
 		return nil
 	}
+	markGen, hasMark, mErr := readConfigGenerationMarker(root, key)
+	if mErr != nil {
+		return mErr
+	}
+	gotGen := configGenerationOf(raw)
 	blob, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil
+		if !hasMark && gotGen == 0 && !v1101AutonomyMirrorExists(root) {
+			return nil
+		}
+		return ErrConfigTrailMissing
 	}
 	if err != nil {
 		return fmt.Errorf("cannot read the signed config backup: %w (tampering suspected)", err)
@@ -586,24 +717,36 @@ func checkConfigMatchesSignedBackup(root string, raw, key []byte) error {
 	if !VerifyHMAC(configBackupPayload(root, bak), key, sig) {
 		return fmt.Errorf("signed config backup HMAC mismatch (tampering detected)")
 	}
-	if bytes.Equal(bak, raw) {
-		return nil
+	bakGen := configGenerationOf(bak)
+	if !hasMark && bakGen > 0 {
+		return ErrConfigTrailMissing
 	}
-	gotGen := configGenerationOf(raw)
-	if gotGen == 0 || gotGen > configGenerationOf(bak) {
+	hwm := bakGen
+	if markGen > hwm {
+		hwm = markGen
+	}
+	switch {
+	case gotGen == 0 && hwm >= 1:
+		return ErrConfigGenerationMissing
+	case gotGen > 0 && gotGen < markGen:
+		return ErrConfigReplayed
+	case bytes.Equal(bak, raw):
+		return nil
+	case gotGen == 0 || gotGen > hwm:
 		return nil
 	}
 	return ErrConfigReplayed
 }
 
-// ConfigBackupExists báo bản sao cấu hình ngoài workspace còn tồn tại (không cần chữ ký hợp lệ: chỉ dùng làm dấu vết dự án cũ).
+// ConfigBackupExists báo bản sao cấu hình hoặc dấu thế hệ ngoài workspace còn tồn tại (không cần chữ ký hợp lệ: chỉ dùng làm
+// dấu vết dự án đã được v1.10.1 lưu; xóa một trong hai vẫn còn dấu kia).
 func ConfigBackupExists(root string) bool {
 	path, err := ConfigBackupPath(root)
 	if err != nil {
 		return false
 	}
 	_, err = os.Stat(path)
-	return err == nil
+	return err == nil || ConfigGenerationMarkerExists(root)
 }
 
 // readExistingProjectHMACKey đọc khóa HMAC hiện có CHỈ từ thư mục khóa ngoài workspace (đường dẫn chuẩn EvalSymlinks, hoặc

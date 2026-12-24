@@ -243,9 +243,9 @@ func TestRepairConfigAfterReplayUsesSignedBackup(t *testing.T) {
 	}
 }
 
-// TestRepairConfigKeepsConfigWrittenByOlderSen (review delta, D2): binary v1.10.0 ghi config hợp lệ (không số thế hệ, không
-// cập nhật bản sao) -> status/doctor không báo replay, và repair-config của người lấy chính config hiện tại làm nền (không làm
-// mất thay đổi của người bằng cách quay về bản sao cũ).
+// TestRepairConfigKeepsConfigWrittenByOlderSen (review delta D2 + review lần cuối R1): binary v1.10.0 ghi config hợp lệ (không
+// số thế hệ) sau khi dự án đã có thế hệ -> doctor FAIL với thông báo trung tính (không báo replay); repair thường lấy bản sao và
+// gợi ý --keep-current; `--repair-config --keep-current` của người giữ chính config hiện tại (không mất thay đổi của người).
 func TestRepairConfigKeepsConfigWrittenByOlderSen(t *testing.T) {
 	dir := signedProject(t)
 	stubHuman(t, true, nil)
@@ -266,12 +266,24 @@ func TestRepairConfigKeepsConfigWrittenByOlderSen(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.sha256"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.hmac"), []byte(workspace.ComputeHMAC(raw, key)+"\n"), 0o600)
 
-	if code, out := runSenCmd(dir, "doctor"); strings.Contains(out, "replayed") || strings.Contains(out, "OLDER") {
-		t.Fatalf("doctor must not report a v1.10.0 write as replay, code=%d out=%s", code, out)
+	// Review lần cuối (R1): dự án đã có thế hệ -> fail-closed, thông báo trung tính (không gọi là OLDER/replayed).
+	if code, out := runSenCmd(dir, "doctor"); strings.Contains(out, "replayed") || strings.Contains(out, "OLDER") ||
+		!strings.Contains(out, "no config generation") {
+		t.Fatalf("doctor must fail with the neutral generation message, code=%d out=%s", code, out)
 	}
-	code, out := runSenCmd(dir, "status", "--repair-config")
-	if code != 0 || !strings.Contains(out, "current .sen/config.json (signature valid)") {
-		t.Fatalf("repair must use the current validly signed config as its base, code=%d out=%s", code, out)
+	if code, out := runSenCmd(dir, "status", "--keep-current"); code == 0 {
+		t.Fatalf("--keep-current alone must be refused, out=%s", out)
+	}
+	// Repair không cờ: nền là bản sao, và lệnh gợi ý --keep-current; người dùng hủy ở bước nhập mã.
+	stubHuman(t, true, errors.New("refused: aborted"))
+	if code, out := runSenCmd(dir, "status", "--repair-config"); code == 0 || !strings.Contains(out, "--keep-current") ||
+		!strings.Contains(out, "last signed config backup") {
+		t.Fatalf("plain repair must use the backup and offer --keep-current, code=%d out=%s", code, out)
+	}
+	stubHuman(t, true, nil)
+	code, out := runSenCmd(dir, "status", "--repair-config", "--keep-current")
+	if code != 0 || !strings.Contains(out, "current .sen/config.json kept by you") {
+		t.Fatalf("repair --keep-current must use the current validly signed config as its base, code=%d out=%s", code, out)
 	}
 	got, _, err := workspace.VerifySignedConfig(dir)
 	if err != nil || strings.Join(got.ProjectVerifyCmd, " ") != "go test ./pkg/..." {

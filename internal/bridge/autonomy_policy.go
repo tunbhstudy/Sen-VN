@@ -164,8 +164,13 @@ func autonomyEnabledForDir(dir string) bool {
 	cfg, exists, cfgErr := workspace.VerifySignedConfig(dir)
 	// Nhánh 1: cấu hình không xác minh được -> luôn tắt (cổng quản trị đã fail-closed riêng qua AutonomyStateUnverifiable).
 	if cfgErr != nil {
-		if errors.Is(cfgErr, workspace.ErrConfigReplayed) {
+		switch {
+		case errors.Is(cfgErr, workspace.ErrConfigReplayed):
 			RecordHarnessTamper(dir, []string{"replayed .sen/config.json: validly signed but older than the signed backup outside the workspace"})
+		case errors.Is(cfgErr, workspace.ErrConfigGenerationMissing):
+			RecordHarnessTamper(dir, []string{".sen/config.json has no config generation although the project was already saved with one (written by an older Sen or copied back; review with `sen status --repair-config`)"})
+		case errors.Is(cfgErr, workspace.ErrConfigTrailMissing):
+			RecordHarnessTamper(dir, []string{"signed config backup or generation marker outside the workspace is missing (deleted)"})
 		}
 		if mState == mirrorInvalid {
 			RecordHarnessTamper(dir, []string{"autonomy mirror HMAC verification failed alongside an unverifiable config"})

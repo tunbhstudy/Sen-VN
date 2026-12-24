@@ -294,15 +294,19 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	checkCIEvidence := fs.Bool("check-ci-evidence", false, "verify signed evidence chain and P6 security-audit PASS verdict for server-side CI gate (H2)")
 	repairConfig := fs.Bool("repair-config", false, "human-only: show the diff, re-sign .sen/config.json with safe values (autonomy off) and archive the tamper log")
 	acceptHooks := fs.Bool("accept-hooks", false, "human-only: list non-Sen PreToolUse/PermissionRequest hooks with full command and target files, then sign them after a typed confirmation code")
+	keepCurrent := fs.Bool("keep-current", false, "with --repair-config: keep the current validly signed .sen/config.json (e.g. written by an older Sen) as the repair base")
 	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"autonomy": true, "decide": true, "set-timeout": true})); err != nil {
 		return err
 	}
 	if *repairConfig && *acceptHooks {
 		return fmt.Errorf("run `sen status --repair-config` and `sen status --accept-hooks` separately (each asks for its own confirmation)")
 	}
+	if *keepCurrent && !*repairConfig {
+		return fmt.Errorf("--keep-current is only valid together with --repair-config")
+	}
 	// Lối phục hồi cấu hình hỏng/bị xóa chạy trước mọi bước nạp cấu hình khác (các bước đó sẽ thất bại khi chữ ký hỏng).
 	if *repairConfig {
-		return runRepairConfig(root, st, stdout)
+		return runRepairConfig(root, st, stdout, *keepCurrent)
 	}
 	// Ký nhận hook lạ: chỉ người dùng ở terminal, sau khi đã xem danh sách đầy đủ (review delta, D1).
 	if *acceptHooks {

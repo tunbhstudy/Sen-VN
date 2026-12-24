@@ -34,7 +34,7 @@ func newAutonomyNonce() (string, error) {
 }
 
 // runRepairConfig chọn bản cấu hình gốc tốt nhất, ép giá trị an toàn, in khác biệt, xác nhận người dùng rồi ký lại.
-func runRepairConfig(root string, st *storage.Store, stdout io.Writer) error {
+func runRepairConfig(root string, st *storage.Store, stdout io.Writer, keepCurrent bool) error {
 	// Bước 1: Phòng thủ chiều sâu ngoài cổng enforceHumanGate: không TTY hoặc trong mission thì từ chối.
 	if !stdinIsTerminal() || insideMission() {
 		return fmt.Errorf("refused: `sen status --repair-config` must be typed by the human in an interactive terminal (not by an AI agent, script, or mission)")
@@ -46,10 +46,18 @@ func runRepairConfig(root string, st *storage.Store, stdout io.Writer) error {
 	// Bước 2: Chọn nền theo thứ tự tin cậy: config đang hợp lệ > bản sao đã ký ngoài workspace > giá trị mặc định an toàn.
 	// Không bao giờ lấy nội dung trên đĩa chưa kiểm làm nền (review lần 2, L4): khi mất/thay khóa, mọi giá trị agent đã ghi
 	// vào tệp đó sẽ bị thay bằng mặc định và hiện ra trong diff để người dùng thấy rõ.
+	// `--keep-current` (review lần cuối, R1): người dùng chọn giữ tệp hiện tại có chữ ký HMAC hợp lệ (ví dụ do Sen v1.10.0 ghi,
+	// không có số thế hệ) thay vì bản sao; vẫn hiện khác biệt và hỏi mã như thường.
+	hmacValid, hvErr := workspace.ReadHMACValidConfig(root)
 	var base Config
 	source := ""
 	untrusted := false
 	switch {
+	case keepCurrent:
+		if hvErr != nil {
+			return fmt.Errorf("refused: --keep-current needs a .sen/config.json with a valid signature: %v", hvErr)
+		}
+		base, source = *hmacValid, "current .sen/config.json kept by you (signature valid, generation/backup check overridden)"
 	case verifyErr == nil && exists && verified != nil:
 		base, source = *verified, "current .sen/config.json (signature valid)"
 	default:
@@ -80,6 +88,10 @@ func runRepairConfig(root string, st *storage.Store, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "WARNING: there is no trusted signed copy of this project's config (the project key or its backup is missing or replaced).")
 		fmt.Fprintln(stdout, "  The on-disk values below are NOT trusted and will be replaced by the safe defaults shown on the right;")
 		fmt.Fprintln(stdout, "  re-apply any setting you really want afterwards with the normal `sen` commands.")
+	}
+	if !keepCurrent && verifyErr != nil && hvErr == nil {
+		fmt.Fprintln(stdout, "The current .sen/config.json has a valid signature but did not pass the generation/backup check. If you wrote it yourself")
+		fmt.Fprintln(stdout, "  (for example with an older Sen), abort here and run `sen status --repair-config --keep-current` to keep it instead.")
 	}
 	fmt.Fprintln(stdout, "Changes (on-disk .sen/config.json -> config to be signed):")
 	diff := configFieldDiff(onDiskRaw, repaired)

@@ -89,7 +89,7 @@ func newProject(t *testing.T) string {
 
 // TestV1101R_H1_ReplayScenarios kiểm tra 3 kịch bản phát lại của review sau khi người dùng đã tắt tự hành.
 func TestV1101R_H1_ReplayScenarios(t *testing.T) {
-	var oldBackup []byte
+	var oldBackup, oldMarker []byte
 	setup := func(t *testing.T) (string, configTrio, []byte) {
 		root := newProject(t)
 		setAutonomyLikeHuman(t, root, true, workspace.RuntimeConfig{})
@@ -103,6 +103,10 @@ func TestV1101R_H1_ReplayScenarios(t *testing.T) {
 		}
 		bakPath, _ := workspace.ConfigBackupPath(root)
 		if oldBackup, err = os.ReadFile(bakPath); err != nil {
+			t.Fatal(err)
+		}
+		markPath, _ := workspace.ConfigGenerationMarkerPath(root)
+		if oldMarker, err = os.ReadFile(markPath); err != nil {
 			t.Fatal(err)
 		}
 		setAutonomyLikeHuman(t, root, false, workspace.RuntimeConfig{})
@@ -160,9 +164,9 @@ func TestV1101R_H1_ReplayScenarios(t *testing.T) {
 		}
 	})
 
-	// R1 (phát lại ĐỒNG THỜI config cũ, mirror cũ VÀ bản sao config cũ trong thư mục khóa) là giới hạn đã biết khi agent chạy
-	// cùng tài khoản OS. Chỉ phát lại config + mirror (không chạm bản sao) thì đã bị bắt (L3). Test ghi lại đúng hành vi để thay
-	// đổi sau này phải cập nhật tài liệu.
+	// R1 (phát lại ĐỒNG THỜI config cũ, mirror cũ, bản sao config cũ VÀ dấu thế hệ cũ trong thư mục khóa) là giới hạn đã biết
+	// khi agent chạy cùng tài khoản OS. Phát lại config + mirror (L3), hay thêm cả bản sao cũ (dấu thế hệ còn mới hơn, review
+	// lần cuối), đều bị bắt. Test ghi lại đúng hành vi để thay đổi sau này phải cập nhật tài liệu.
 	t.Run("R1_full_pair_replay_is_documented_same_uid_limit", func(t *testing.T) {
 		root, oldCfg, oldMirror := setup(t)
 		restoreConfig(t, root, oldCfg)
@@ -172,6 +176,14 @@ func TestV1101R_H1_ReplayScenarios(t *testing.T) {
 		}
 		bakPath, _ := workspace.ConfigBackupPath(root)
 		_ = os.WriteFile(bakPath, oldBackup, 0o600)
+		if AutonomyEnabled(root) {
+			t.Fatal("config + mirror + old backup replay must be detected by the newer generation marker")
+		}
+		if _, _, err := workspace.VerifySignedConfig(root); !errors.Is(err, workspace.ErrConfigReplayed) {
+			t.Fatalf("old backup restored under a newer generation marker must be a replay, got %v", err)
+		}
+		markPath, _ := workspace.ConfigGenerationMarkerPath(root)
+		_ = os.WriteFile(markPath, oldMarker, 0o600)
 		if !AutonomyEnabled(root) {
 			t.Fatal("R1 behaviour changed: update docs/releases/v1.10.1.md (known limitation section) and this test")
 		}
@@ -589,6 +601,12 @@ func writeConfigLikeV1100(t *testing.T, root string, mutate func(*workspace.Runt
 		t.Fatal(err)
 	}
 	mutate(cfg)
+	writeV1100Trio(t, root, *cfg)
+}
+
+// writeV1100Trio ghi bộ J/S/H hợp lệ không có số thế hệ, đúng như v1.10.0 ghi (không chạm bản sao hay dấu thế hệ).
+func writeV1100Trio(t *testing.T, root string, cfg workspace.RuntimeConfig) {
+	t.Helper()
 	cfg.ConfigGeneration = 0
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -605,56 +623,167 @@ func writeConfigLikeV1100(t *testing.T, root string, mutate func(*workspace.Runt
 	restoreConfig(t, root, configTrio{raw, []byte(sha256Hex(raw) + "\n"), []byte(workspace.ComputeHMAC(raw, key) + "\n")})
 }
 
-// TestOlderBinaryWriteIsNotReportedAsReplay (review delta, test 4 / D2): v1.10.1 lưu config (có bản sao ký), rồi binary v1.10.0
-// (hook cũ còn trên PATH) ghi config hợp lệ mới hơn mà không cập nhật bản sao -> phải được chấp nhận như lần nâng cấp đầu, không
-// báo replayed/OLDER, không ghi tamper; lần lưu kế tiếp của v1.10.1 nối tiếp thế hệ; phát lại bộ config cũ của v1.10.1 vẫn bị bắt.
-func TestOlderBinaryWriteIsNotReportedAsReplay(t *testing.T) {
-	root := newProject(t)
-	setAutonomyLikeHuman(t, root, false, workspace.RuntimeConfig{GovernanceMode: "personal", TimeoutSeconds: 120})
-	bak, _, err := workspace.ReadSignedConfigBackup(root)
-	if err != nil || bak.ConfigGeneration < 1 {
-		t.Fatalf("a v1.10.1 save must write a signed backup with a generation, got %+v %v", bak, err)
+// assertConfigFailClosed khẳng định config bị từ chối với lỗi mong đợi: cổng quản trị fail-closed, tamper được ghi, hook không
+// ký lại, doctor FAIL.
+func assertConfigFailClosed(t *testing.T, root string, want error) {
+	t.Helper()
+	_, _, err := workspace.VerifySignedConfig(root)
+	if !errors.Is(err, want) {
+		t.Fatalf("expected %v, got %v", want, err)
 	}
+	_ = AutonomyEnabled(root)
+	if HarnessTamperEvents(root) == 0 {
+		t.Fatal("the rejected config must be recorded as tamper")
+	}
+	if !AutonomyStateUnverifiable(root) {
+		t.Fatal("the governance gate must stay fail-closed")
+	}
+	if err := WriteSignedRuntimeConfig(root, true, ""); err == nil {
+		t.Fatal("the hook must refuse to re-sign the rejected config")
+	}
+	failed := false
+	for _, c := range RunDoctor(root).Checks {
+		if c.Name == "Signed Config" && c.Status == "FAIL" {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Fatal("doctor must FAIL the signed config")
+	}
+}
 
-	writeConfigLikeV1100(t, root, func(c *workspace.RuntimeConfig) { c.GovernanceMode = "enterprise" })
-	cfg, _, err := workspace.VerifySignedConfig(root)
-	if err != nil {
-		t.Fatalf("a config written by v1.10.0 must be accepted as the first upgrade, got %v", err)
-	}
-	if cfg.GovernanceMode != "enterprise" {
-		t.Fatalf("the newer v1.10.0 value must be used, got %q", cfg.GovernanceMode)
+// TestFirstUpgradeFromV1100IsAccepted (review lần cuối, R1 – trường hợp 1): dự án v1.10.0 thật (chưa có bản sao, dấu thế hệ hay
+// mirror v2 ở đâu) có config hợp lệ không thế hệ -> chấp nhận im lặng; lần lưu đầu của v1.10.1 đặt thế hệ 1 và ghi cả hai dấu vết.
+func TestFirstUpgradeFromV1100IsAccepted(t *testing.T) {
+	root := newProject(t)
+	writeV1100Trio(t, root, workspace.RuntimeConfig{Version: "1.4", GovernanceMode: "enterprise", TimeoutSeconds: 120})
+	cfg, exists, err := workspace.VerifySignedConfig(root)
+	if err != nil || !exists || cfg.GovernanceMode != "enterprise" {
+		t.Fatalf("a v1.10.0 config must be accepted on the first upgrade, got %+v %v", cfg, err)
 	}
 	_ = AutonomyEnabled(root)
 	if HarnessTamperEvents(root) != 0 || AutonomyStateUnverifiable(root) {
-		t.Fatal("a v1.10.0 write must not be recorded as tamper or make the autonomy state unverifiable")
+		t.Fatal("the first upgrade must not be tamper or fail-closed")
 	}
 	for _, c := range RunDoctor(root).Checks {
 		if c.Name == "Signed Config" && c.Status == "FAIL" {
-			t.Fatalf("doctor must not FAIL the signed config after a v1.10.0 write: %s", c.Detail)
+			t.Fatalf("doctor must not FAIL on the first upgrade: %s", c.Detail)
 		}
 	}
-
-	// v1.10.1 lưu tiếp: thế hệ lớn hơn bản sao cũ, bản sao được cập nhật.
 	cfg.TimeoutSeconds = 300
 	if err := workspace.SaveSignedConfig(root, *cfg); err != nil {
 		t.Fatal(err)
 	}
-	newBak, _, err := workspace.ReadSignedConfigBackup(root)
-	if err != nil || newBak.ConfigGeneration <= bak.ConfigGeneration || newBak.GovernanceMode != "enterprise" {
-		t.Fatalf("the next v1.10.1 save must continue the generation and keep the upgrade value, got %+v %v", newBak, err)
+	bak, _, err := workspace.ReadSignedConfigBackup(root)
+	if err != nil || bak.ConfigGeneration != 1 || !workspace.ConfigGenerationMarkerExists(root) {
+		t.Fatalf("the first v1.10.1 save must write generation 1, the backup and the marker, got %+v %v", bak, err)
 	}
+	if _, _, err := workspace.VerifySignedConfig(root); err != nil {
+		t.Fatalf("the upgraded config must verify, got %v", err)
+	}
+}
 
-	// Phát lại một bộ config do v1.10.1 ký trước đó vẫn là phát lại.
+// TestReplayOfGenerationlessConfigAfterV1101SaveIsNotSilent (review lần cuối, R1 – trường hợp 2, test đề nghị của reviewer):
+// bộ config v1.10.0 (personal) được chép lại sau khi v1.10.1 đã lưu enterprise với thế hệ ≥1 -> fail-closed với thông báo trung
+// tính (không gọi là OLDER/replayed); hook v1.10.0 ghi config mới sau khi nâng cấp (D2) cũng vậy, và người dùng giữ được tệp đó
+// qua `--repair-config --keep-current` (test ở cmd/sen).
+func TestReplayOfGenerationlessConfigAfterV1101SaveIsNotSilent(t *testing.T) {
+	root := newProject(t)
+	writeV1100Trio(t, root, workspace.RuntimeConfig{Version: "1.4", GovernanceMode: "personal", TimeoutSeconds: 120})
 	old := snapshotConfig(t, root)
-	cfg2, _, _ := workspace.VerifySignedConfig(root)
-	cfg2.GovernanceMode = "personal"
-	if err := workspace.SaveSignedConfig(root, *cfg2); err != nil {
+	cfg, _, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GovernanceMode = "enterprise"
+	if err := workspace.SaveSignedConfig(root, *cfg); err != nil {
 		t.Fatal(err)
 	}
 	restoreConfig(t, root, old)
-	if _, _, err := workspace.VerifySignedConfig(root); !errors.Is(err, workspace.ErrConfigReplayed) {
-		t.Fatalf("replaying an older v1.10.1 config must still be detected, got %v", err)
+	assertConfigFailClosed(t, root, workspace.ErrConfigGenerationMissing)
+	_, _, err = workspace.VerifySignedConfig(root)
+	if msg := err.Error(); strings.Contains(msg, "OLDER") || strings.Contains(msg, "replayed") || !strings.Contains(msg, "--repair-config") {
+		t.Fatalf("the message must be neutral and point to --repair-config, got %q", msg)
 	}
+
+	// D2: hook v1.10.0 ghi config SAU khi đã có thế hệ -> cũng fail-closed (không còn chấp nhận im lặng).
+	root2 := newProject(t)
+	setAutonomyLikeHuman(t, root2, false, workspace.RuntimeConfig{GovernanceMode: "enterprise", TimeoutSeconds: 120})
+	writeConfigLikeV1100(t, root2, func(c *workspace.RuntimeConfig) { c.TimeoutSeconds = 600 })
+	assertConfigFailClosed(t, root2, workspace.ErrConfigGenerationMissing)
+}
+
+// TestDeletedBackupThenReplayIsDetected (review lần cuối, R1 – trường hợp 3): agent xóa bản sao config ngoài workspace rồi phát
+// lại config không thế hệ -> dấu thế hệ đã ký còn đó -> ErrConfigTrailMissing, fail-closed; xóa dấu thế hệ (còn bản sao) cũng
+// vậy; xóa cả hai mà còn mirror tự hành v2 vẫn fail-closed; phát lại config CÓ thế hệ sau khi xóa cả hai cũng bị bắt.
+func TestDeletedBackupThenReplayIsDetected(t *testing.T) {
+	setup := func(t *testing.T) (string, configTrio, string, string) {
+		root := newProject(t)
+		writeV1100Trio(t, root, workspace.RuntimeConfig{Version: "1.4", GovernanceMode: "personal", TimeoutSeconds: 120})
+		old := snapshotConfig(t, root)
+		cfg, _, err := workspace.VerifySignedConfig(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.GovernanceMode = "enterprise"
+		if err := workspace.SaveSignedConfig(root, *cfg); err != nil {
+			t.Fatal(err)
+		}
+		bak, _ := workspace.ConfigBackupPath(root)
+		mark, _ := workspace.ConfigGenerationMarkerPath(root)
+		return root, old, bak, mark
+	}
+
+	t.Run("delete_backup_then_replay", func(t *testing.T) {
+		root, old, bak, _ := setup(t)
+		_ = os.Remove(bak)
+		restoreConfig(t, root, old)
+		assertConfigFailClosed(t, root, workspace.ErrConfigTrailMissing)
+	})
+	t.Run("delete_marker_then_replay", func(t *testing.T) {
+		root, old, _, mark := setup(t)
+		_ = os.Remove(mark)
+		restoreConfig(t, root, old)
+		assertConfigFailClosed(t, root, workspace.ErrConfigTrailMissing)
+	})
+	t.Run("delete_marker_keep_current_config", func(t *testing.T) {
+		root, _, _, mark := setup(t)
+		_ = os.Remove(mark)
+		assertConfigFailClosed(t, root, workspace.ErrConfigTrailMissing)
+	})
+	t.Run("delete_both_then_replay_generation_config", func(t *testing.T) {
+		root, _, bak, mark := setup(t)
+		newer := snapshotConfig(t, root)
+		cfg, _, _ := workspace.VerifySignedConfig(root)
+		cfg.TimeoutSeconds = 900
+		if err := workspace.SaveSignedConfig(root, *cfg); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(bak)
+		_ = os.Remove(mark)
+		restoreConfig(t, root, newer)
+		assertConfigFailClosed(t, root, workspace.ErrConfigTrailMissing)
+	})
+	t.Run("delete_both_with_v2_autonomy_mirror_then_replay", func(t *testing.T) {
+		root, old, bak, mark := setup(t)
+		keyPath, _ := workspace.ProjectHMACKeyPath(root)
+		mirror := strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + ".autonomy"
+		_ = os.WriteFile(mirror, []byte("v2:off:n:sig\n"), 0o600)
+		t.Cleanup(func() { _ = os.Remove(mirror) })
+		_ = os.Remove(bak)
+		_ = os.Remove(mark)
+		restoreConfig(t, root, old)
+		if _, _, err := workspace.VerifySignedConfig(root); !errors.Is(err, workspace.ErrConfigTrailMissing) {
+			t.Fatalf("a v2 autonomy mirror is a v1.10.1 trace: expected ErrConfigTrailMissing, got %v", err)
+		}
+	})
+	t.Run("corrupt_marker_is_tamper", func(t *testing.T) {
+		root, _, _, mark := setup(t)
+		_ = os.WriteFile(mark, []byte("v1:99:deadbeef\n"), 0o600)
+		if _, _, err := workspace.VerifySignedConfig(root); err == nil || !strings.Contains(err.Error(), "generation marker") {
+			t.Fatalf("a forged generation marker must be tamper, got %v", err)
+		}
+	})
 }
 
 // TestV1101R_L5_AcknowledgedForeignHooksAreNotTamper (review lần 2, L5): hook không phải của Sen do người dùng tự cài (vd.
