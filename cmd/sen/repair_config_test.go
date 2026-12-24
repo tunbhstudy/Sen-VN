@@ -292,6 +292,92 @@ func TestRepairConfigKeepsConfigWrittenByOlderSen(t *testing.T) {
 	}
 }
 
+// writeValidGenerationlessConfig ghi config hợp lệ chữ ký nhưng không có số thế hệ (như Sen v1.10.0 ghi) sau khi sửa bởi mutate.
+func writeValidGenerationlessConfig(t *testing.T, dir string, mutate func(*Config)) {
+	t.Helper()
+	cfg, _, err := workspace.VerifySignedConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(cfg)
+	cfg.ConfigGeneration = 0
+	raw, _ := json.MarshalIndent(cfg, "", "  ")
+	raw = append(raw, '\n')
+	key, err := workspace.EnsureProjectHMACKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.json"), raw, 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.sha256"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.hmac"), []byte(workspace.ComputeHMAC(raw, key)+"\n"), 0o600)
+}
+
+// TestKeepCurrentShowsLooseningAgainstSignedBackup (Kiểm R1, P2): với --keep-current, lệnh so tệp sẽ giữ với bản sao đã ký gần
+// nhất (trạng thái tin cậy cuối), không chỉ với tệp hiện tại, và đánh dấu LOOSENED từng trường bị nới lỏng TRƯỚC khi hỏi mã.
+func TestKeepCurrentShowsLooseningAgainstSignedBackup(t *testing.T) {
+	dir := signedProject(t)
+	stubHuman(t, true, nil)
+	writeValidGenerationlessConfig(t, dir, func(c *Config) {
+		c.GovernanceMode = "personal"
+		c.SEOStandard = "off"
+		c.ExpressMode = true
+	})
+	before, _ := os.ReadFile(filepath.Join(dir, ".sen", "config.json"))
+	var out, errBuf bytes.Buffer
+	shownBeforeCode := ""
+	confirmHuman = func(string) error { shownBeforeCode = out.String(); return errors.New("refused: aborted") }
+	if code := RunInDir(dir, []string{"status", "--repair-config", "--keep-current"}, nil, &out, &errBuf); code == 0 {
+		t.Fatalf("an aborted challenge must fail, out=%s", out.String())
+	}
+	for _, want := range []string{
+		"last signed backup -> config to be signed",
+		`~ governance_mode: "enterprise" -> "personal"`,
+		`LOOSENED governance_mode: "enterprise" -> "personal"`,
+		`LOOSENED seo_standard:`,
+		"without --keep-current",
+	} {
+		if !strings.Contains(shownBeforeCode, want) {
+			t.Fatalf("expected %q to be shown before the code is asked, got:\n%s", want, shownBeforeCode)
+		}
+	}
+	// Express bị ép tắt khi sửa nên không bị coi là nới lỏng; autonomy cũng vậy.
+	if strings.Contains(shownBeforeCode, "LOOSENED express_mode") || strings.Contains(shownBeforeCode, "LOOSENED autonomy") {
+		t.Fatalf("forced safe values must not be reported as loosened, got:\n%s", shownBeforeCode)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, ".sen", "config.json")); string(after) != string(before) {
+		t.Fatal("an aborted repair must not change the config")
+	}
+	// Repair thường (không --keep-current) lấy bản sao làm nền nên không có mục so với bản sao.
+	out.Reset()
+	if code := RunInDir(dir, []string{"status", "--repair-config"}, nil, &out, &errBuf); code == 0 || strings.Contains(out.String(), "LOOSENED") {
+		t.Fatalf("plain repair restores the backup and has nothing loosened to mark, code=%d out=%s", code, out.String())
+	}
+}
+
+// TestKeepCurrentWithoutLooseningOrBackup (Kiểm R1, P2): thay đổi không nới lỏng thì nói rõ không có trường nào lỏng hơn; mất
+// bản sao thì nói rõ không so được với trạng thái tin cậy.
+func TestKeepCurrentWithoutLooseningOrBackup(t *testing.T) {
+	dir := signedProject(t)
+	writeValidGenerationlessConfig(t, dir, func(c *Config) { c.ResponseLanguage = "en" })
+	stubHuman(t, true, errors.New("refused: aborted"))
+	code, out := runSenCmd(dir, "status", "--repair-config", "--keep-current")
+	if code == 0 || !strings.Contains(out, "No setting is looser than in the last signed backup") || strings.Contains(out, "LOOSENED") {
+		t.Fatalf("a non-loosening change must be reported as such, code=%d out=%s", code, out)
+	}
+	bakPath, err := workspace.ConfigBackupPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(bakPath); err != nil {
+		t.Fatal(err)
+	}
+	code, out = runSenCmd(dir, "status", "--repair-config", "--keep-current")
+	if code == 0 || !strings.Contains(out, "No verifiable signed backup exists") {
+		t.Fatalf("a missing backup must be stated, code=%d out=%s", code, out)
+	}
+}
+
 // foreignHookProject tạo dự án đã nối hook và thêm một hook PermissionRequest lạ (lệnh dài, gọi script trong dự án).
 func foreignHookProject(t *testing.T) (string, string) {
 	t.Helper()

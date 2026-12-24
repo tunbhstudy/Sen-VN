@@ -101,6 +101,11 @@ func runRepairConfig(root string, st *storage.Store, stdout io.Writer, keepCurre
 	for _, line := range diff {
 		fmt.Fprintln(stdout, "  "+line)
 	}
+	// `--keep-current` (Kiểm R1, P2): diff trên gần như rỗng vì nền chính là tệp trên đĩa; người dùng cần thấy cái giá so với
+	// trạng thái tin cậy cuối (bản sao đã ký ngoài workspace), kèm đánh dấu rõ trường bị nới lỏng, TRƯỚC khi hỏi mã.
+	if keepCurrent {
+		printKeepCurrentTrustDiff(root, repaired, stdout)
+	}
 
 	// Bước 4: Xác nhận bằng mã ngẫu nhiên trên console điều khiển SAU khi người dùng đã thấy khác biệt.
 	if err := confirmHuman(repairConfigReason); err != nil {
@@ -121,6 +126,35 @@ func runRepairConfig(root string, st *storage.Store, stdout io.Writer, keepCurre
 	}
 	fmt.Fprintln(stdout, "Run `sen doctor` and `sen verify` to confirm hooks and config are clean; turn autonomy back on only with `sen status --autonomy on`.")
 	return nil
+}
+
+// printKeepCurrentTrustDiff in khác biệt "bản sao đã ký gần nhất -> config sẽ ký" và liệt kê từng trường bị nới lỏng với nhãn
+// LOOSENED; không có bản sao xác minh được thì nói rõ là không so được với trạng thái tin cậy.
+func printKeepCurrentTrustDiff(root string, repaired Config, stdout io.Writer) {
+	bak, _, bErr := workspace.ReadSignedConfigBackup(root)
+	if bErr != nil || bak == nil {
+		fmt.Fprintln(stdout, "No verifiable signed backup exists, so the file you keep cannot be compared with the last trusted state.")
+		return
+	}
+	bakRaw, _ := json.Marshal(bak)
+	fmt.Fprintln(stdout, "Changes against the last trusted state (last signed backup -> config to be signed):")
+	trustDiff := configFieldDiff(bakRaw, repaired)
+	if len(trustDiff) == 0 {
+		fmt.Fprintln(stdout, "  (no field changes)")
+	}
+	for _, line := range trustDiff {
+		fmt.Fprintln(stdout, "  "+line)
+	}
+	loosened := loosenedConfigFields(*bak, repaired)
+	if len(loosened) == 0 {
+		fmt.Fprintln(stdout, "No setting is looser than in the last signed backup.")
+		return
+	}
+	fmt.Fprintf(stdout, "WARNING: keeping the current file LOOSENS %d setting(s) compared with the last signed backup:\n", len(loosened))
+	for _, l := range loosened {
+		fmt.Fprintln(stdout, "  LOOSENED "+l)
+	}
+	fmt.Fprintln(stdout, "  If you did not make these changes yourself, abort and run `sen status --repair-config` without --keep-current.")
 }
 
 // acceptHooksReason là lý do hiển thị trong thử thách xác nhận của `--accept-hooks`.
