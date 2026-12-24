@@ -67,6 +67,7 @@ func commandTouchesSenKeyDir(cmdLine string) bool {
 	}
 	unescaped := shellEscapeStripper.Replace(trimmed)
 	joined := reStringConcat.ReplaceAllString(unescaped, "")
+	// Xét cả ba dạng (gốc, bỏ ký tự escape, nối chuỗi) theo thứ tự luật: tên thư mục khóa, gốc home rộng, duyệt cây, wildcard, từng chặng.
 	for _, raw := range []string{trimmed, unescaped, joined} {
 		s := reURLToken.ReplaceAllString(raw, " ")
 		if reSenKeyDir.MatchString(s) || reSenHexMirrorFile.MatchString(s) || reSenWildcardMirrorFile.MatchString(s) {
@@ -102,6 +103,7 @@ func homeRootAnalysis(s string) (broad, deepWild, keysAfterWild bool) {
 		if start > loc[0] && (s[start-1] == '\\' || s[start-1] == '/') {
 			start--
 		}
+		// Gốc AppData chỉ cần 3 chặng tới tệp khóa, gốc home cần 5 chặng; gộp kết quả của mọi gốc tìm thấy.
 		b, w, k, depth := homeRootTail(s[start:])
 		if k {
 			keysAfterWild = true
@@ -201,6 +203,7 @@ func treeWalkNarrowed(s string) bool {
 		if len(words) == 0 {
 			return false
 		}
+		// Lệnh con chỉ được bỏ qua khi là lệnh liệt kê có lọc an toàn, hoặc lệnh khác chỉ nhận đường dẫn tương đối cụ thể.
 		cmd := strings.ToLower(words[0])
 		if listingCommands[cmd] && !reFindOrNot.MatchString(seg) {
 			if reDirsOnlyFlag.MatchString(seg) && !reFilesFlag.MatchString(seg) {
@@ -225,6 +228,7 @@ func nameFiltersSafe(seg string) bool {
 	if len(matches) == 0 {
 		return false
 	}
+	// Mỗi giá trị lọc có thể chứa nhiều mẫu cách nhau bằng dấu phẩy; chỉ một mẫu khớp tên tệp khóa là đủ để từ chối.
 	for _, m := range matches {
 		val := strings.Trim(m[1], `"'`)
 		if val == "" || strings.HasPrefix(val, "-") {
@@ -249,6 +253,7 @@ func nameFiltersSafe(seg string) bool {
 // không ".", không "..", không tuyệt đối và chặng đầu không phải AppData/Roaming/Local/.config.
 func specificRelativeArgs(args []string) bool {
 	n := 0
+	// Bỏ qua cờ ngắn kiểu -x hoặc /x; mọi đối số còn lại phải là đường dẫn tương đối cụ thể, không leo lên thư mục cha.
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") || (strings.HasPrefix(a, "/") && len(a) <= 4) {
 			continue
@@ -288,6 +293,7 @@ func hasKeyishWildcard(s string) bool {
 		if !strings.ContainsAny(tok, "*?") {
 			continue
 		}
+		// Biến trong mẫu được coi như *, và chỉ so phần tên tệp cuối cùng với các tên mẫu trong thư mục khóa.
 		tok = strings.ToLower(reVarRef.ReplaceAllString(tok, "*"))
 		if i := strings.LastIndexAny(tok, `\/`); i >= 0 {
 			tok = tok[i+1:]
@@ -314,6 +320,7 @@ func senKeyDirSegmentHit(s string, broad bool) bool {
 			if !globMatchesName(seg, "sen-vn", 's') {
 				continue
 			}
+			// Chặng sen-vn bị tính khi nằm ngay sau thư mục cấu hình OS, đứng trước "keys", hoặc là wildcard/đứng riêng dưới gốc rộng.
 			wildcard := strings.ContainsAny(seg, "*?[")
 			standalone := len(segs) == 1
 			afterConfigDir := i > 0 && isConfigDirSegment(segs[i-1])
@@ -382,6 +389,7 @@ func commandWritesShadowSen(cmdLine string) string {
 // Hook dạng `sen` trần do bản cũ ghi vẫn hợp lệ (tương thích ngược); `sen doctor` báo FAIL riêng cho trường hợp đó trên Windows.
 func shadowingSenProblems(root string) []string {
 	var out []string
+	// Chỉ báo tệp thật (không phải thư mục) và không phải chính binary sen đang chạy, ở gốc dự án và trong thư mục hook Antigravity.
 	for _, dir := range []string{"", ".agents"} {
 		for _, name := range shadowingSenNames() {
 			p := filepath.Join(root, dir, name)
@@ -407,6 +415,7 @@ func agyHooksUseBareSen(root string) bool {
 	if json.Unmarshal(raw, &doc) != nil {
 		return false
 	}
+	// Duyệt đệ quy khối hook của Sen; bất kỳ trường "command" nào bắt đầu bằng `sen` trần đều đánh dấu cấu hình cũ.
 	block, _ := doc["sen-vn"].(map[string]any)
 	bare := false
 	var walk func(v any)

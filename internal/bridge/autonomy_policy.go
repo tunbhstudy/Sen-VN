@@ -131,6 +131,7 @@ func readAutonomyMirrorState(dir string) (autonomyMirrorState, string) {
 	if err != nil {
 		return mirrorInvalid, ""
 	}
+	// Phân loại theo định dạng: bản cũ (on trần, v1) không bao giờ bật tự hành; chỉ v2 có HMAC hợp lệ mới trả về nonce.
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "on" || strings.HasPrefix(trimmed, "v1:on:") {
 		return mirrorLegacyOn, ""
@@ -234,6 +235,7 @@ func RecordAutonomyMirror(root string, on bool) error {
 	if on {
 		val = "on"
 	}
+	// Bản sao chỉ được ký theo cấu hình đã xác minh: trạng thái phải khớp cấu hình và nonce lấy đúng từ cấu hình đó.
 	cfg, exists, err := workspace.VerifySignedConfig(root)
 	if err != nil {
 		return fmt.Errorf("refusing to sign the autonomy mirror against an unverifiable config: %w", err)

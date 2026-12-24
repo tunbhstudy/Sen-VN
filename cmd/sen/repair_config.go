@@ -231,6 +231,7 @@ func safeRepairedConfig(root string, st *storage.Store, base Config) (Config, er
 	cfg.AutonomyNonce = nonce
 	cfg.ExpressMode = false
 	cfg.Version = "1.4"
+	// Điền bù các trường trống bằng giá trị mặc định chặt nhất; mã dự án và phiên bản SSDS lấy lại từ sổ cái nếu có.
 	if len(cfg.AllowedBinaries) == 0 {
 		cfg.AllowedBinaries = verify.DefaultAllowedBinaries()
 	}
@@ -277,6 +278,7 @@ func configFieldDiff(onDiskRaw []byte, next Config) []string {
 	if raw, err := json.Marshal(next); err == nil {
 		_ = json.Unmarshal(raw, &after)
 	}
+	// Hợp hai tập khóa rồi sắp xếp để danh sách khác biệt hiện ra ổn định: "-" bị bỏ, "+" thêm mới, "~" đổi giá trị.
 	keys := map[string]bool{}
 	for k := range before {
 		keys[k] = true

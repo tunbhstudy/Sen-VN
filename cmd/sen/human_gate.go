@@ -167,6 +167,7 @@ func loosenedConfigFields(oldCfg, newCfg Config) []string {
 	add := func(field string, a, b any) {
 		out = append(out, fmt.Sprintf("%s: %q -> %q", field, fmt.Sprint(a), fmt.Sprint(b)))
 	}
+	// Nhóm cổng kiểm: hạ mức quản trị, tắt chuẩn SEO/comment/web guard, bật express hay tự hành, đổi chuyên ngành hoặc suite verify.
 	if governanceModeRank(newCfg.GovernanceMode) < governanceModeRank(oldCfg.GovernanceMode) {
 		add("governance_mode", oldCfg.GovernanceMode, newCfg.GovernanceMode)
 	}
@@ -194,6 +195,7 @@ func loosenedConfigFields(oldCfg, newCfg Config) []string {
 	if strings.Join(newCfg.ProjectVerifyCmd, "\x00") != strings.Join(oldCfg.ProjectVerifyCmd, "\x00") {
 		add("project_verify_cmd", strings.Join(oldCfg.ProjectVerifyCmd, " "), strings.Join(newCfg.ProjectVerifyCmd, " "))
 	}
+	// Nhóm thực thi và đẩy mã: thêm binary được chạy, bật auto-push (kể cả lên main), tắt theo dõi CI hoặc nới số vòng sửa CI.
 	for _, b := range newCfg.AllowedBinaries {
 		if !containsFold(oldCfg.AllowedBinaries, b) {
 			add("allowed_binaries", "", "+"+b)
@@ -244,6 +246,7 @@ func workflowTierLoosening(root, cmd string, rest []string) []string {
 	if err := fs.Parse(reorderFlagsFirst(rest[1:], valued)); err != nil {
 		return nil
 	}
+	// So tier đích với tier đang ghi trong sổ cái; không có dự án SSDS hoặc tier lạ thì không coi là nới lỏng.
 	target := strings.ToUpper(strings.TrimSpace(fs.Lookup("workflow").Value.String()))
 	dbPath := filepath.Join(root, ".sen", "state.db")
 	if target == "" || workflowTierRank(target) < 0 || !fileExists(dbPath) {

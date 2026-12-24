@@ -151,6 +151,7 @@ func commandInvokesSenHookDepth(cmdLine string, depth int) string {
 	if depth > 6 {
 		return ""
 	}
+	// Với mỗi lệnh con: đi vào đối số lồng của trình bọc shell (cmd /c, pwsh -c...), ghi vị trí binary sen rồi tìm cờ hook phía sau.
 	for _, seg := range splitShellCommandSegments(shellEscapeStripper.Replace(cmdLine)) {
 		tokens := expandArgumentArrays(tokenizeShellSegment(seg))
 		sawWrapper, senAt := false, -1

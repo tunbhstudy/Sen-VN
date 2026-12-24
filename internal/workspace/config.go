@@ -612,6 +612,7 @@ func configGenerationOf(raw []byte) int64 {
 // Chữ ký không được kiểm ở đây: số thế hệ bị thổi phồng chỉ làm thế hệ kế tiếp lớn hơn, không hạ được kiểm tra phát lại.
 func nextConfigGeneration(root string, callerGen int64) int64 {
 	top := callerGen
+	// Lấy thế hệ cao nhất trong ba nguồn (config hiện tại, bản sao đã ký, dấu thế hệ) để lần lưu mới luôn lớn hơn mọi dấu vết.
 	if raw, err := os.ReadFile(filepath.Join(root, ".sen", "config.json")); err == nil {
 		if g := configGenerationOf(raw); g > top {
 			top = g
@@ -657,6 +658,7 @@ func ReadHMACValidConfig(root string) (*RuntimeConfig, error) {
 	if err != nil || len(raw) == 0 {
 		return nil, fmt.Errorf(".sen/config.json is missing or empty")
 	}
+	// Hai lớp kiểm: tệp băm SHA-256 phải khớp nội dung, rồi chữ ký HMAC phải khớp khóa dự án ngoài workspace.
 	sum, err := os.ReadFile(filepath.Join(root, ".sen", "config.sha256"))
 	if err != nil || strings.TrimSpace(string(sum)) != sha256HexBytes(raw) {
 		return nil, fmt.Errorf(".sen/config.json integrity hash does not match")
@@ -717,6 +719,7 @@ func checkConfigMatchesSignedBackup(root string, raw, key []byte) error {
 	if !VerifyHMAC(configBackupPayload(root, bak), key, sig) {
 		return fmt.Errorf("signed config backup HMAC mismatch (tampering detected)")
 	}
+	// Bản sao hợp lệ: so thế hệ của config với mốc cao nhất (bản sao, dấu thế hệ) để phát hiện mất dấu vết hoặc phát lại.
 	bakGen := configGenerationOf(bak)
 	if !hasMark && bakGen > 0 {
 		return ErrConfigTrailMissing

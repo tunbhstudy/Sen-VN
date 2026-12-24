@@ -618,6 +618,7 @@ func applyRuleIntake(st *storage.Store, deleteID, replaceID int64, ruleText, quo
 			return false, err
 		}
 	}
+	// Đã qua cổng người (nếu cần): giờ mới thực sự xóa, thay hoặc thêm rule trong sổ cái và báo lại mã rule.
 	if deleteID > 0 {
 		if err := st.DeleteRule(deleteID); err != nil {
 			return false, err

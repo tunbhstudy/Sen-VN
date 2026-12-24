@@ -139,6 +139,7 @@ func ConfigAbsenceTamperReason(root string) string {
 			return ""
 		}
 	}
+	// Cả ba tệp cấu hình đều vắng: tìm dấu vết dự án đã từng tồn tại (bản sao ký, khóa HMAC, bản sao tự hành, hồ sơ SSDS).
 	switch {
 	case workspace.ConfigBackupExists(root):
 		return "a signed config backup for this project exists in the Sen key directory"

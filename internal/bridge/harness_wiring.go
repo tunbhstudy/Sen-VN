@@ -182,6 +182,7 @@ func ArchiveHarnessTamper(root string) []string {
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}
+		// Đổi tên thành bản lưu trữ có dấu thời gian, thêm hậu tố -n nếu trùng để không ghi đè nhật ký cũ.
 		base := strings.TrimSuffix(path, ".log")
 		dst := base + "." + stamp + ".archived.log"
 		for n := 1; ; n++ {
@@ -355,6 +356,7 @@ func splitForeignHookWords(s string) []string {
 	var cur strings.Builder
 	quote := rune(0)
 	has := false
+	// Máy trạng thái đơn giản: trong nháy giữ nguyên khoảng trắng, ngoài nháy thì khoảng trắng kết thúc một từ.
 	for _, r := range s {
 		switch {
 		case quote != 0:
@@ -404,6 +406,7 @@ func hashHookTarget(path string) string {
 	if err != nil || !fi.Mode().IsRegular() {
 		return ""
 	}
+	// Tệp quá lớn chỉ ghi kích thước và thời điểm sửa để không đọc cả tệp vào bộ nhớ mỗi lần kiểm hook.
 	if fi.Size() > foreignHookMaxHashBytes {
 		return fmt.Sprintf("size=%d mtime=%d (too large to hash)", fi.Size(), fi.ModTime().UnixNano())
 	}
@@ -420,6 +423,7 @@ func hashHookTarget(path string) string {
 func hookCommandTargets(root string, words []string) []string {
 	seen := map[string]bool{}
 	var out []string
+	// Chọn ứng viên: từ đầu tra theo PATH, các đối số có dấu phân cách hoặc đuôi script tính theo thư mục dự án.
 	for i, w := range words {
 		if i >= 32 {
 			break
@@ -454,6 +458,7 @@ func hookCommandTargets(root string, words []string) []string {
 		default:
 			continue
 		}
+		// Băm nội dung tệp đích để vân tay hook đổi khi script bị sửa; tệp vắng vẫn được liệt kê để người dùng thấy.
 		if abs, err := filepath.Abs(cand); err == nil {
 			cand = abs
 		}
@@ -571,6 +576,7 @@ func currentForeignHooks(root string) []foreignHook {
 		return nil
 	}
 	var out []foreignHook
+	// Gom hook lạ từ mọi tệp settings của Claude Code, rồi từ hooks.json của Codex nếu harness đó đã được nối.
 	for _, path := range claudeSettingsPaths(root, true) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -686,6 +692,7 @@ func AcknowledgeForeignHooks(root string, shown []ForeignHook) ([]ForeignHook, e
 		fps = append(fps, e.fp)
 		signed = append(signed, e.info)
 	}
+	// Ghi tập vân tay đã sắp xếp rồi ký HMAC bằng khóa ghim hook; không còn hook nào để ký thì xóa cả hai tệp.
 	sort.Strings(fps)
 	ackPath, macPath := foreignHookAckPaths(root)
 	if len(fps) == 0 {
