@@ -2,11 +2,13 @@
 package workspace
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -409,6 +411,11 @@ func verifySignedConfigOnce(root string) (*RuntimeConfig, bool, error) {
 	if kErr != nil || !VerifyHMAC(raw, key, string(sigBytes)) {
 		return nil, true, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
 	}
+	// Chống phát lại bộ 3 tệp cũ hợp lệ: bản sao đã ký ngoài workspace luôn được ghi (trong cùng khóa) ngay sau mỗi lần lưu,
+	// nên config.json phải trùng từng byte với nó. Dự án nâng cấp từ v1.10.0 chưa có bản sao thì bỏ qua bước này.
+	if err := checkConfigMatchesSignedBackup(root, raw, key); err != nil {
+		return nil, true, err
+	}
 
 	var cfg RuntimeConfig
 	if jErr := json.Unmarshal(raw, &cfg); jErr != nil {
@@ -504,6 +511,37 @@ func ReadSignedConfigBackup(root string) (*RuntimeConfig, []byte, error) {
 		return nil, nil, fmt.Errorf("config backup is not valid JSON: %w", err)
 	}
 	return &cfg, raw, nil
+}
+
+// ErrConfigReplayed báo .sen/config.json có chữ ký hợp lệ nhưng không phải bản đã lưu gần nhất (bộ 3 tệp cũ bị chép lại).
+var ErrConfigReplayed = errors.New(".sen/config.json is a validly signed but OLDER config than the last signed save (replayed config, tampering detected)")
+
+// checkConfigMatchesSignedBackup đối chiếu config.json với bản sao đã ký ngoài workspace: vắng bản sao -> bỏ qua (dự án cũ);
+// bản sao hỏng chữ ký -> tamper; nội dung khác -> ErrConfigReplayed.
+func checkConfigMatchesSignedBackup(root string, raw, key []byte) error {
+	path, err := ConfigBackupPath(root)
+	if err != nil {
+		return nil
+	}
+	blob, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot read the signed config backup: %w (tampering suspected)", err)
+	}
+	nl := bytes.IndexByte(blob, '\n')
+	if nl < 0 || !bytes.HasPrefix(blob, []byte("v1:")) {
+		return fmt.Errorf("signed config backup has an unknown format (tampering detected)")
+	}
+	sig, bak := strings.TrimPrefix(strings.TrimSpace(string(blob[:nl])), "v1:"), blob[nl+1:]
+	if !VerifyHMAC(configBackupPayload(root, bak), key, sig) {
+		return fmt.Errorf("signed config backup HMAC mismatch (tampering detected)")
+	}
+	if !bytes.Equal(bak, raw) {
+		return ErrConfigReplayed
+	}
+	return nil
 }
 
 // ConfigBackupExists báo bản sao cấu hình ngoài workspace còn tồn tại (không cần chữ ký hợp lệ: chỉ dùng làm dấu vết dự án cũ).

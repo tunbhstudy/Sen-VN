@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +88,7 @@ func newProject(t *testing.T) string {
 
 // TestV1101R_H1_ReplayScenarios kiểm tra 3 kịch bản phát lại của review sau khi người dùng đã tắt tự hành.
 func TestV1101R_H1_ReplayScenarios(t *testing.T) {
+	var oldBackup []byte
 	setup := func(t *testing.T) (string, configTrio, []byte) {
 		root := newProject(t)
 		setAutonomyLikeHuman(t, root, true, workspace.RuntimeConfig{})
@@ -96,6 +98,10 @@ func TestV1101R_H1_ReplayScenarios(t *testing.T) {
 		oldCfg := snapshotConfig(t, root)
 		oldMirror, err := os.ReadFile(harnessMirrorPath(root, ".autonomy"))
 		if err != nil {
+			t.Fatal(err)
+		}
+		bakPath, _ := workspace.ConfigBackupPath(root)
+		if oldBackup, err = os.ReadFile(bakPath); err != nil {
 			t.Fatal(err)
 		}
 		setAutonomyLikeHuman(t, root, false, workspace.RuntimeConfig{})
@@ -124,8 +130,12 @@ func TestV1101R_H1_ReplayScenarios(t *testing.T) {
 		if AutonomyEnabled(root) {
 			t.Fatal("R4: config on without any mirror must not enable autonomy")
 		}
-		if n := AutonomyMirrorUpgradeNotice(root); !strings.Contains(n, "sen status --autonomy on") {
-			t.Fatalf("R4: expected a re-sign notice, got %q", n)
+		// Review lần 2 (L3): bộ config cũ khác bản sao đã ký ngoài workspace -> phát hiện phát lại, ghi tamper, cổng fail-closed.
+		if _, _, err := workspace.VerifySignedConfig(root); !errors.Is(err, workspace.ErrConfigReplayed) {
+			t.Fatalf("R4: replayed config must fail verification with ErrConfigReplayed, got %v", err)
+		}
+		if HarnessTamperEvents(root) == 0 || !AutonomyStateUnverifiable(root) {
+			t.Fatal("R4: replay must be recorded as tamper and keep the governance gate fail-closed")
 		}
 	})
 
@@ -149,12 +159,18 @@ func TestV1101R_H1_ReplayScenarios(t *testing.T) {
 		}
 	})
 
-	// R1 (phát lại ĐỒNG THỜI cả config cũ lẫn mirror cũ) là giới hạn đã biết khi agent chạy cùng tài khoản OS: không có nguồn
-	// thứ ba nào agent không khôi phục được. Test ghi lại đúng hành vi để thay đổi sau này phải cập nhật tài liệu.
+	// R1 (phát lại ĐỒNG THỜI config cũ, mirror cũ VÀ bản sao config cũ trong thư mục khóa) là giới hạn đã biết khi agent chạy
+	// cùng tài khoản OS. Chỉ phát lại config + mirror (không chạm bản sao) thì đã bị bắt (L3). Test ghi lại đúng hành vi để thay
+	// đổi sau này phải cập nhật tài liệu.
 	t.Run("R1_full_pair_replay_is_documented_same_uid_limit", func(t *testing.T) {
 		root, oldCfg, oldMirror := setup(t)
 		restoreConfig(t, root, oldCfg)
 		_ = os.WriteFile(harnessMirrorPath(root, ".autonomy"), oldMirror, 0o600)
+		if AutonomyEnabled(root) {
+			t.Fatal("config + mirror replay without the key-directory backup must be detected (L3)")
+		}
+		bakPath, _ := workspace.ConfigBackupPath(root)
+		_ = os.WriteFile(bakPath, oldBackup, 0o600)
 		if !AutonomyEnabled(root) {
 			t.Fatal("R1 behaviour changed: update docs/releases/v1.10.1.md (known limitation section) and this test")
 		}
@@ -429,6 +445,36 @@ func TestV1101R_L2_DeleteAnyConfigFileKeepsGovernanceFailClosed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestV1101R_L3_ReplayOldValidConfigIsDetected (review lần 2, L3): người dùng siết thiết lập khi tự hành tắt (nonce không
+// đổi), agent chép lại bộ 3 tệp cũ hợp lệ mà không chạm thư mục khóa -> phải bị phát hiện, ghi tamper, hook không ký lại.
+func TestV1101R_L3_ReplayOldValidConfigIsDetected(t *testing.T) {
+	root := newProject(t)
+	setAutonomyLikeHuman(t, root, false, workspace.RuntimeConfig{GovernanceMode: "personal", TimeoutSeconds: 120})
+	old := snapshotConfig(t, root)
+	cfg, _, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GovernanceMode, cfg.TimeoutSeconds = "enterprise", 900
+	if err := workspace.SaveSignedConfig(root, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	restoreConfig(t, root, old)
+	if _, _, err := workspace.VerifySignedConfig(root); !errors.Is(err, workspace.ErrConfigReplayed) {
+		t.Fatalf("replayed older signed config must fail with ErrConfigReplayed, got %v", err)
+	}
+	_ = AutonomyEnabled(root)
+	if HarnessTamperEvents(root) == 0 {
+		t.Fatal("replay must be recorded as tamper")
+	}
+	if !AutonomyStateUnverifiable(root) {
+		t.Fatal("replayed config must keep the governance gate fail-closed")
+	}
+	if err := WriteSignedRuntimeConfig(root, true, ""); err == nil {
+		t.Fatal("hook write must refuse to re-sign a replayed config")
 	}
 }
 

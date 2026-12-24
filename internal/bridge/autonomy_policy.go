@@ -3,6 +3,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -163,6 +164,9 @@ func autonomyEnabledForDir(dir string) bool {
 	cfg, exists, cfgErr := workspace.VerifySignedConfig(dir)
 	// Nhánh 1: cấu hình không xác minh được -> luôn tắt (cổng quản trị đã fail-closed riêng qua AutonomyStateUnverifiable).
 	if cfgErr != nil {
+		if errors.Is(cfgErr, workspace.ErrConfigReplayed) {
+			RecordHarnessTamper(dir, []string{"replayed .sen/config.json: validly signed but older than the signed backup outside the workspace"})
+		}
 		if mState == mirrorInvalid {
 			RecordHarnessTamper(dir, []string{"autonomy mirror HMAC verification failed alongside an unverifiable config"})
 		}
