@@ -90,10 +90,17 @@ func RunInDir(cwd string, args []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 
 	// Bước 3: Cưỡng chế cổng người dùng ngay trong tiến trình (chống agent gọi sen gián tiếp lách hook) và kiểm tra hook Harness còn nguyên trước verify/done.
+	gateConfirmedHuman = false
+	defer func() { gateConfirmedHuman = false }()
 	if validCmd {
 		gateRoot := resolveProjectRoot(effCwd)
 		if gateErr := enforceHumanGate(gateRoot, cmd, rest); gateErr != nil {
 			fmt.Fprintf(stderr, "sen %s error: %v\n", cmd, gateErr)
+			return 1
+		}
+		// Hạ tier SDLC của dự án đã có qua `sen sdlc classify --workflow` cũng là nới lỏng: chỉ người ở terminal (Kiểm R1, P1).
+		if tierErr := requireHumanForLoosening("`sen sdlc classify --workflow`", workflowTierLoosening(gateRoot, cmd, rest)); tierErr != nil {
+			fmt.Fprintf(stderr, "sen %s error: %v\n", cmd, tierErr)
 			return 1
 		}
 		if cmd == "verify" || cmd == "done" {
@@ -242,13 +249,19 @@ func saveConfig(root string, cfg Config) error {
 	return workspace.SaveSignedConfig(root, cfg)
 }
 
-// applyExpressFlagIfVisited cập nhật cờ express_mode vào .sen/config.json nếu người dùng truyền tường minh trên CLI.
+// applyExpressFlagIfVisited cập nhật cờ express_mode vào .sen/config.json nếu người dùng truyền tường minh trên CLI; bật express
+// (nới lỏng) chỉ người ở terminal mới làm được, tắt thì không cần xác nhận.
 func applyExpressFlagIfVisited(root string, fs *flag.FlagSet, val bool) error {
 	if !flagVisited(fs, "express") {
 		return nil
 	}
 	cfg, err := loadConfig(root)
 	if err != nil {
+		return err
+	}
+	updated := cfg
+	updated.ExpressMode = val
+	if err := requireHumanForLoosening("`--express`", loosenedConfigFields(cfg, updated)); err != nil {
 		return err
 	}
 	cfg.ExpressMode = val

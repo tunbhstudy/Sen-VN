@@ -339,6 +339,10 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 		}
 	}
 	if *approveAutoPushMain {
+		// Cấp quyền Trust-Once push thẳng lên main/master là hạ trust: chỉ người ở terminal, kể cả khi tự hành tắt (Kiểm R1, P1).
+		if gErr := requireHumanForLoosening("`sen status --approve-auto-push-main`", []string{"git_auto_push_main: grant Trust-Once auto-push to main/master"}); gErr != nil {
+			return gErr
+		}
 		remoteURL, branch, aErr := verify.ApproveAutoPushMain(context.Background(), root)
 		if aErr != nil {
 			return aErr

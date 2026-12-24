@@ -335,6 +335,7 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 			bridge.RecordHarnessTamper(cwd, []string{"sen init found an unverifiable .sen/config.json: " + err.Error()})
 			return Config{}, fmt.Errorf("%w; sen init does not re-sign a tampered config — run `sen status --repair-config` yourself in an interactive terminal", err)
 		}
+		before := cfg
 		if profVisited {
 			cfg.DomainProfile = prof
 			cfg.ProjectVerifyCmd = detectDefaultVerifyCmd(cwd, workspace.ResolveDomainProfile(cwd, prof))
@@ -385,6 +386,13 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 			cfg.ResponseLanguage = "auto"
 		}
 		cfg.Version = "1.4"
+		// Hạ governance/tắt chuẩn kiểm/bật express/đổi hồ sơ lỏng hơn trên cấu hình đã ký cần người ở terminal và mã xác nhận,
+		// không phụ thuộc hook hay chế độ tự hành (Kiểm R1, P1). project_verify_cmd do Sen tự dò lại theo hồ sơ nên không tính riêng.
+		cmp := cfg
+		cmp.ProjectVerifyCmd = before.ProjectVerifyCmd
+		if err := requireHumanForLoosening("`sen init`", loosenedConfigFields(before, cmp)); err != nil {
+			return Config{}, err
+		}
 		return cfg, saveConfig(cwd, cfg)
 	}
 	// Cấu hình vắng mặt nhưng dự án còn dấu vết đã ký (khóa, bản sao, hồ sơ SSDS): coi là bị xóa trộm. Agent/script/mission

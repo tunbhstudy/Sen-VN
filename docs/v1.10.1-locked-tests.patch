@@ -1,4 +1,4 @@
-v1.10.1 locked-test updates (Sen task T-V1101R). These 5 files are locked pre-existing tests; Sen requires the human to run
+v1.10.1 locked-test updates (Sen task T-V1101R). These 8 files are locked pre-existing tests; Sen requires the human to run
 `sen begin <task> --allow-edit-tests --files ...` before they may change. Apply with: git apply docs/v1.10.1-locked-tests.patch
 
 diff --git a/internal/bridge/bridge_test.go b/internal/bridge/bridge_test.go
@@ -96,6 +96,41 @@ index e962f1f..4eb304e 100644
  	if !AutonomyEnabled(app) {
  		t.Fatalf("nested project inside the same repo must inherit the repo's autonomy")
  	}
+diff --git a/tests/e2e/dual_mode_standards_test.go b/tests/e2e/dual_mode_standards_test.go
+index bbf2479..e1cd06f 100644
+--- a/tests/e2e/dual_mode_standards_test.go
++++ b/tests/e2e/dual_mode_standards_test.go
+@@ -2,11 +2,14 @@
+ package e2e_test
+ 
+ import (
++	"context"
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
+ 	"strings"
+ 	"testing"
++
++	"github.com/developerfs0110/Sen-VN/internal/verify"
+ )
+ 
+ // TestV14_DualModeWFFastSoloFlowAndEnterpriseEscalation xác minh chế độ Dual-Mode tự động chọn WF_FAST cho dự án cá nhân và nâng lên WF_STANDARD cho repo nhóm.
+@@ -150,7 +153,14 @@ func TestV14_TrustOnceMainPushAndRekeyHMACCLI(t *testing.T) {
+ 	}
+ 
+ 	// 2. Duyệt 1 lần bằng `sen status --approve-auto-push-main` -> `sen done --push` lần sau tự đẩy thẳng lên origin/main.
+-	mustSenOK(t, localDir, "status", "--approve-auto-push-main")
++	// v1.10.1 (Kiểm R1, P1): cấp quyền push main là hạ trust, binary từ chối tiến trình không có terminal (agent/script); người
++	// dùng gõ lệnh ở terminal kèm mã. Test cấp quyền như người dùng bằng hàm trong tiến trình (cùng thư mục khóa giả).
++	if out, code := runSen(t, localDir, "", nil, "status", "--approve-auto-push-main"); code == 0 || !strings.Contains(out, "interactive terminal") {
++		t.Fatalf("expected non-interactive Trust-Once approval to be refused, got code=%d:\n%s", code, out)
++	}
++	if _, _, err := verify.ApproveAutoPushMain(context.Background(), localDir); err != nil {
++		t.Fatal(err)
++	}
+ 	pushOut := mustSenOK(t, localDir, "done", "--push", "--commit-msg", "feat: trust-once push")
+ 	if !strings.Contains(pushOut, "[GIT PUSH] origin/main") {
+ 		t.Fatalf("expected Trust-Once auto-push output, got:\n%s", pushOut)
 diff --git a/tests/e2e/plugin_wrapper_test.go b/tests/e2e/plugin_wrapper_test.go
 index 8d50664..0bbfbb2 100644
 --- a/tests/e2e/plugin_wrapper_test.go
@@ -109,6 +144,58 @@ index 8d50664..0bbfbb2 100644
  		t.Fatalf("unexpected plugin.json metadata: %+v", manifest)
  	}
  
+diff --git a/tests/e2e/sdlc_compliance_test.go b/tests/e2e/sdlc_compliance_test.go
+index a0f2bd9..5cea8c7 100644
+--- a/tests/e2e/sdlc_compliance_test.go
++++ b/tests/e2e/sdlc_compliance_test.go
+@@ -7,6 +7,7 @@ import (
+ 	"strings"
+ 	"testing"
+ 
++	"github.com/developerfs0110/Sen-VN/internal/bridge"
+ 	"github.com/developerfs0110/Sen-VN/internal/storage"
+ )
+ 
+@@ -311,7 +312,15 @@ func TestSSDSSuite5_DecisionAuthorityExpressBrakeAndExpiredExceptions(t *testing
+ 	_, _ = st.AddRequirement("REQ-F-001", "Đặt lệnh an toàn", "Xác thực chữ ký lệnh", false)
+ 	_ = st.Close()
+ 
+-	mustSenOK(t, dir, "begin", "T-CRIT", "--express", "--reqs", "REQ-F-001", "--files", "auth/ledger.go,auth/ledger_test.go")
++	// v1.10.1 (Kiểm R1, P1): bật express là nới lỏng, binary từ chối tiến trình không có terminal; người dùng bật express
++	// (test ghi cấu hình ký như lời nhắc của người), rồi task được mở mà không cần cờ --express.
++	if out, code := runSen(t, dir, "", nil, "begin", "T-CRIT", "--express", "--reqs", "REQ-F-001", "--files", "auth/ledger.go,auth/ledger_test.go"); code == 0 || !strings.Contains(out, "interactive terminal") {
++		t.Fatalf("expected non-interactive --express to be refused, got code=%d:\n%s", code, out)
++	}
++	if err := bridge.WriteSignedRuntimeConfig(dir, true, ""); err != nil {
++		t.Fatal(err)
++	}
++	mustSenOK(t, dir, "begin", "T-CRIT", "--reqs", "REQ-F-001", "--files", "auth/ledger.go,auth/ledger_test.go")
+ 	rawBrake, brakeResp := invokeHookJSON(t, dir, "PreToolUse", map[string]any{
+ 		"hookEventName": "PreToolUse", "cwd": dir,
+ 		"toolCall": map[string]any{"name": "edit_file", "args": map[string]any{"Path": "auth/ledger.go"}},
+diff --git a/tests/e2e/sdlc_isolation_version_test.go b/tests/e2e/sdlc_isolation_version_test.go
+index 93327a7..60fa5a9 100644
+--- a/tests/e2e/sdlc_isolation_version_test.go
++++ b/tests/e2e/sdlc_isolation_version_test.go
+@@ -204,8 +204,16 @@ func TestSSDSSuite7_CrossSessionContinuityAndIndependentSSDSVersioning(t *testin
+ 	if !strings.Contains(sessWithNotice, "ssds_notice: pinned v1.0.0 (v2.0.0 available") {
+ 		t.Fatalf("expected non-intrusive ssds_notice for v2.0.0 in SessionStart, got:\n%s", sessWithNotice)
+ 	}
+-	if out, code := runSen(t, dir, "", extraEnv, "init", "--express"); code != 0 {
+-		t.Fatalf("re-running sen init --express failed:\n%s", out)
++	// v1.10.1 (Kiểm R1, P1): bật express là nới lỏng, binary từ chối `sen init --express` không có terminal; người dùng bật
++	// express (test ghi cấu hình ký như lời nhắc của người) rồi chạy lại `sen init`.
++	if out, code := runSen(t, dir, "", extraEnv, "init", "--express"); code == 0 || !strings.Contains(out, "interactive terminal") {
++		t.Fatalf("expected non-interactive sen init --express to be refused, got code=%d:\n%s", code, out)
++	}
++	if err := bridge.WriteSignedRuntimeConfig(dir, true, ""); err != nil {
++		t.Fatal(err)
++	}
++	if out, code := runSen(t, dir, "", extraEnv, "init"); code != 0 {
++		t.Fatalf("re-running sen init failed:\n%s", out)
+ 	}
+ 	assertSignedConfigSSDSVersion(t, dir, "1.0.0")
+ 	if out, code := runSen(t, dir, "", extraEnv, "sdlc", "gate", "P1"); code != 0 {
 diff --git a/tests/e2e/workflow_upgrades_test.go b/tests/e2e/workflow_upgrades_test.go
 index 37ead15..b7e571d 100644
 --- a/tests/e2e/workflow_upgrades_test.go

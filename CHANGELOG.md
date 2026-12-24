@@ -24,6 +24,13 @@ All notable changes to **Sen-VN** are documented in this file.
   - The human reviews it with `sen status --repair-config`. Adding `--keep-current` keeps the current validly signed file, for example one written by v1.10.0, instead of the backup.
   - If the backup or the marker is deleted while the other (or a config with a generation) remains, verification fails closed. A lower generation than the marker, or an older or equal one with different content, is a replay.
 - Hooks of other tools (for example Orca's PreToolUse/PermissionRequest hooks in the global Claude settings) no longer block `sen verify`/`sen done` forever: the human runs `sen status --accept-hooks` in an interactive terminal, which lists every non-Sen hook with its file, event, matcher, full command with args and the resolved exe/script files (with their SHA-256), asks for the 6-character console code AFTER the list, and then signs exactly the hooks that were shown and are still unchanged (L5, review delta D1/D4). `sen init` never signs foreign hooks; it only points to `--accept-hooks`. The signed fingerprint covers the content of the exe/script a hook runs (files up to 32 MB; larger ones by size and modification time), so replacing that file reports the hook again (D3). New or changed foreign hooks and removed/replaced Sen hooks are still tamper.
+- Security (R1 check, P1): loosening a signed setting now needs the human inside the sen binary itself, not only the hook. It needs an interactive terminal outside a mission and the 6-character console code, even with autonomy off. Without a TTY the command is refused and the config is unchanged. This covers:
+  - `sen init` lowering `--mode` (enterprise > auto > personal) or `--seo`/`--comments`/`--web-guard` (on > auto > off), enabling `--express`, or changing `--profile` in a direction that can drop checks;
+  - `--express` on `status`/`intake`/`begin` while express is off;
+  - `sen status --approve-auto-push-main`;
+  - `sen sdlc classify --workflow` lowering the tier of an existing SSDS project.
+
+  Tightening or re-running with the same value needs no confirmation, and one command asks for the code at most once. `--set-timeout`, per-run bypass flags and SDLC approvals keep their v1.10.0 gates (documented). Three locked e2e tests that relied on an agent enabling express or Trust-Once now assert the refusal; see `docs/v1.10.1-locked-tests.patch`.
 - Tests: the test suites isolate the home directory (in-process override, and `SEN_TEST_HOME_DIR` for the `-tags=sentest` binary), so Claude Code hooks of other tools on the developer machine no longer fail the suites. `bin/` build output is gitignored.
 
 ## [1.10.0] - 2026-12-19
