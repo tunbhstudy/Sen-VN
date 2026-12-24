@@ -223,10 +223,20 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 	prevPrompt := savePromptIfChanged(root, prompt)
 	expressAuthorized := prompt != "" && ContainsExpressPhrase(prompt)
 	configTamperErr := error(nil)
+	expressRefused := false
 	if expressAuthorized && root != "" {
-		configTamperErr = WriteSignedRuntimeConfig(root, true, "")
-		if configTamperErr != nil {
-			expressAuthorized = false
+		tier := ""
+		if proj, _ := st.GetSSDSProject(); proj != nil {
+			tier = proj.WorkflowTier
+		}
+		// Review P1/P2 (B1): trên dự án enterprise/WF_STANDARD+ câu nhắc không tự bật express (payload có thể bị agent giả).
+		if expressFromPromptRefused(root, tier) {
+			expressAuthorized, expressRefused = false, true
+		} else {
+			configTamperErr = WriteSignedRuntimeConfig(root, true, "")
+			if configTamperErr != nil {
+				expressAuthorized = false
+			}
 		}
 	}
 	if prompt == prevPrompt && (prompt != "" || prevPrompt != "" || p.InvocationNum > 1) {
@@ -256,6 +266,9 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 		msg += "Note: Verbatim prompt saved to .sen/last_prompt.txt (`sen intake --req \"...\"` auto-loads quote if --quote is omitted)."
 		if expressAuthorized {
 			msg += "\nExpress Authorization Detected: User delegated autonomous execution — pass `--express` on `sen intake` and `sen begin` (still brakes on file deletions or critical .env/auth/payment/schema paths)."
+		}
+		if expressRefused {
+			msg += "\n" + ExpressPromptRefusedHint
 		}
 	}
 	msg += "\n" + BuildPromptNarrationDirective(lang, prompt)
@@ -358,6 +371,9 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 		}
 		if hookReason := commandTamperHookConfig(cmdLine); hookReason != "" {
 			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": hookReason})
+		}
+		if hookCallReason := commandInvokesSenHook(cmdLine); hookCallReason != "" {
+			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": hookCallReason})
 		}
 		if nestedReason := commandLaunchesHookFreeHarness(cmdLine); nestedReason != "" {
 			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": nestedReason})

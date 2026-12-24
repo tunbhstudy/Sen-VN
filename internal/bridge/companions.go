@@ -204,6 +204,29 @@ func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile strin
 	return workspace.SaveSignedConfig(root, cfg)
 }
 
+// ExpressPromptRefusedHint là gợi ý cho người dùng khi câu nhắc có cụm express nhưng hook không được phép tự bật express.
+const ExpressPromptRefusedHint = "[SEN EXPRESS] The prompt contains an express phrase, but express mode was NOT enabled: this project is enterprise or WF_STANDARD/WF_CRITICAL, where only the user may loosen settings. Ask the user to run `sen status --express` in an interactive terminal (it asks for the console code)."
+
+// expressFromPromptRefused báo việc bật express từ câu nhắc (hook UserPromptSubmit, không có TTY) là nới lỏng trên dự án chặt:
+// governance enterprise hoặc tier WF_STANDARD/WF_CRITICAL, trong khi express đang tắt (review P1/P2, B1). Payload hook có thể
+// do agent tự pipe vào `sen brief --hook`, nên ở đó chỉ người dùng ở terminal mới bật được express. Config không xác minh được
+// thì trả về false để đường ghi fail-closed sẵn có báo tamper như cũ.
+func expressFromPromptRefused(root, workflowTier string) bool {
+	cfg, exists, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		return false
+	}
+	gov := ""
+	if exists && cfg != nil {
+		if cfg.ExpressMode {
+			return false
+		}
+		gov = cfg.GovernanceMode
+	}
+	tier := strings.ToUpper(strings.TrimSpace(workflowTier))
+	return strings.EqualFold(strings.TrimSpace(gov), "enterprise") || tier == "WF_STANDARD" || tier == "WF_CRITICAL"
+}
+
 // WriteSignedSSDSConfig cập nhật project_id và ssds_version vào .sen/config.json (fail-closed như WriteSignedRuntimeConfig).
 func WriteSignedSSDSConfig(root, projectID, ssdsVersion string, expressMode *bool) error {
 	cfg, err := loadConfigForHookWrite(root, "hook SSDS write")

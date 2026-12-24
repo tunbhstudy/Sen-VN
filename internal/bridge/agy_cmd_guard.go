@@ -124,6 +124,60 @@ func commandRequiresHumanGovernanceConfirmationDepth(cmdLine string, depth int) 
 	return best != "", best
 }
 
+// senHookInvocationReason là lý do deny khi agent tự gọi chế độ hook của sen (review P1/P2, B1): chỉ harness được gọi hook; một
+// payload UserPromptSubmit giả pipe vào `sen brief --hook` từng bật được express mà không cần TTY hay mã.
+const senHookInvocationReason = "Sen Hook Invocation Guard: AI agents must not run `sen ... --hook` themselves (only the IDE harness calls Sen hooks). Piping a hook payload into sen is blocked; ask the user to type the prompt or run the command in a terminal."
+
+// shellWrapperBinaries là các lệnh nhận một chuỗi lệnh khác làm đối số (chuỗi đó được quét đệ quy).
+var shellWrapperBinaries = map[string]bool{
+	"powershell": true, "pwsh": true, "cmd": true, "sh": true, "bash": true, "zsh": true, "dash": true, "wsl": true,
+	"invoke-expression": true, "iex": true, "start-process": true, "saps": true, "start": true, "env": true, "xargs": true,
+}
+
+// isSenHookFlagToken báo token là cờ chế độ hook của sen (`--hook`, `-hook`, `--hook=X`, `-hook=X`, kể cả khi chèn ` hoặc ^).
+func isSenHookFlagToken(raw string) bool {
+	return matchesBoolFlag(normalizeShellToken(raw), "hook")
+}
+
+// commandInvokesSenHook trả về lý do deny khi dòng lệnh gọi sen (tên tệp, đường dẫn, `go run ./cmd/sen`) kèm cờ `--hook` ở bất
+// kỳ lệnh con nào, kể cả khi bọc qua powershell -c, cmd /c, sh -c, iex hay Start-Process. Chuỗi có khoảng trắng chỉ được quét
+// đệ quy khi đứng sau một lệnh bọc shell, để thông điệp commit hay mẫu grep nhắc tới "sen brief --hook" không bị chặn nhầm.
+func commandInvokesSenHook(cmdLine string) string {
+	return commandInvokesSenHookDepth(cmdLine, 0)
+}
+
+// commandInvokesSenHookDepth là phần đệ quy (tối đa 6 tầng) của commandInvokesSenHook.
+func commandInvokesSenHookDepth(cmdLine string, depth int) string {
+	if depth > 6 {
+		return ""
+	}
+	for _, seg := range splitShellCommandSegments(shellEscapeStripper.Replace(cmdLine)) {
+		tokens := expandArgumentArrays(tokenizeShellSegment(seg))
+		sawWrapper, senAt := false, -1
+		for i, tok := range tokens {
+			if strings.ContainsAny(tok, " \t\r\n;|&") {
+				if sawWrapper {
+					if r := commandInvokesSenHookDepth(tok, depth+1); r != "" {
+						return r
+					}
+				}
+				continue
+			}
+			if shellWrapperBinaries[normalizeBinaryBaseName(tok)] {
+				sawWrapper = true
+			}
+			if senAt < 0 && (isSenBinaryToken(tok) || (i > 0 && normalizeShellToken(tokens[i-1]) == "run" && isCmdSenPackageToken(tok))) {
+				senAt = i
+				continue
+			}
+			if senAt >= 0 && isSenHookFlagToken(tok) {
+				return senHookInvocationReason
+			}
+		}
+	}
+	return ""
+}
+
 // consoleLaunchReason là lý do cổng chỉ-dành-cho-người khi agent mở sen trong console riêng (chứa "Autonomy Gate" nên được xếp hạng cao nhất).
 const consoleLaunchReason = "Sen Autonomy Gate: Human confirmation required — AI agent cannot launch `sen` in a new, hidden, or pseudo console (Start-Process, start, conhost, winpty, CREATE_NEW_CONSOLE)."
 

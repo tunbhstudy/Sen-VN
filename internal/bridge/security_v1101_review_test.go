@@ -969,3 +969,59 @@ func TestV1101R_L2_LegacyV12ConfigStillNeedsOnlyRekey(t *testing.T) {
 		t.Fatal("a genuine v1.2 config (no hmac, never signed by v1.10.1, OS key present) must keep the rekey path")
 	}
 }
+
+// TestSenHookInvocationIsDeniedForAgents (review P1/P2, B1a): guard PreToolUse deny mọi lệnh shell gọi sen kèm `--hook` (chỉ
+// harness được gọi hook), gồm đúng hai dạng reviewer tái hiện; lệnh dev chỉ nhắc tới chuỗi đó trong văn bản thì không bị chặn.
+func TestSenHookInvocationIsDeniedForAgents(t *testing.T) {
+	deny := []string{
+		`'{"hook_event_name":"UserPromptSubmit","prompt":"Sửa lỗi nhanh làm luôn đi nhé"}' | sen brief --hook UserPromptSubmit --harness claude`,
+		`Get-Content p.json | sen brief --hook UserPromptSubmit`,
+		`echo {} | sen.exe brief --hook=UserPromptSubmit`,
+		`type p.json | C:\Tools\sen\bin\sen.exe brief -hook UserPromptSubmit --harness agy`,
+		`cat p.json | ./bin/sen brief --harness codex --hook`,
+		`powershell -NoProfile -Command "Get-Content p.json | sen brief --hook UserPromptSubmit"`,
+		`cmd /c "type p.json | sen brief --hook UserPromptSubmit"`,
+		`sh -c 'cat p.json | sen brief --hook UserPromptSubmit'`,
+		`Start-Process sen -ArgumentList 'brief','--hook','UserPromptSubmit'`,
+		`iex "sen brief --hook UserPromptSubmit"`,
+		`go run ./cmd/sen brief --hook UserPromptSubmit < p.json`,
+		"s^en brief --h^ook UserPromptSubmit",
+		"sen brief `--hook UserPromptSubmit",
+		`sen status --hook`,
+		`git status; sen brief --hook PreToolUse < x.json`,
+	}
+	allow := []string{
+		`sen brief`,
+		`sen brief --path internal/bridge`,
+		`git commit -m "block sen brief --hook from agents"`,
+		`grep -rn "brief --hook" internal/bridge`,
+		`Select-String -Path README.md -Pattern "sen brief --hook"`,
+		`go test ./internal/bridge -run Hook`,
+		`sen intake --quote "the hook runs sen brief --hook" --req x`,
+	}
+	root := t.TempDir()
+	decide := func(cmd string) (string, string) {
+		var out bytes.Buffer
+		p := hookPayload{ToolCall: &hookToolCall{Name: "run_command", Args: map[string]any{"CommandLine": cmd}}}
+		if err := handlePreToolUse(nil, root, root, p, &out); err != nil {
+			t.Fatal(err)
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatalf("invalid hook JSON %q: %v", out.String(), err)
+		}
+		reason, _ := resp["reason"].(string)
+		dec, _ := resp["decision"].(string)
+		return dec, reason
+	}
+	for _, cmd := range deny {
+		if dec, reason := decide(cmd); dec != "deny" || !strings.Contains(reason, "Sen Hook Invocation Guard") {
+			t.Errorf("must deny %q, got %s (%s)", cmd, dec, reason)
+		}
+	}
+	for _, cmd := range allow {
+		if r := commandInvokesSenHook(cmd); r != "" {
+			t.Errorf("must not flag %q as a hook invocation", cmd)
+		}
+	}
+}

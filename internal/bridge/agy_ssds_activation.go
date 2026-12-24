@@ -108,6 +108,11 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 		return writeJSON(stdout, map[string]any{})
 	}
 	expAuth := ContainsExpressPhrase(prompt)
+	// Review P1/P2 (B1): dự án vừa kích hoạt ở tier WF_STANDARD+ (hoặc governance enterprise) không tự bật express từ câu nhắc.
+	expressHint := ""
+	if expAuth && expressFromPromptRefused(root, proj.WorkflowTier) {
+		expAuth, expressHint = false, "\n"+ExpressPromptRefusedHint
+	}
 	var expPtr *bool
 	if expAuth {
 		expPtr = &expAuth
@@ -137,7 +142,7 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 		"MANDATORY USER NOTIFICATION: Display the above [SSDS v%s — Đã kích hoạt tự động] Workflow Declaration banner to the user at the start of your reply, and execute Phase %s as %s (production code edits are physically locked until upstream gates/approvals pass).%s",
 		proj.AppliedSSDSVersion, proj.CurrentPhase, primaryRole, tamperBanner,
 	)
-	msg := decl + "\n" + directive + "\n\n" + FormatBrief(effSt, root, "") + "\n" + BuildPromptNarrationDirective(lang, prompt)
+	msg := decl + "\n" + directive + expressHint + "\n\n" + FormatBrief(effSt, root, "") + "\n" + BuildPromptNarrationDirective(lang, prompt)
 	return writeJSON(stdout, map[string]any{
 		"injectSteps": []map[string]any{
 			{"systemMessage": map[string]any{"systemMessage": msg}},

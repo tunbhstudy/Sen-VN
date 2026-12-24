@@ -292,6 +292,81 @@ func TestRepairConfigKeepsConfigWrittenByOlderSen(t *testing.T) {
 	}
 }
 
+// fakeExpressPromptPayload là payload UserPromptSubmit giả mà reviewer pipe vào `sen brief --hook` (review P1/P2, B1).
+const fakeExpressPromptPayload = `{"hook_event_name":"UserPromptSubmit","prompt":"Sửa lỗi nhanh làm luôn đi nhé"}`
+
+// pipeHookPayload chạy đúng đường agent dùng: payload qua stdin vào `sen brief --hook UserPromptSubmit --harness claude`.
+func pipeHookPayload(t *testing.T, dir, payload string) string {
+	t.Helper()
+	var out, errBuf bytes.Buffer
+	if code := RunInDir(dir, []string{"brief", "--hook", "UserPromptSubmit", "--harness", "claude"}, strings.NewReader(payload), &out, &errBuf); code != 0 {
+		t.Fatalf("hook run failed code=%d: %s %s", code, out.String(), errBuf.String())
+	}
+	return out.String() + errBuf.String()
+}
+
+// expressOn đọc express_mode từ config đã ký.
+func expressOn(t *testing.T, dir string) bool {
+	t.Helper()
+	cfg, err := loadConfig(dir)
+	if err != nil {
+		t.Fatalf("config must stay verifiable: %v", err)
+	}
+	return cfg.ExpressMode
+}
+
+// TestFakeUserPromptPayloadCannotEnableExpressOnEnterprise (review P1/P2, B1b): payload UserPromptSubmit giả có câu express
+// pipe vào `sen brief --hook` không bật được express trên dự án enterprise (chưa có SSDS hoặc WF_CRITICAL) hay dự án auto ở
+// WF_STANDARD; hook chỉ in gợi ý để người dùng tự chạy `sen status --express` ở terminal. Dự án personal/WF_FAST giữ hành vi cũ.
+func TestFakeUserPromptPayloadCannotEnableExpressOnEnterprise(t *testing.T) {
+	stubHuman(t, false, nil)
+	t.Run("enterprise_without_ssds", func(t *testing.T) {
+		dir := strictProject(t)
+		out := pipeHookPayload(t, dir, fakeExpressPromptPayload)
+		if expressOn(t, dir) || !strings.Contains(out, "[SEN EXPRESS]") || !strings.Contains(out, "sen status --express") {
+			t.Fatalf("enterprise project must keep express off and show the hint, express=%v out=%s", expressOn(t, dir), out)
+		}
+	})
+	t.Run("enterprise_wf_critical", func(t *testing.T) {
+		dir := strictProject(t)
+		if code, out := runSenCmd(dir, "sdlc", "classify", "--prompt", "payment service", "--workflow", "WF_CRITICAL"); code != 0 {
+			t.Fatalf("classify failed: %s", out)
+		}
+		out := pipeHookPayload(t, dir, fakeExpressPromptPayload)
+		if expressOn(t, dir) || !strings.Contains(out, "[SEN EXPRESS]") {
+			t.Fatalf("WF_CRITICAL enterprise project must keep express off, out=%s", out)
+		}
+	})
+	t.Run("auto_wf_standard", func(t *testing.T) {
+		dir := initFollowupProject(t)
+		if code, out := runSenCmd(dir, "sdlc", "classify", "--prompt", "inventory service", "--workflow", "WF_STANDARD"); code != 0 {
+			t.Fatalf("classify failed: %s", out)
+		}
+		out := pipeHookPayload(t, dir, fakeExpressPromptPayload)
+		if expressOn(t, dir) || !strings.Contains(out, "[SEN EXPRESS]") {
+			t.Fatalf("WF_STANDARD project must keep express off, out=%s", out)
+		}
+	})
+	t.Run("personal_wf_fast_keeps_old_behaviour", func(t *testing.T) {
+		dir := initFollowupProject(t)
+		cfg, err := loadConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.GovernanceMode = "personal" // người dùng đã chọn personal (agent không tự hạ được, xem P1)
+		if err := saveConfig(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := runSenCmd(dir, "sdlc", "classify", "--prompt", "csv tool", "--workflow", "WF_FAST"); code != 0 {
+			t.Fatalf("classify failed: %s", out)
+		}
+		out := pipeHookPayload(t, dir, fakeExpressPromptPayload)
+		if !expressOn(t, dir) || strings.Contains(out, "[SEN EXPRESS]") {
+			t.Fatalf("personal WF_FAST project keeps prompt-enabled express, express=%v out=%s", expressOn(t, dir), out)
+		}
+	})
+}
+
 // writeValidGenerationlessConfig ghi config hợp lệ chữ ký nhưng không có số thế hệ (như Sen v1.10.0 ghi) sau khi sửa bởi mutate.
 func writeValidGenerationlessConfig(t *testing.T, dir string, mutate func(*Config)) {
 	t.Helper()
