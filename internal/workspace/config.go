@@ -398,6 +398,26 @@ func ProjectHMACKeyExists(root string) bool {
 	return err == nil
 }
 
+// ComputeProjectMirrorHMAC tính chữ ký HMAC-SHA256 cho tệp bản sao trạng thái ngoài workspace gắn chặt đường dẫn dự án đã chuẩn hóa.
+func ComputeProjectMirrorHMAC(root, label, value string) (string, error) {
+	key, err := EnsureProjectHMACKey(root)
+	if err != nil {
+		return "", err
+	}
+	payload := fmt.Sprintf("mirror:v1|%s|%s|%s", strings.TrimSpace(label), strings.TrimSpace(value), PathKey(canonicalProjectPath(root)))
+	return ComputeHMAC([]byte(payload), key), nil
+}
+
+// VerifyProjectMirrorHMAC xác thực chữ ký HMAC của tệp bản sao ngoài workspace bằng khóa sẵn có (không tự sinh khóa mới khi đọc).
+func VerifyProjectMirrorHMAC(root, label, value, sig string) bool {
+	key, err := readExistingProjectHMACKey(root)
+	if err != nil {
+		return false
+	}
+	payload := fmt.Sprintf("mirror:v1|%s|%s|%s", strings.TrimSpace(label), strings.TrimSpace(value), PathKey(canonicalProjectPath(root)))
+	return VerifyHMAC([]byte(payload), key, sig)
+}
+
 // RekeyLegacyHMAC ký lại .sen/config.hmac và .sen/ledger.hmac cho dự án nâng cấp từ v1.2 hoặc đổi thư mục khi SHA-256 và chuỗi SQLite còn nguyên vẹn.
 func RekeyLegacyHMAC(root string, st *storage.Store) error {
 	cfgPath := filepath.Join(root, ".sen", "config.json")

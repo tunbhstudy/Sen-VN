@@ -127,6 +127,24 @@ func ReadVerifiedRuntimeConfig(root string) (bool, string, bool) {
 	return cfg.ExpressMode, workspace.ResolveDomainProfile(root, cfg.DomainProfile), false
 }
 
+// WriteSignedRuntimeConfigFailClosed cập nhật express_mode và domain_profile nhưng từ chối ghi đè và ghi nhận tamper nếu .sen/config.json hiện có không xác minh được chữ ký HMAC (H3).
+func WriteSignedRuntimeConfigFailClosed(root string, expressMode bool, domainProfile string) error {
+	if _, _, err := workspace.VerifySignedConfig(root); err != nil {
+		RecordHarnessTamper(root, []string{"config HMAC verification failed before hook auto-write: " + err.Error()})
+		return fmt.Errorf("refusing to re-sign unverified .sen/config.json: %w", err)
+	}
+	return WriteSignedRuntimeConfig(root, expressMode, domainProfile)
+}
+
+// WriteSignedSSDSConfigFailClosed cập nhật project_id và ssds_version nhưng từ chối ghi đè và ghi nhận tamper nếu .sen/config.json hiện có không xác minh được chữ ký HMAC (H3).
+func WriteSignedSSDSConfigFailClosed(root, projectID, ssdsVersion string, expressMode *bool) error {
+	if _, _, err := workspace.VerifySignedConfig(root); err != nil {
+		RecordHarnessTamper(root, []string{"config HMAC verification failed before SSDS hook auto-write: " + err.Error()})
+		return fmt.Errorf("refusing to re-sign unverified .sen/config.json: %w", err)
+	}
+	return WriteSignedSSDSConfig(root, projectID, ssdsVersion, expressMode)
+}
+
 // WriteSignedRuntimeConfig cập nhật express_mode và domain_profile vào .sen/config.json (không kế thừa dữ liệu từ tệp cấu hình bị sửa trộm).
 func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile string) error {
 	existing, hasExisting, err := workspace.VerifySignedConfig(root)
@@ -209,6 +227,9 @@ func FormatBrief(st *storage.Store, root, activePath string) string {
 	}
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("[SEN BRIEF] profile=%s express=%s companions(%s)\n", prof, expLabel, comp.FormatCompact()))
+	if notice := AutonomyMirrorUpgradeNotice(root); notice != "" {
+		b.WriteString(notice)
+	}
 	if st == nil {
 		b.WriteString("status: uninitialized (run `sen init`)\n")
 		return b.String()

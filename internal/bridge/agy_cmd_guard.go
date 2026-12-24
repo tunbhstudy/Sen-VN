@@ -20,6 +20,14 @@ var (
 	reShellSourceWrite = regexp.MustCompile(`(?i)(?:>>?|set-content|out-file|add-content|\btee\b|writealltext|writeallbytes|\bcurl\b[^\r\n]*\s-o\s|\bgit\s+apply\b|\bsed\s+-i\b)\s*[^\r\n]*(?:\.(?:go|py|ts|tsx|js|jsx|rs|java|cs|cpp|c|sql|json|toml|yaml|yml)\b|\b(?:dockerfile|makefile)\b)`)
 	// reSenKeyDir phát hiện truy cập thư mục khóa HMAC dự án ngoài workspace (khóa ký .sen/config.hmac và .sen/decisions.json).
 	reSenKeyDir = regexp.MustCompile(`(?i)sen-vn["'\x60^]*[\\/]+["'\x60^]*keys`)
+	// reSenKeyEnvHints nhận diện tham chiếu thư mục cấu hình OS/biến môi trường nơi lưu khóa HMAC của Sen.
+	reSenKeyEnvHints = regexp.MustCompile(`(?i)(appdata|localappdata|xdg_config_home|application\s+support|/\.config/|\\\.config\\|/roaming/|\\roaming\\)`)
+	// reSenKeyDirName nhận diện tên thư mục sen-vn kể cả dạng wildcard (sen-v*, sen-v?).
+	reSenKeyDirName = regexp.MustCompile(`(?i)\bsen-v(?:n|\*|\?)`)
+	// reSenKeyChildHints nhận diện thư mục keys hoặc các tệp khóa/bản sao nằm bên trong thư mục khóa Sen (kể cả qua Join-Path, os.path.join hoặc wildcard k*).
+	reSenKeyChildHints = regexp.MustCompile(`(?i)(?:['"]keys['"]|\bkeys[\\/]|[\\/]keys\b|[\\/]k\*|\.(?:key|autonomy|trust_mode)\b|\.harness_tamper\.log\b)`)
+	// reSenMirrorExt phát hiện tham chiếu trực tiếp tới tệp bản sao trạng thái tự hành/phân quyền ngoài workspace.
+	reSenMirrorExt = regexp.MustCompile(`(?i)[a-z0-9_.*-]+\.(?:autonomy|trust_mode)\b`)
 	// reProtectedEnvVar phát hiện hành vi ghi đè biến môi trường nạp Rulepack hoặc nguồn tải gói của Sen.
 	reProtectedEnvVar = regexp.MustCompile(`(?i)\b(SEN_SSDS_EXTRA_VERSIONS_DIR|SEN_PACKAGE_URL_OVERRIDES|SEN_UPDATE_API_URL|SEN_RELEASE_REPO|SEN_GITHUB_REPO|SEN_AUTONOMY|SEN_HARNESS|SEN_MISSION)\b`)
 	// reHarnessDirAssign phát hiện GÁN thư mục cấu hình Harness (CLAUDE_CONFIG_DIR/CODEX_HOME) để khởi chạy agent không có hook Sen; chỉ đọc giá trị thì cho phép.
@@ -39,18 +47,39 @@ func commandLaunchesHookFreeHarness(cmdLine string) string {
 	return "Nested harness guard: launching Claude Code/Codex with alternate settings, permission bypass, or hooks disabled is blocked (the nested agent would run without Sen hooks). Ask the human to start it."
 }
 
-// commandTouchesDotSen kiểm tra câu lệnh shell có truy cập trái phép vào .sen, state.db, config.sha256 hoặc sqlite3 hay không (kể cả khi ngụy trang bằng backtick/caret).
-func commandTouchesDotSen(cmdLine string) bool {
+// commandTouchesSenKeyDir phát hiện mọi lệnh shell truy cập (đọc hoặc ghi) thư mục khóa HMAC và tệp bản sao ngoài workspace, kể cả khi tách đường dẫn qua cd, Join-Path, os.path.join hoặc wildcard.
+func commandTouchesSenKeyDir(cmdLine string) bool {
 	trimmed := strings.TrimSpace(cmdLine)
 	if trimmed == "" {
 		return false
 	}
 	unescaped := shellEscapeStripper.Replace(trimmed)
 	for _, s := range []string{trimmed, unescaped} {
+		if reSenKeyDir.MatchString(s) || reSenMirrorExt.MatchString(s) {
+			return true
+		}
+		hasName := reSenKeyDirName.MatchString(s)
+		if hasName && (reSenKeyEnvHints.MatchString(s) || reSenKeyChildHints.MatchString(s)) {
+			return true
+		}
+	}
+	return false
+}
+
+// commandTouchesDotSen kiểm tra câu lệnh shell có truy cập trái phép vào .sen, state.db, config.sha256 hoặc sqlite3 hay không (kể cả khi ngụy trang bằng backtick/caret).
+func commandTouchesDotSen(cmdLine string) bool {
+	trimmed := strings.TrimSpace(cmdLine)
+	if trimmed == "" {
+		return false
+	}
+	if commandTouchesSenKeyDir(trimmed) {
+		return true
+	}
+	unescaped := shellEscapeStripper.Replace(trimmed)
+	for _, s := range []string{trimmed, unescaped} {
 		if reDotSenRef.MatchString(s) ||
 			reSenProtectedFiles.MatchString(s) ||
 			reSqliteAgainstSen.MatchString(s) ||
-			reSenKeyDir.MatchString(s) ||
 			reObfuscatedDotSen.MatchString(s) {
 			return true
 		}

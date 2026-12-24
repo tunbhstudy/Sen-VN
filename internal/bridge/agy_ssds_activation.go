@@ -96,7 +96,7 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 		defer func() { _ = opened.Close() }()
 		effSt = opened
 		_ = workspace.CaptureBaseline(effSt, root)
-		_ = WriteSignedSSDSConfig(root, "", ssds.BundledLatestVersion, nil)
+		_ = WriteSignedSSDSConfigFailClosed(root, "", ssds.BundledLatestVersion, nil)
 	}
 	if det.HasExistingCode {
 		_, _ = ssds.AuditBrownfieldProject(effSt, root)
@@ -110,7 +110,7 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 	if expAuth {
 		expPtr = &expAuth
 	}
-	_ = WriteSignedSSDSConfig(root, proj.ProjectID, proj.AppliedSSDSVersion, expPtr)
+	ssdsTamperErr := WriteSignedSSDSConfigFailClosed(root, proj.ProjectID, proj.AppliedSSDSVersion, expPtr)
 	_ = savePromptIfChanged(root, prompt)
 	_ = ssds.SyncProjectStateFiles(effSt, root)
 
@@ -124,9 +124,13 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 	// Lưu ngôn ngữ người dùng và nối chỉ thị khóa ngôn ngữ + giải thích vào cuối thông điệp kích hoạt.
 	lang := ResolveAndPersistLanguage(root, prompt, ReadConfiguredLanguage(root))
 	decl := ssds.FormatActivationDeclaration(proj, phases, ssds.BundledLatestVersion)
+	tamperBanner := ""
+	if ssdsTamperErr != nil {
+		tamperBanner = "\nSECURITY TAMPER ALERT: .sen/config.json failed HMAC verification; hook refused to re-sign it. Inspect changes and run `sen init` in an interactive terminal to rebuild & re-sign the config and clear the tamper log.\n"
+	}
 	directive := fmt.Sprintf(
-		"MANDATORY USER NOTIFICATION: Display the above [SSDS v%s — Đã kích hoạt tự động] Workflow Declaration banner to the user at the start of your reply, and execute Phase %s as %s (production code edits are physically locked until upstream gates/approvals pass).",
-		proj.AppliedSSDSVersion, proj.CurrentPhase, primaryRole,
+		"MANDATORY USER NOTIFICATION: Display the above [SSDS v%s — Đã kích hoạt tự động] Workflow Declaration banner to the user at the start of your reply, and execute Phase %s as %s (production code edits are physically locked until upstream gates/approvals pass).%s",
+		proj.AppliedSSDSVersion, proj.CurrentPhase, primaryRole, tamperBanner,
 	)
 	msg := decl + "\n" + directive + "\n\n" + FormatBrief(effSt, root, "") + "\n" + BuildPromptNarrationDirective(lang, prompt)
 	return writeJSON(stdout, map[string]any{

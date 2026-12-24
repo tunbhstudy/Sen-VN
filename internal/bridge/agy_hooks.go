@@ -219,11 +219,15 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 		return writeJSON(stdout, map[string]any{})
 	}
 
-	// 3. Lưu câu nhắc mới nhất, kích hoạt --express nếu có ủy quyền và bơm nhắc định kỳ mỗi 6 lượt tool-call chống lãng quên.
+	// 3. Lưu câu nhắc mới nhất, kích hoạt --express nếu có ủy quyền (fail-closed khi config hỏng chữ ký) và bơm nhắc định kỳ mỗi 6 lượt tool-call chống lãng quên.
 	prevPrompt := savePromptIfChanged(root, prompt)
 	expressAuthorized := prompt != "" && ContainsExpressPhrase(prompt)
+	configTamperErr := error(nil)
 	if expressAuthorized && root != "" {
-		_ = WriteSignedRuntimeConfig(root, true, "")
+		configTamperErr = WriteSignedRuntimeConfigFailClosed(root, true, "")
+		if configTamperErr != nil {
+			expressAuthorized = false
+		}
 	}
 	if prompt == prevPrompt && (prompt != "" || prevPrompt != "" || p.InvocationNum > 1) {
 		if p.InvocationNum%narrationRefreshInterval == 0 {
@@ -237,6 +241,9 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 	}
 
 	msg := FormatBrief(st, root, "")
+	if configTamperErr != nil {
+		msg += "SECURITY TAMPER ALERT: .sen/config.json failed HMAC verification; hook refused to re-sign it. Inspect changes and run `sen init` in an interactive terminal to rebuild & re-sign the config and clear the tamper log.\n"
+	}
 	if prompt != "" {
 		msg += "Note: Verbatim prompt saved to .sen/last_prompt.txt (`sen intake --req \"...\"` auto-loads quote if --quote is omitted)."
 		if expressAuthorized {
