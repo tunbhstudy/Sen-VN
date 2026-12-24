@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/developerfs0110/Sen-VN/internal/bridge"
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 )
 
@@ -311,7 +312,15 @@ func TestSSDSSuite5_DecisionAuthorityExpressBrakeAndExpiredExceptions(t *testing
 	_, _ = st.AddRequirement("REQ-F-001", "Đặt lệnh an toàn", "Xác thực chữ ký lệnh", false)
 	_ = st.Close()
 
-	mustSenOK(t, dir, "begin", "T-CRIT", "--express", "--reqs", "REQ-F-001", "--files", "auth/ledger.go,auth/ledger_test.go")
+	// v1.10.1 (Kiểm R1, P1): bật express là nới lỏng, binary từ chối tiến trình không có terminal; người dùng bật express
+	// (test ghi cấu hình ký như lời nhắc của người), rồi task được mở mà không cần cờ --express.
+	if out, code := runSen(t, dir, "", nil, "begin", "T-CRIT", "--express", "--reqs", "REQ-F-001", "--files", "auth/ledger.go,auth/ledger_test.go"); code == 0 || !strings.Contains(out, "interactive terminal") {
+		t.Fatalf("expected non-interactive --express to be refused, got code=%d:\n%s", code, out)
+	}
+	if err := bridge.WriteSignedRuntimeConfig(dir, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustSenOK(t, dir, "begin", "T-CRIT", "--reqs", "REQ-F-001", "--files", "auth/ledger.go,auth/ledger_test.go")
 	rawBrake, brakeResp := invokeHookJSON(t, dir, "PreToolUse", map[string]any{
 		"hookEventName": "PreToolUse", "cwd": dir,
 		"toolCall": map[string]any{"name": "edit_file", "args": map[string]any{"Path": "auth/ledger.go"}},

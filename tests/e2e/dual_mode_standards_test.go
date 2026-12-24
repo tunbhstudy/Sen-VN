@@ -2,11 +2,14 @@
 package e2e_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/developerfs0110/Sen-VN/internal/verify"
 )
 
 // TestV14_DualModeWFFastSoloFlowAndEnterpriseEscalation xác minh chế độ Dual-Mode tự động chọn WF_FAST cho dự án cá nhân và nâng lên WF_STANDARD cho repo nhóm.
@@ -150,7 +153,14 @@ func TestV14_TrustOnceMainPushAndRekeyHMACCLI(t *testing.T) {
 	}
 
 	// 2. Duyệt 1 lần bằng `sen status --approve-auto-push-main` -> `sen done --push` lần sau tự đẩy thẳng lên origin/main.
-	mustSenOK(t, localDir, "status", "--approve-auto-push-main")
+	// v1.10.1 (Kiểm R1, P1): cấp quyền push main là hạ trust, binary từ chối tiến trình không có terminal (agent/script); người
+	// dùng gõ lệnh ở terminal kèm mã. Test cấp quyền như người dùng bằng hàm trong tiến trình (cùng thư mục khóa giả).
+	if out, code := runSen(t, localDir, "", nil, "status", "--approve-auto-push-main"); code == 0 || !strings.Contains(out, "interactive terminal") {
+		t.Fatalf("expected non-interactive Trust-Once approval to be refused, got code=%d:\n%s", code, out)
+	}
+	if _, _, err := verify.ApproveAutoPushMain(context.Background(), localDir); err != nil {
+		t.Fatal(err)
+	}
 	pushOut := mustSenOK(t, localDir, "done", "--push", "--commit-msg", "feat: trust-once push")
 	if !strings.Contains(pushOut, "[GIT PUSH] origin/main") {
 		t.Fatalf("expected Trust-Once auto-push output, got:\n%s", pushOut)

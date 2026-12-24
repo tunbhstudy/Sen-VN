@@ -22,14 +22,25 @@ func TestForgedConfigCannotLowerMirroredAutonomy(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(root, ".sen", "config.json"), []byte(`{"version":"1.3","autonomy":"off","git_auto_push_main":true}`), 0o644)
 	_ = os.Remove(filepath.Join(root, ".sen", "config.hmac"))
-	if !AutonomyEnabled(root) {
-		t.Fatalf("forged config + env off must not lower mirrored autonomy")
+	// v1.10.1 (H1, R4): a forged/unsigned config is never overruled by the mirror alone; autonomy resolves to off
+	// (attended, the stricter value) instead of trusting a single source.
+	if AutonomyEnabled(root) {
+		t.Fatalf("forged config must resolve autonomy to off, not fall back to the mirror alone")
+	}
+	// The property this test protected in v1.10.0 must survive: the forged state keeps the governance gate fail-closed
+	// (in v1.10.0 the mirror kept autonomy on; in v1.10.1 the state is reported unverifiable instead).
+	if !AutonomyStateUnverifiable(root) {
+		t.Fatalf("forged config + removed signature must leave the autonomy state unverifiable (governance gate fail-closed)")
+	}
+	// The human repairs the config (sen status --repair-config): config off + signed mirror off -> off.
+	if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.3", Autonomy: "off"}); err != nil {
+		t.Fatal(err)
 	}
 	if err := RecordAutonomyMirror(root, false); err != nil {
 		t.Fatal(err)
 	}
-	if AutonomyEnabled(root) {
-		t.Fatalf("after the human turns autonomy off (mirror removed) and the config says off, autonomy is off")
+	if AutonomyEnabled(root) || AutonomyStateUnverifiable(root) {
+		t.Fatalf("after the human repairs the config with autonomy off, autonomy is off and verifiable")
 	}
 }
 
@@ -49,6 +60,10 @@ func TestAutonomyInheritanceStopsAtGitRoot(t *testing.T) {
 		t.Fatalf("autonomy of a folder above the git root must not spread into the repo")
 	}
 	if err := workspace.SaveSignedConfig(repo, workspace.RuntimeConfig{Version: "1.3", Autonomy: "on"}); err != nil {
+		t.Fatal(err)
+	}
+	// v1.10.1 (H1): the signed out-of-workspace mirror must agree with the signed config.
+	if err := RecordAutonomyMirror(repo, true); err != nil {
 		t.Fatal(err)
 	}
 	if !AutonomyEnabled(app) {

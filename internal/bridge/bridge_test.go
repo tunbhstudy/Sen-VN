@@ -51,7 +51,7 @@ func TestRenderAgentsMDConciseAndComplete(t *testing.T) {
 		t.Errorf("expected AGENTS.md around ~15-45 lines, got %d lines:\n%s", len(lines), md)
 	}
 	for _, must := range []string{
-		"Sen-VN v1.10.0", "SSDS v1.1.0", "sen sdlc", "sen intake",
+		"Sen-VN v1.10.1", "SSDS v1.1.0", "sen sdlc", "sen intake",
 		"sen begin", "sen verify", "sen done", "systematic-debugging", "security-audit", "vn-law-check",
 	} {
 		if !strings.Contains(md, must) {
@@ -362,7 +362,15 @@ func TestExpressHooksRawMediaFFmpegGuardAndQuarantineStop(t *testing.T) {
 	if !strings.Contains(out.String(), `"deny"`) || !strings.Contains(out.String(), "tampering") {
 		t.Fatalf("expected tampered config.json to be denied, got: %s", out.String())
 	}
-	_ = bridge.WriteSignedRuntimeConfig(root, true, "video")
+	// v1.10.1 (H3): hooks no longer re-sign a tampered config; only the human repairs it with
+	// `sen status --repair-config`. The test re-signs directly and archives the tamper log, as that command does.
+	if err := bridge.WriteSignedRuntimeConfig(root, true, "video"); err == nil {
+		t.Fatalf("expected the hook-side writer to refuse re-signing a tampered config.json")
+	}
+	if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.3", TimeoutSeconds: 120, ExpressMode: true, DomainProfile: "video"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = bridge.ArchiveHarnessTamper(root)
 
 	for i := 0; i < 3; i++ {
 		_, _ = st.AppendEvidence("T-EXP", "go test ./...", "TEST", 0, 1, "fail")

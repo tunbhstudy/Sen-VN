@@ -45,8 +45,13 @@ func TestGateReasonPicksStrongestAcrossArgsAndSegments(t *testing.T) {
 
 // TestAutonomyCannotBeLoweredByEnvOrNestedProject kiểm tra SEN_AUTONOMY=off không hạ cấu hình đã ký, và dự án con thừa hưởng tự hành của dự án cha.
 func TestAutonomyCannotBeLoweredByEnvOrNestedProject(t *testing.T) {
+	isolateHarnessMirror(t)
 	parent := t.TempDir()
 	if err := workspace.SaveSignedConfig(parent, workspace.RuntimeConfig{Version: "1.3", Autonomy: "on"}); err != nil {
+		t.Fatal(err)
+	}
+	// v1.10.1 (H1): autonomy needs the signed config AND the signed out-of-workspace mirror (same nonce).
+	if err := RecordAutonomyMirror(parent, true); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SEN_AUTONOMY", "off")

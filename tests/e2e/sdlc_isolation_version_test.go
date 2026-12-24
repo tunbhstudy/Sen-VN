@@ -204,8 +204,16 @@ func TestSSDSSuite7_CrossSessionContinuityAndIndependentSSDSVersioning(t *testin
 	if !strings.Contains(sessWithNotice, "ssds_notice: pinned v1.0.0 (v2.0.0 available") {
 		t.Fatalf("expected non-intrusive ssds_notice for v2.0.0 in SessionStart, got:\n%s", sessWithNotice)
 	}
-	if out, code := runSen(t, dir, "", extraEnv, "init", "--express"); code != 0 {
-		t.Fatalf("re-running sen init --express failed:\n%s", out)
+	// v1.10.1 (Kiểm R1, P1): bật express là nới lỏng, binary từ chối `sen init --express` không có terminal; người dùng bật
+	// express (test ghi cấu hình ký như lời nhắc của người) rồi chạy lại `sen init`.
+	if out, code := runSen(t, dir, "", extraEnv, "init", "--express"); code == 0 || !strings.Contains(out, "interactive terminal") {
+		t.Fatalf("expected non-interactive sen init --express to be refused, got code=%d:\n%s", code, out)
+	}
+	if err := bridge.WriteSignedRuntimeConfig(dir, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := runSen(t, dir, "", extraEnv, "init"); code != 0 {
+		t.Fatalf("re-running sen init failed:\n%s", out)
 	}
 	assertSignedConfigSSDSVersion(t, dir, "1.0.0")
 	if out, code := runSen(t, dir, "", extraEnv, "sdlc", "gate", "P1"); code != 0 {
