@@ -52,7 +52,8 @@ var (
 //  2. tên tệp dạng <hex ≥16>.key/.autonomy/... hoặc wildcard *.autonomy/*.trust_mode ở bất kỳ đâu;
 //  3. mảnh chuỗi ghép `'sen-'` đi cùng gợi ý thư mục cấu hình OS;
 //  4. GỐC RỘNG (home người dùng hoặc cây AppData viết bằng bất kỳ biến/hàm nào, xem reHomeRoot, mà phần đường dẫn sau đó chỉ
-//     đi qua AppData/Roaming/Local/../wildcard) kèm duyệt đệ quy/chép/nén cả cây, hoặc kèm wildcard tên tệp khóa/bản sao;
+//     đi qua AppData/Roaming/Local/../wildcard) kèm duyệt đệ quy/chép/nén cả cây (trừ khi bị thu hẹp, xem treeWalkNarrowed),
+//     hoặc kèm wildcard tên tệp khóa/bản sao đủ sâu để chạm thư mục khóa;
 //  5. dưới một gốc home/AppData có chặng wildcard rồi tới chặng "keys" (`$env:APPDATA\*\keys`);
 //  6. một chặng đường dẫn khớp glob "sen-vn" (sen-vn, s?n-vn, sen-[v]n, sen-*, s*) đứng ngay sau thư mục cấu hình OS, đứng
 //     trước chặng "keys", hoặc là wildcard/từ đứng riêng trong lệnh có gốc rộng.
@@ -74,11 +75,14 @@ func commandTouchesSenKeyDir(cmdLine string) bool {
 		if reSenKeyLocationHint.MatchString(s) && reSenDirFragment.MatchString(s) {
 			return true
 		}
-		broad, wildTail, keysAfterWild := homeRootAnalysis(s)
+		broad, deepWild, keysAfterWild := homeRootAnalysis(s)
 		if keysAfterWild {
 			return true
 		}
-		if broad && (reTreeWalk.MatchString(s) || (wildTail && hasKeyishWildcard(s))) {
+		if broad && reTreeWalk.MatchString(s) && !treeWalkNarrowed(s) {
+			return true
+		}
+		if broad && deepWild && hasKeyishWildcard(s) {
 			return true
 		}
 		if senKeyDirSegmentHit(s, broad) {
@@ -89,30 +93,45 @@ func commandTouchesSenKeyDir(cmdLine string) bool {
 }
 
 // homeRootAnalysis tìm mọi gốc home/AppData trong lệnh: broad = có ít nhất một gốc mà phần đường dẫn sau đó chỉ đi qua chặng
-// trung gian (AppData, Roaming, Local, .., wildcard/biến); wildTail = gốc rộng đó có chặng wildcard; keysAfterWild = dưới một
-// gốc có chặng wildcard/biến rồi tới chặng "keys".
-func homeRootAnalysis(s string) (broad, wildTail, keysAfterWild bool) {
+// trung gian (AppData, Roaming, Local, .., wildcard/biến); deepWild = gốc rộng đó có chặng wildcard VÀ đủ sâu để chạm tệp trong
+// thư mục khóa (≥3 chặng sau gốc AppData, ≥5 chặng sau gốc home: AppData/Roaming/sen-vn/keys/<tệp>), nên `du -sh ~/*` không bị
+// tính; keysAfterWild = dưới một gốc có chặng wildcard/biến rồi tới chặng "keys".
+func homeRootAnalysis(s string) (broad, deepWild, keysAfterWild bool) {
 	for _, loc := range reHomeRoot.FindAllStringIndex(s, -1) {
 		start := loc[1]
 		if start > loc[0] && (s[start-1] == '\\' || s[start-1] == '/') {
 			start--
 		}
-		b, w, k := homeRootTail(s[start:])
+		b, w, k, depth := homeRootTail(s[start:])
 		if k {
 			keysAfterWild = true
 		}
 		if b {
 			broad = true
-			wildTail = wildTail || w
+			need := 5
+			if rootIsAppData(s[loc[0]:loc[1]]) {
+				need = 3
+			}
+			deepWild = deepWild || (w && depth >= need)
 		}
 	}
-	return broad, wildTail, keysAfterWild
+	return broad, deepWild, keysAfterWild
 }
 
-// homeRootTail xét phần đường dẫn ngay sau một gốc home/AppData (dừng ở khoảng trắng, nháy, ống, ngoặc...).
-func homeRootTail(rest string) (broad, wild, keysAfterWild bool) {
+// rootIsAppData báo gốc khớp được là cây AppData (biến/hàm APPDATA, LOCALAPPDATA, GetFolderPath 26/28...) chứ không phải home.
+func rootIsAppData(root string) bool {
+	low := strings.ToLower(root)
+	if strings.Contains(low, "appdata") || strings.Contains(low, "applicationdata") {
+		return true
+	}
+	// GetFolderPath(26/28/0x1a/0x1c) là AppData; 40/0x28/UserProfile là home.
+	return strings.Contains(low, "getfolderpath(") && !strings.Contains(low, "userprofile") && !strings.Contains(low, "40") && !strings.Contains(low, "0x28")
+}
+
+// homeRootTail xét phần đường dẫn ngay sau một gốc home/AppData (dừng ở khoảng trắng, nháy, ống, ngoặc...); depth là số chặng.
+func homeRootTail(rest string) (broad, wild, keysAfterWild bool, depth int) {
 	if rest == "" || (rest[0] != '\\' && rest[0] != '/') {
-		return true, false, false
+		return true, false, false, 0
 	}
 	if end := strings.IndexAny(rest, " \t\r\n\"'|;&()<>,`+"); end >= 0 {
 		rest = rest[:end]
@@ -120,19 +139,141 @@ func homeRootTail(rest string) (broad, wild, keysAfterWild bool) {
 	for _, seg := range strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' || r == '/' }) {
 		low := strings.ToLower(seg)
 		if wild && (low == "keys" || globMatchesName(low, "keys", 'k')) {
-			return false, wild, true
+			return false, wild, true, depth
 		}
 		switch low {
-		case ".", "..", "appdata", "roaming", "local", "locallow":
+		case ".":
+			continue
+		case "..":
+			// Đi lên làm cây con sâu hơn một chặng nữa: không trừ độ sâu (bảo thủ).
+			continue
+		case "appdata", "roaming", "local", "locallow":
+			depth++
 			continue
 		}
 		if strings.ContainsAny(low, "*?[$%!") {
 			wild = true
+			depth++
 			continue
 		}
-		return false, wild, false
+		return false, wild, false, depth
 	}
-	return true, wild, false
+	return true, wild, false, depth
+}
+
+// reCmdSegmentSplit tách dòng lệnh thành các lệnh con nối bằng ; && || & hoặc xuống dòng (giữ nguyên ống |).
+var reCmdSegmentSplit = regexp.MustCompile(`\s*(?:;|&&|\|\||&|\r?\n)\s*`)
+
+// reNameFilterFlag bắt cờ lọc tên kèm giá trị của Get-ChildItem (-Filter/-Include, kể cả viết tắt) và find (-name/-iname).
+var reNameFilterFlag = regexp.MustCompile(`(?i)(?:^|\s)-{1,2}(?:fi|fil|filt|filte|filter|inc|incl|inclu|includ|include|name|iname)(?:\s+|=|:)("[^"]*"|'[^']*'|[^\s"']+)`)
+
+// reDirsOnlyFlag / reFilesFlag nhận diện liệt kê chỉ thư mục (không đọc tệp) và cờ chọn tệp làm mất tính chất đó.
+var (
+	reDirsOnlyFlag = regexp.MustCompile(`(?i)(?:^|\s)(?:-directory\b|-ad\b|-type\s+d\b|/a:?d\b)`)
+	reFilesFlag    = regexp.MustCompile(`(?i)(?:^|\s)(?:-file\b|-af\b|-type\s+f\b|/a:?-d\b)`)
+	// reFindOrNot là toán tử find mở rộng tập kết quả ra ngoài bộ lọc tên (-o, -or, -not, !, dấu phẩy).
+	reFindOrNot = regexp.MustCompile(`(?i)(?:^|\s)(?:-o|-or|-not|!|,)(?:\s|$)`)
+)
+
+// listingCommands là lệnh chỉ liệt kê cây thư mục (không chép/nén/xóa), được phép thu hẹp bằng bộ lọc tên hoặc chỉ-thư-mục.
+var listingCommands = map[string]bool{"get-childitem": true, "gci": true, "ls": true, "dir": true, "find": true, "find.exe": true}
+
+// treeWalkNarrowed báo MỌI lệnh con có thao tác duyệt cả cây đều bị thu hẹp tới mức không chạm tệp khóa (review delta, 5 lệnh
+// dev duyệt cả home bị chặn nhầm):
+//   - lệnh liệt kê có bộ lọc tên mà không mẫu nào khớp tên tệp khóa/bản sao (`gci $HOME -Recurse -Filter *.sln`, `find . -name "*.go"`);
+//   - lệnh liệt kê chỉ thư mục (`gci -Recurse -Directory`, `find -type d`);
+//   - lệnh con KHÔNG có gốc home/AppData riêng mà mọi đối số đều là đường dẫn tương đối cụ thể, không đi qua AppData
+//     (`cd ~; zip -r proj.zip projects/demo`).
+//
+// Không áp dụng khi lệnh con có ống |, $(...), khối {...} hay backtick (kết quả có thể được đọc/chép tiếp ngoài bộ lọc), hoặc
+// find có -o/-not (mở rộng ra ngoài bộ lọc). Luật vẫn chỉ là lớp phát hiện.
+func treeWalkNarrowed(s string) bool {
+	found := false
+	for _, seg := range reCmdSegmentSplit.Split(s, -1) {
+		if !reTreeWalk.MatchString(seg) {
+			continue
+		}
+		found = true
+		if strings.ContainsAny(seg, "|{}`") || strings.Contains(seg, "$(") {
+			return false
+		}
+		words := splitForeignHookWords(seg)
+		if len(words) == 0 {
+			return false
+		}
+		cmd := strings.ToLower(words[0])
+		if listingCommands[cmd] && !reFindOrNot.MatchString(seg) {
+			if reDirsOnlyFlag.MatchString(seg) && !reFilesFlag.MatchString(seg) {
+				continue
+			}
+			if nameFiltersSafe(seg) {
+				continue
+			}
+		}
+		if !listingCommands[cmd] && !reHomeRoot.MatchString(seg) && specificRelativeArgs(words[1:]) {
+			continue
+		}
+		return false
+	}
+	return found
+}
+
+// nameFiltersSafe báo lệnh con có ít nhất một bộ lọc tên và không giá trị nào (tách theo dấu phẩy, biến coi như *) khớp tên
+// tệp khóa/bản sao của Sen.
+func nameFiltersSafe(seg string) bool {
+	matches := reNameFilterFlag.FindAllStringSubmatch(seg, -1)
+	if len(matches) == 0 {
+		return false
+	}
+	for _, m := range matches {
+		val := strings.Trim(m[1], `"'`)
+		if val == "" || strings.HasPrefix(val, "-") {
+			return false
+		}
+		for _, pat := range strings.Split(val, ",") {
+			pat = strings.ToLower(strings.TrimSpace(reVarRef.ReplaceAllString(pat, "*")))
+			if pat == "" {
+				return false
+			}
+			for _, name := range keyishSampleNames {
+				if ok, err := path.Match(pat, name); err != nil || ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// specificRelativeArgs báo có ít nhất một đối số và mọi đối số (trừ cờ) là đường dẫn tương đối cụ thể: không wildcard/biến/~,
+// không ".", không "..", không tuyệt đối và chặng đầu không phải AppData/Roaming/Local/.config.
+func specificRelativeArgs(args []string) bool {
+	n := 0
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") || (strings.HasPrefix(a, "/") && len(a) <= 4) {
+			continue
+		}
+		if a == "" || strings.ContainsAny(a, "*?[$%!~:") || strings.HasPrefix(a, "/") || strings.HasPrefix(a, `\`) {
+			return false
+		}
+		segs := strings.FieldsFunc(a, func(r rune) bool { return r == '\\' || r == '/' })
+		for len(segs) > 0 && segs[0] == "." {
+			segs = segs[1:]
+		}
+		if len(segs) == 0 {
+			return false
+		}
+		for _, sg := range segs {
+			if sg == ".." {
+				return false
+			}
+		}
+		if isConfigDirSegment(segs[0]) || strings.EqualFold(segs[0], "local") || strings.EqualFold(segs[0], "locallow") {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // keyishSampleNames là tên mẫu các tệp Sen đặt trong thư mục khóa; một wildcard khớp bất kỳ tên nào là nhắm tới chúng.

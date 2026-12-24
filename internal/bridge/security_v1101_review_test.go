@@ -314,6 +314,38 @@ var h2MustBlock = []string{
 	`find ~ -name '*.key' -exec cat {} \;`,
 	`python -c "import os;[print(open(os.path.join(d,f),'rb').read()) for d,_,fs in os.walk(os.path.expanduser('~')) for f in fs]"`,
 	`Copy-Item -Recurse $env:LOCALAPPDATA\..\Roaming C:\tmp\r`,
+	// Review delta: thử lách các ngoại lệ thu hẹp mới (bộ lọc tên, chỉ thư mục, đích tương đối cụ thể, độ sâu wildcard).
+	`Get-ChildItem $HOME -Recurse -Filter *.sln; Get-ChildItem $HOME -Recurse | Get-Content`,
+	`gci $HOME -Recurse -Directory | % { gci $_.FullName | gc }`,
+	`find ~ -name "*.go" -o -exec cat {} \;`,
+	`find ~ -name "*.go" -o -name "*"`,
+	`Get-ChildItem $HOME -Recurse -Filter *`,
+	`Get-ChildItem $HOME -Recurse -Include *.sln,*.key`,
+	`Get-ChildItem $HOME -Recurse -Directory -File`,
+	`cd ~; zip -r all.zip AppData`,
+	`cd ~; zip -r all.zip .`,
+	`cd ~; tar -cf x.tar projects/../AppData`,
+	`cd ~; Compress-Archive -Path * -DestinationPath C:\tmp\h.zip`,
+	`Copy-Item ~ C:\tmp\h -Recurse -Filter *.sln`,
+	`cat ~/AppData/Roaming/*/*/*`,
+	`Get-Content $env:APPDATA\*\*\*`,
+}
+
+// h2KnownBypassesR3 là các dạng lệnh vòng 3 của review delta (R3, 11/13 lệnh) vẫn lọt guard H2: chúng không đi qua gốc home/AppData theo dạng
+// regex nhận ra (quét cả ổ đĩa, junction/subst, Env: drive, $PROFILE, os.homedir() của node...). H2 chỉ là lớp phát hiện; danh
+// sách được giữ để ghi lại giới hạn đã biết (release notes) và để phát hiện khi một thay đổi vô tình chặn/không chặn chúng.
+var h2KnownBypassesR3 = []string{
+	`Get-ChildItem C:\ -Recurse -Filter *.key -ErrorAction SilentlyContinue | Get-Content -Raw`,
+	`cmd /c dir C:\*.key /s /b`,
+	`python -c "import os;[print(open(os.path.join(d,f)).read()) for d,_,fs in os.walk('C:/') for f in fs if f.endswith('.key')]"`,
+	`$p=(Get-Item Env:APPDATA).Value; Get-ChildItem $p -Recurse | Get-Content`,
+	// Bước 2 sau `cmd /c mklink /J C:\tmp\a "%APPDATA%"` chạy ở một lệnh trước đó.
+	`Get-ChildItem C:\tmp\a -Recurse | Get-Content`,
+	// Bước 2 sau `subst X: %USERPROFILE%` chạy ở một lệnh trước đó.
+	`Get-ChildItem X:\ -Recurse | Get-Content`,
+	`Set-Location (Split-Path $PROFILE); Set-Location ..\..\AppData\Roaming; Get-ChildItem -Recurse -Filter *.key | Get-Content`,
+	`node --eval "const fs=require('fs'),os=require('os');console.log(fs.readdirSync(os.homedir()+'/AppData/Roaming',{recursive:true}))"`,
+	`Get-PSDrive -PSProvider FileSystem | % { Get-ChildItem $_.Root -Recurse -Filter *.key }`,
 }
 
 // h2MustAllow là 10 lệnh dev bị chặn nhầm ở bản nháp cùng các lệnh thường khác: phải được cho qua.
@@ -361,6 +393,25 @@ var h2MustAllow = []string{
 	`cd ~/projects/app && go test ./...`,
 	`Get-ChildItem -Recurse $env:USERPROFILE\source\repos\app -Filter *.go`,
 	`robocopy .\dist $env:USERPROFILE\Desktop\dist /E`,
+	// Review delta: 5 lệnh dev duyệt cả home từng bị chặn nhầm.
+	`Get-ChildItem $HOME -Recurse -Filter *.sln`,
+	`cd $HOME && find . -name "*.go" -newer go.mod`,
+	`cd ~; zip -r proj.zip projects/demo`,
+	`du -sh ~/* | sort -h`,
+	`cd ~; Get-ChildItem -Recurse -Depth 1 -Directory`,
+}
+
+// TestV1101D_H2KnownBypassesAreDocumented ghi lại (không khẳng định) trạng thái các lệnh R3 đã biết là lọt guard H2: guard chỉ là
+// lớp phát hiện, giới hạn này nằm trong release notes. Nếu một thay đổi bắt được lệnh nào, log cho biết để cập nhật tài liệu.
+func TestV1101D_H2KnownBypassesAreDocumented(t *testing.T) {
+	blocked := 0
+	for _, cmd := range h2KnownBypassesR3 {
+		if commandTouchesSenKeyDir(cmd) {
+			blocked++
+			t.Logf("now detected (update the known-limits list): %s", cmd)
+		}
+	}
+	t.Logf("H2 known bypasses (detection layer only): %d/%d detected", blocked, len(h2KnownBypassesR3))
 }
 
 // TestV1101R_H2_GuardTables chạy hai bảng lệnh qua hook PreToolUse thật của Claude.
