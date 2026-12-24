@@ -529,6 +529,83 @@ func TestV1101R_L3_ReplayOldValidConfigIsDetected(t *testing.T) {
 	}
 }
 
+// writeConfigLikeV1100 mô phỏng binary v1.10.0 lưu config: ký J/S/H hợp lệ bằng khóa dự án, KHÔNG có số thế hệ và KHÔNG cập
+// nhật bản sao đã ký ngoài workspace (v1.10.0 không biết hai thứ này).
+func writeConfigLikeV1100(t *testing.T, root string, mutate func(*workspace.RuntimeConfig)) {
+	t.Helper()
+	cfg, _, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(cfg)
+	cfg.ConfigGeneration = 0
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, '\n')
+	if strings.Contains(string(raw), "config_generation") {
+		t.Fatal("setup: a v1.10.0 config has no generation field")
+	}
+	key, err := workspace.EnsureProjectHMACKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreConfig(t, root, configTrio{raw, []byte(sha256Hex(raw) + "\n"), []byte(workspace.ComputeHMAC(raw, key) + "\n")})
+}
+
+// TestOlderBinaryWriteIsNotReportedAsReplay (review delta, test 4 / D2): v1.10.1 lưu config (có bản sao ký), rồi binary v1.10.0
+// (hook cũ còn trên PATH) ghi config hợp lệ mới hơn mà không cập nhật bản sao -> phải được chấp nhận như lần nâng cấp đầu, không
+// báo replayed/OLDER, không ghi tamper; lần lưu kế tiếp của v1.10.1 nối tiếp thế hệ; phát lại bộ config cũ của v1.10.1 vẫn bị bắt.
+func TestOlderBinaryWriteIsNotReportedAsReplay(t *testing.T) {
+	root := newProject(t)
+	setAutonomyLikeHuman(t, root, false, workspace.RuntimeConfig{GovernanceMode: "personal", TimeoutSeconds: 120})
+	bak, _, err := workspace.ReadSignedConfigBackup(root)
+	if err != nil || bak.ConfigGeneration < 1 {
+		t.Fatalf("a v1.10.1 save must write a signed backup with a generation, got %+v %v", bak, err)
+	}
+
+	writeConfigLikeV1100(t, root, func(c *workspace.RuntimeConfig) { c.GovernanceMode = "enterprise" })
+	cfg, _, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		t.Fatalf("a config written by v1.10.0 must be accepted as the first upgrade, got %v", err)
+	}
+	if cfg.GovernanceMode != "enterprise" {
+		t.Fatalf("the newer v1.10.0 value must be used, got %q", cfg.GovernanceMode)
+	}
+	_ = AutonomyEnabled(root)
+	if HarnessTamperEvents(root) != 0 || AutonomyStateUnverifiable(root) {
+		t.Fatal("a v1.10.0 write must not be recorded as tamper or make the autonomy state unverifiable")
+	}
+	for _, c := range RunDoctor(root).Checks {
+		if c.Name == "Signed Config" && c.Status == "FAIL" {
+			t.Fatalf("doctor must not FAIL the signed config after a v1.10.0 write: %s", c.Detail)
+		}
+	}
+
+	// v1.10.1 lưu tiếp: thế hệ lớn hơn bản sao cũ, bản sao được cập nhật.
+	cfg.TimeoutSeconds = 300
+	if err := workspace.SaveSignedConfig(root, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	newBak, _, err := workspace.ReadSignedConfigBackup(root)
+	if err != nil || newBak.ConfigGeneration <= bak.ConfigGeneration || newBak.GovernanceMode != "enterprise" {
+		t.Fatalf("the next v1.10.1 save must continue the generation and keep the upgrade value, got %+v %v", newBak, err)
+	}
+
+	// Phát lại một bộ config do v1.10.1 ký trước đó vẫn là phát lại.
+	old := snapshotConfig(t, root)
+	cfg2, _, _ := workspace.VerifySignedConfig(root)
+	cfg2.GovernanceMode = "personal"
+	if err := workspace.SaveSignedConfig(root, *cfg2); err != nil {
+		t.Fatal(err)
+	}
+	restoreConfig(t, root, old)
+	if _, _, err := workspace.VerifySignedConfig(root); !errors.Is(err, workspace.ErrConfigReplayed) {
+		t.Fatalf("replaying an older v1.10.1 config must still be detected, got %v", err)
+	}
+}
+
 // TestV1101R_L5_AcknowledgedForeignHooksAreNotTamper (review lần 2, L5): hook không phải của Sen do người dùng tự cài (vd.
 // Orca trong cấu hình Claude toàn cục) được ghi nhận ở `sen init` của người dùng thì không còn là tamper; agent không ghi nhận
 // được; hook lạ mới/bị sửa, tệp ghi nhận bị sửa và hook Sen bị thay vẫn bị phát hiện.

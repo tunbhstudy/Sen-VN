@@ -4,6 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -237,6 +240,42 @@ func TestRepairConfigAfterReplayUsesSignedBackup(t *testing.T) {
 	got, _, err := workspace.VerifySignedConfig(dir)
 	if err != nil || got.GovernanceMode != "enterprise" {
 		t.Fatalf("expected the strict backup values after repair, got %+v err=%v", got, err)
+	}
+}
+
+// TestRepairConfigKeepsConfigWrittenByOlderSen (review delta, D2): binary v1.10.0 ghi config hợp lệ (không số thế hệ, không
+// cập nhật bản sao) -> status/doctor không báo replay, và repair-config của người lấy chính config hiện tại làm nền (không làm
+// mất thay đổi của người bằng cách quay về bản sao cũ).
+func TestRepairConfigKeepsConfigWrittenByOlderSen(t *testing.T) {
+	dir := signedProject(t)
+	stubHuman(t, true, nil)
+	cfg, _, err := workspace.VerifySignedConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ProjectVerifyCmd = []string{"go", "test", "./pkg/..."}
+	cfg.ConfigGeneration = 0
+	raw, _ := json.MarshalIndent(cfg, "", "  ")
+	raw = append(raw, '\n')
+	key, err := workspace.EnsureProjectHMACKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.json"), raw, 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.sha256"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.hmac"), []byte(workspace.ComputeHMAC(raw, key)+"\n"), 0o600)
+
+	if code, out := runSenCmd(dir, "doctor"); strings.Contains(out, "replayed") || strings.Contains(out, "OLDER") {
+		t.Fatalf("doctor must not report a v1.10.0 write as replay, code=%d out=%s", code, out)
+	}
+	code, out := runSenCmd(dir, "status", "--repair-config")
+	if code != 0 || !strings.Contains(out, "current .sen/config.json (signature valid)") {
+		t.Fatalf("repair must use the current validly signed config as its base, code=%d out=%s", code, out)
+	}
+	got, _, err := workspace.VerifySignedConfig(dir)
+	if err != nil || strings.Join(got.ProjectVerifyCmd, " ") != "go test ./pkg/..." {
+		t.Fatalf("the human's change written by v1.10.0 must survive repair, got %+v err=%v", got, err)
 	}
 }
 

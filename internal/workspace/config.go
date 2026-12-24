@@ -43,6 +43,9 @@ type RuntimeConfig struct {
 	Autonomy string `json:"autonomy,omitempty"`
 	// AutonomyNonce là mã ngẫu nhiên sinh mỗi lần người dùng chạy `sen status --autonomy`; bản sao ngoài workspace phải mang đúng mã này (bản sao cũ của lần bật trước không khớp cấu hình hiện tại).
 	AutonomyNonce string `json:"autonomy_nonce,omitempty"`
+	// ConfigGeneration là số thế hệ do SaveSignedConfig tự tăng ở mỗi lần lưu (giá trị của bên gọi bị bỏ qua). Nó phân biệt
+	// config cũ hơn bị chép lại (thế hệ thấp hơn bản sao đã ký) với config do Sen v1.10.0 ghi (không có trường này).
+	ConfigGeneration int64 `json:"config_generation,omitempty"`
 }
 
 // NormalizeResponseLanguage chuẩn hóa tùy chọn ngôn ngữ phản hồi (auto|vi|en) dùng cho chỉ thị chống lãng quên tại hook.
@@ -412,7 +415,8 @@ func verifySignedConfigOnce(root string) (*RuntimeConfig, bool, error) {
 		return nil, true, fmt.Errorf(".sen/config.json HMAC signature mismatch (tampering detected)")
 	}
 	// Chống phát lại bộ 3 tệp cũ hợp lệ: bản sao đã ký ngoài workspace luôn được ghi (trong cùng khóa) ngay sau mỗi lần lưu,
-	// nên config.json phải trùng từng byte với nó. Dự án nâng cấp từ v1.10.0 chưa có bản sao thì bỏ qua bước này.
+	// nên config.json phải trùng nó, trừ khi do Sen cũ hơn ghi (không có số thế hệ) hoặc mang thế hệ mới hơn. Dự án nâng cấp
+	// từ v1.10.0 chưa có bản sao thì bỏ qua bước này.
 	if err := checkConfigMatchesSignedBackup(root, raw, key); err != nil {
 		return nil, true, err
 	}
@@ -431,11 +435,6 @@ func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 	if err := os.MkdirAll(senDir, 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
 	// Lấy khóa trước khi ghi: không xác định được thư mục khóa thì không ghi gì (tránh để lại config không có chữ ký).
 	key, err := EnsureProjectHMACKey(root)
 	if err != nil {
@@ -446,6 +445,14 @@ func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 		return err
 	}
 	defer release()
+	// Số thế hệ mới luôn lớn hơn mọi thế hệ đã thấy (bản sao đã ký, config trên đĩa, giá trị bên gọi), tính trong khóa ghi
+	// nên hai lần lưu không bao giờ trùng thế hệ (review delta, D2).
+	cfg.ConfigGeneration = nextConfigGeneration(root, cfg.ConfigGeneration)
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
 	if err := WriteFileAtomic(filepath.Join(senDir, "config.json"), data, 0o644); err != nil {
 		return err
 	}
@@ -513,11 +520,52 @@ func ReadSignedConfigBackup(root string) (*RuntimeConfig, []byte, error) {
 	return &cfg, raw, nil
 }
 
-// ErrConfigReplayed báo .sen/config.json có chữ ký hợp lệ nhưng không phải bản đã lưu gần nhất (bộ 3 tệp cũ bị chép lại).
-var ErrConfigReplayed = errors.New(".sen/config.json is a validly signed but OLDER config than the last signed save (replayed config, tampering detected)")
+// configGenerationOf đọc số thế hệ trong JSON cấu hình (0 khi vắng hoặc không đọc được, tức do Sen trước v1.10.1 ghi).
+func configGenerationOf(raw []byte) int64 {
+	var g struct {
+		ConfigGeneration int64 `json:"config_generation"`
+	}
+	if json.Unmarshal(raw, &g) != nil || g.ConfigGeneration < 0 {
+		return 0
+	}
+	return g.ConfigGeneration
+}
 
-// checkConfigMatchesSignedBackup đối chiếu config.json với bản sao đã ký ngoài workspace: vắng bản sao -> bỏ qua (dự án cũ);
-// bản sao hỏng chữ ký -> tamper; nội dung khác -> ErrConfigReplayed.
+// nextConfigGeneration trả về thế hệ kế tiếp: lớn hơn thế hệ của bản sao ngoài workspace, của config trên đĩa và của bên gọi.
+// Chữ ký không được kiểm ở đây: số thế hệ bị thổi phồng chỉ làm thế hệ kế tiếp lớn hơn, không hạ được kiểm tra phát lại.
+func nextConfigGeneration(root string, callerGen int64) int64 {
+	top := callerGen
+	if raw, err := os.ReadFile(filepath.Join(root, ".sen", "config.json")); err == nil {
+		if g := configGenerationOf(raw); g > top {
+			top = g
+		}
+	}
+	if path, err := ConfigBackupPath(root); err == nil {
+		if blob, rErr := os.ReadFile(path); rErr == nil {
+			if nl := bytes.IndexByte(blob, '\n'); nl >= 0 {
+				if g := configGenerationOf(blob[nl+1:]); g > top {
+					top = g
+				}
+			}
+		}
+	}
+	if top < 0 {
+		top = 0
+	}
+	return top + 1
+}
+
+// ErrConfigReplayed báo .sen/config.json có chữ ký hợp lệ nhưng mang số thế hệ không mới hơn bản đã lưu gần nhất (bộ 3 tệp
+// cũ hơn bị chép lại).
+var ErrConfigReplayed = errors.New(".sen/config.json is validly signed but differs from the last signed save and carries an older or equal config generation (an older signed config was copied back: replayed config, tampering detected)")
+
+// checkConfigMatchesSignedBackup đối chiếu config.json với bản sao đã ký ngoài workspace:
+//   - vắng bản sao -> bỏ qua (dự án chưa từng được v1.10.1 lưu);
+//   - bản sao hỏng chữ ký/định dạng -> tamper;
+//   - trùng từng byte -> hợp lệ;
+//   - khác nội dung: config KHÔNG có số thế hệ là do Sen cũ hơn (v1.10.0) ghi -> chấp nhận như lần nâng cấp đầu, không phải
+//     phát lại (review delta, D2); thế hệ lớn hơn bản sao (lần lưu bị ngắt trước khi kịp ghi bản sao) -> hợp lệ; thế hệ nhỏ
+//     hơn hoặc bằng mà nội dung khác -> ErrConfigReplayed.
 func checkConfigMatchesSignedBackup(root string, raw, key []byte) error {
 	path, err := ConfigBackupPath(root)
 	if err != nil {
@@ -538,10 +586,14 @@ func checkConfigMatchesSignedBackup(root string, raw, key []byte) error {
 	if !VerifyHMAC(configBackupPayload(root, bak), key, sig) {
 		return fmt.Errorf("signed config backup HMAC mismatch (tampering detected)")
 	}
-	if !bytes.Equal(bak, raw) {
-		return ErrConfigReplayed
+	if bytes.Equal(bak, raw) {
+		return nil
 	}
-	return nil
+	gotGen := configGenerationOf(raw)
+	if gotGen == 0 || gotGen > configGenerationOf(bak) {
+		return nil
+	}
+	return ErrConfigReplayed
 }
 
 // ConfigBackupExists báo bản sao cấu hình ngoài workspace còn tồn tại (không cần chữ ký hợp lệ: chỉ dùng làm dấu vết dự án cũ).
