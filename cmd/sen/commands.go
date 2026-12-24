@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/developerfs0110/Sen-VN/internal/bridge"
@@ -585,6 +586,38 @@ func cmdIntake(cwd string, args []string, stdout io.Writer) error {
 // applyRuleIntake xử lý thêm mới, thay thế (--replace) hoặc xóa (--delete) luật dự án trong giới hạn <= 20 luật.
 func applyRuleIntake(st *storage.Store, deleteID, replaceID int64, ruleText, quote, glob string, stdout io.Writer) (bool, error) {
 	did := false
+	// Review P1/P2 (B2): rule là guardrail người đặt; bảng rules không lưu nguồn gốc (agent cũng thêm được rule kèm --quote tùy ý),
+	// nên không tách được rule của người một cách tin cậy. Vì vậy MỌI xóa/thay rule là nới lỏng: cần người ở terminal + mã.
+	// Thêm rule mới thì không cần xác nhận.
+	if deleteID > 0 || (replaceID > 0 && strings.TrimSpace(ruleText) != "") {
+		rules, err := st.ListRules()
+		if err != nil {
+			return false, err
+		}
+		var changes []string
+		for _, id := range []int64{deleteID, replaceID} {
+			if id <= 0 || (id == replaceID && strings.TrimSpace(ruleText) == "") {
+				continue
+			}
+			found := false
+			for _, r := range rules {
+				if r.ID == id {
+					found = true
+					verb := "deleted"
+					if id == replaceID && id != deleteID {
+						verb = "replaced by " + strconv.Quote(strings.TrimSpace(ruleText))
+					}
+					changes = append(changes, fmt.Sprintf("project rule #%d %q %s", id, r.RuleText, verb))
+				}
+			}
+			if !found {
+				return false, fmt.Errorf("rule #%d not found", id)
+			}
+		}
+		if err := requireHumanForLoosening("`sen intake --delete/--replace`", changes); err != nil {
+			return false, err
+		}
+	}
 	if deleteID > 0 {
 		if err := st.DeleteRule(deleteID); err != nil {
 			return false, err

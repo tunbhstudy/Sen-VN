@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -365,6 +366,80 @@ func TestFakeUserPromptPayloadCannotEnableExpressOnEnterprise(t *testing.T) {
 			t.Fatalf("personal WF_FAST project keeps prompt-enabled express, express=%v out=%s", expressOn(t, dir), out)
 		}
 	})
+}
+
+// projectRules đọc danh sách rule dự án hiện có.
+func projectRules(t *testing.T, dir string) []storage.Rule {
+	t.Helper()
+	st, err := storage.Open(filepath.Join(dir, ".sen", "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rules, err := st.ListRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules
+}
+
+// TestRuleDeleteReplaceNeedsHuman (review P1/P2, B2): xóa hoặc thay rule dự án (guardrail người đặt) cần người ở terminal và mã;
+// bảng rule không lưu nguồn gốc nên mọi delete/replace đều qua cổng. Thêm rule mới vẫn chạy được không cần TTY.
+func TestRuleDeleteReplaceNeedsHuman(t *testing.T) {
+	dir := initFollowupProject(t)
+	calls := stubHuman(t, false, nil)
+	if code, out := runSenCmd(dir, "intake", "--rule", "never touch prod", "--quote", "đừng bao giờ đụng prod"); code != 0 {
+		t.Fatalf("adding a rule must not need a human, code=%d out=%s", code, out)
+	}
+	rules := projectRules(t, dir)
+	if len(rules) != 1 || rules[0].RuleText != "never touch prod" {
+		t.Fatalf("expected the human rule, got %+v", rules)
+	}
+	id := strconv.FormatInt(rules[0].ID, 10)
+	for _, args := range [][]string{
+		{"intake", "--rule", "x", "--delete", id},
+		{"intake", "--delete=" + id},
+		{"intake", "--rule", "anything goes", "--replace", id},
+	} {
+		code, out := runSenCmd(dir, args...)
+		if code == 0 || !strings.Contains(out, "interactive terminal") || !strings.Contains(out, "never touch prod") {
+			t.Fatalf("agent without a terminal must not run %v, code=%d out=%s", args, code, out)
+		}
+		if got := projectRules(t, dir); len(got) != 1 || got[0].RuleText != "never touch prod" {
+			t.Fatalf("refused %v must leave the rule intact, got %+v", args, got)
+		}
+	}
+	if code, out := runSenCmd(dir, "intake", "--delete", "999"); code == 0 || !strings.Contains(out, "not found") {
+		t.Fatalf("deleting a missing rule must fail with not found, code=%d out=%s", code, out)
+	}
+	if code, out := runSenCmd(dir, "intake", "--rule", "log every deploy"); code != 0 || len(projectRules(t, dir)) != 2 {
+		t.Fatalf("adding another rule must still work without a terminal, code=%d out=%s", code, out)
+	}
+	if *calls != 0 {
+		t.Fatal("no challenge without a terminal")
+	}
+	// Người ở terminal: sai mã bị từ chối; đúng mã thì thay rồi xóa được, mỗi lệnh một mã.
+	stubHuman(t, true, errors.New("refused: challenge failed"))
+	if code, _ := runSenCmd(dir, "intake", "--delete", id); code == 0 || len(projectRules(t, dir)) != 2 {
+		t.Fatal("a wrong code must keep the rule")
+	}
+	calls = stubHuman(t, true, nil)
+	if code, out := runSenCmd(dir, "intake", "--rule", "never touch prod without review", "--replace", id); code != 0 || *calls != 1 {
+		t.Fatalf("the human may replace a rule with a code, code=%d calls=%d out=%s", code, *calls, out)
+	}
+	if code, out := runSenCmd(dir, "intake", "--delete", id); code != 0 || *calls != 2 || len(projectRules(t, dir)) != 1 {
+		t.Fatalf("the human may delete a rule with a code, code=%d calls=%d out=%s", code, *calls, out)
+	}
+	// Lớp hook: delete/replace có lý do cổng để IDE hỏi; thêm rule thì không.
+	if r := bridge.SenArgsGateReason([]string{"intake", "--rule", "x", "--delete", "1"}); !strings.Contains(r, "Rule Gate") {
+		t.Fatalf("hook must ask for --delete, got %q", r)
+	}
+	if r := bridge.SenArgsGateReason([]string{"intake", "--rule", "y", "--replace=2"}); !strings.Contains(r, "Rule Gate") {
+		t.Fatalf("hook must ask for --replace, got %q", r)
+	}
+	if r := bridge.SenArgsGateReason([]string{"intake", "--rule", "z", "--quote", "--delete"}); r != "" {
+		t.Fatalf("adding a rule (free-text quote) must not be gated, got %q", r)
+	}
 }
 
 // writeValidGenerationlessConfig ghi config hợp lệ chữ ký nhưng không có số thế hệ (như Sen v1.10.0 ghi) sau khi sửa bởi mutate.

@@ -295,6 +295,7 @@ func SenArgsGateReasons(rest []string) []string {
 	sawMission := false
 	sawUninstall := false
 	sawArchive := false
+	sawIntake := false
 	skipNext := false
 	for j, arg := range rest {
 		clean := normalizeShellToken(arg)
@@ -325,6 +326,14 @@ func SenArgsGateReasons(rest []string) []string {
 		if clean == "archive" {
 			sawArchive = true
 			continue
+		}
+		// Xóa hoặc thay rule dự án (guardrail người đặt) qua `sen intake --delete/--replace` cần người duyệt (review P1/P2, B2).
+		if clean == "intake" {
+			sawIntake = true
+			continue
+		}
+		if sawIntake && (matchesBoolFlag(clean, "delete") || matchesBoolFlag(clean, "replace")) {
+			out = append(out, "Sen Rule Gate: Human confirmation required before deleting or replacing a project rule via `sen intake --delete/--replace`.")
 		}
 		if sawArchive && (clean == "config" || clean == "schedule") {
 			out = append(out, "Sen Archive Gate: Human confirmation required — AI agent cannot modify archive cloud config or OS scheduler via `sen archive "+clean+"`.")

@@ -35,7 +35,9 @@ All notable changes to **Sen-VN** are documented in this file.
 
   Express can no longer be enabled by piping a fake hook payload (P1/P2 review, B1):
   - The PreToolUse guard denies any shell command that runs `sen ... --hook`, whether piped, by path, through `go run ./cmd/sen`, or wrapped in powershell/cmd/sh/iex/Start-Process. Only the harness calls hooks.
-  - The UserPromptSubmit express phrase no longer turns express on for an enterprise project or a WF_STANDARD/WF_CRITICAL tier. It only prints a `[SEN EXPRESS]` hint to run `sen status --express` in a terminal. `--set-timeout`, per-run bypass flags and SDLC approvals keep their v1.10.0 gates (documented). Three locked e2e tests that relied on an agent enabling express or Trust-Once now assert the refusal; see `docs/v1.10.1-locked-tests.patch`.
+  - The UserPromptSubmit express phrase no longer turns express on for an enterprise project or a WF_STANDARD/WF_CRITICAL tier. It only prints a `[SEN EXPRESS]` hint to run `sen status --express` in a terminal.
+
+  Deleting or replacing a project rule (`sen intake --delete`, `--rule ... --replace`) now needs the human at a terminal with the console code, and the hook asks too (P1/P2 review, B2). The rules table does not record who created a rule, so every delete or replace is gated. Adding a rule is not. `--set-timeout`, per-run bypass flags and SDLC approvals keep their v1.10.0 gates (documented). Three locked e2e tests that relied on an agent enabling express or Trust-Once now assert the refusal; see `docs/v1.10.1-locked-tests.patch`.
 - Tests: the test suites isolate the home directory (in-process override, and `SEN_TEST_HOME_DIR` for the `-tags=sentest` binary), so Claude Code hooks of other tools on the developer machine no longer fail the suites. `bin/` build output is gitignored.
 
 ## [1.10.0] - 2026-12-19
