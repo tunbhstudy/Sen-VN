@@ -163,6 +163,16 @@ func cmdInit(cwd string, args []string, stdout io.Writer) error {
 	if hErr != nil {
 		return hErr
 	}
+	// Người dùng ở terminal thật ghi nhận các hook không phải của Sen đang có (vd. hook của Orca trong cấu hình Claude toàn cục)
+	// để chúng không bị coi là tamper; hook lạ mới/bị sửa sau thời điểm này vẫn bị phát hiện. Agent chạy init thì không đổi gì.
+	if acked, aErr := bridge.AcknowledgeForeignHooks(root); aErr != nil {
+		fmt.Fprintf(stdout, "warning: cannot record acknowledged non-Sen hooks: %v\n", aErr)
+	} else if len(acked) > 0 {
+		fmt.Fprintf(stdout, "Acknowledged %d non-Sen hook(s) present now (they will not be reported as tamper; any new or changed one will):\n", len(acked))
+		for _, l := range acked {
+			fmt.Fprintf(stdout, "  - %s\n", l)
+		}
+	}
 	// Chỉ người dùng ở terminal thật (ngoài mission) mới xóa được nhật ký can thiệp hook; agent chạy lại init chỉ khôi phục hook, không xóa dấu vết.
 	reportHarnessTamperClear(root, len(wired) > 0, stdout)
 	if len(touched) > 0 {

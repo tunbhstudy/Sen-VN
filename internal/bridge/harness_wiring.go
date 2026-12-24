@@ -2,6 +2,8 @@
 package bridge
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -252,20 +254,7 @@ func CheckHarnessWiring(root string) []string {
 		problems = append(problems, shadowingSenProblems(root)...)
 	}
 	// Bước 3: Cấu hình Claude (dự án, settings.local.json và toàn cục ~/.claude khi đã nối hook) không được tắt hook, tự đặt biến SEN_* hay thêm hook lạ vượt quyền.
-	claudeFiles := []string{filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".claude", "settings.local.json")}
-	if len(recorded) > 0 {
-		var claudeDirs []string
-		if home, err := harnessUserHome(); err == nil && home != "" {
-			claudeDirs = append(claudeDirs, filepath.Join(home, ".claude"))
-		}
-		if d := envConfigDir("CLAUDE_CONFIG_DIR"); d != "" {
-			claudeDirs = append(claudeDirs, d)
-		}
-		for _, d := range claudeDirs {
-			claudeFiles = append(claudeFiles, filepath.Join(d, "settings.json"), filepath.Join(d, "settings.local.json"))
-		}
-	}
-	for _, path := range claudeFiles {
+	for _, path := range claudeSettingsPaths(root, len(recorded) > 0) {
 		problems = append(problems, claudeSettingsProblems(root, path, len(recorded) > 0)...)
 	}
 	// Bước 4: Khi đã nối Codex, hooks.json không có hook PreToolUse lạ và config.toml (dự án và toàn cục) không tắt hook.
@@ -328,28 +317,201 @@ func claudeSettingsProblems(root, path string, wired bool) []string {
 	return out
 }
 
-// foreignHookProblems báo hook PreToolUse không phải của Sen (có thể sửa lệnh/updatedInput sau khi Sen duyệt) và mọi hook PermissionRequest (có thể tự duyệt force_ask của Sen).
-func foreignHookProblems(root, rel string, doc map[string]any, harness string) []string {
+// foreignHook là một hook không phải của Sen (PreToolUse lạ hoặc PermissionRequest) kèm vân tay để người dùng ghi nhận.
+type foreignHook struct {
+	fp, problem, label string
+}
+
+// foreignHookEntries liệt kê từng hook PreToolUse không phải hook Sen đúng mẫu (có thể sửa lệnh/updatedInput sau khi Sen duyệt)
+// và mọi hook PermissionRequest (có thể tự duyệt force_ask của Sen). Vân tay gồm tệp, sự kiện, matcher và nội dung hook: sửa
+// bất kỳ phần nào (hoặc chuyển sang tệp khác) đều thành hook mới chưa được ghi nhận.
+func foreignHookEntries(root, rel string, doc map[string]any, harness string) []foreignHook {
 	hooks, _ := doc["hooks"].(map[string]any)
-	var out []string
-	// Bước 1: Mọi hook PermissionRequest đều có thể tự duyệt thay người dùng.
-	if groups, _ := hooks["PermissionRequest"].([]any); len(groups) > 0 {
-		out = append(out, fmt.Sprintf("%s defines PermissionRequest hooks (they could auto-approve actions Sen asked the human about)", filepath.ToSlash(rel)))
-	}
-	// Bước 2: Mỗi hook PreToolUse phải là hook Sen đúng mẫu; chỉ báo một lần cho mỗi nhóm có hook lạ.
-	groups, _ := hooks["PreToolUse"].([]any)
-	for _, g := range groups {
-		group, _ := g.(map[string]any)
-		inner, _ := group["hooks"].([]any)
-		for _, hk := range inner {
-			hm, _ := hk.(map[string]any)
-			if hm == nil || !senHookEntryValid(root, hm, "PreToolUse", harness) {
-				out = append(out, fmt.Sprintf("%s has a non-Sen PreToolUse hook (it could rewrite or approve tool calls after Sen's check)", filepath.ToSlash(rel)))
-				break
+	relS := filepath.ToSlash(rel)
+	var out []foreignHook
+	for _, event := range []string{"PermissionRequest", "PreToolUse"} {
+		problem := fmt.Sprintf("%s has a non-Sen PreToolUse hook (it could rewrite or approve tool calls after Sen's check)", relS)
+		if event == "PermissionRequest" {
+			problem = fmt.Sprintf("%s defines PermissionRequest hooks (they could auto-approve actions Sen asked the human about)", relS)
+		}
+		groups, _ := hooks[event].([]any)
+		for _, g := range groups {
+			group, _ := g.(map[string]any)
+			inner, _ := group["hooks"].([]any)
+			entries := inner
+			if len(entries) == 0 && event == "PermissionRequest" {
+				// Nhóm PermissionRequest rỗng/hỏng vẫn tính là một mục lạ (như trước: có nhóm là báo).
+				entries = []any{g}
+			}
+			for _, hk := range entries {
+				hm, _ := hk.(map[string]any)
+				if event == "PreToolUse" && hm != nil && len(inner) > 0 && senHookEntryValid(root, hm, "PreToolUse", harness) {
+					continue
+				}
+				canon, _ := json.Marshal(map[string]any{"matcher": group["matcher"], "hook": hk})
+				sum := sha256.Sum256([]byte(relS + "|" + event + "|" + string(canon)))
+				cmd, _ := hm["command"].(string)
+				if len(cmd) > 100 {
+					cmd = cmd[:100] + "..."
+				}
+				out = append(out, foreignHook{fp: hex.EncodeToString(sum[:]), problem: problem, label: fmt.Sprintf("%s %s: %s", relS, event, cmd)})
 			}
 		}
 	}
 	return out
+}
+
+// foreignHookProblems báo các hook lạ CHƯA được người dùng ghi nhận (mỗi loại một dòng cho mỗi tệp). Hook lạ đã ghi nhận
+// (vd. hook của Orca hay công cụ khác người dùng tự cài) không còn bị coi là tamper; hook mới hoặc bị sửa thì vẫn bị báo.
+func foreignHookProblems(root, rel string, doc map[string]any, harness string) []string {
+	ack := loadForeignHookAck(root)
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range foreignHookEntries(root, rel, doc, harness) {
+		if ack[e.fp] || seen[e.problem] {
+			continue
+		}
+		seen[e.problem] = true
+		out = append(out, e.problem)
+	}
+	return out
+}
+
+// claudeSettingsPaths liệt kê các tệp settings của Claude cần kiểm: dự án (2 tệp) và, khi đã nối hook, cấu hình toàn cục
+// trong home thật cùng CLAUDE_CONFIG_DIR.
+func claudeSettingsPaths(root string, wired bool) []string {
+	files := []string{filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".claude", "settings.local.json")}
+	if !wired {
+		return files
+	}
+	var dirs []string
+	if home, err := harnessUserHome(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".claude"))
+	}
+	if d := envConfigDir("CLAUDE_CONFIG_DIR"); d != "" {
+		dirs = append(dirs, d)
+	}
+	for _, d := range dirs {
+		files = append(files, filepath.Join(d, "settings.json"), filepath.Join(d, "settings.local.json"))
+	}
+	return files
+}
+
+// currentForeignHooks thu mọi hook lạ hiện có trong các tệp mà CheckHarnessWiring kiểm (chỉ khi dự án đã nối hook).
+func currentForeignHooks(root string) []foreignHook {
+	recorded := loadHarnessRecord(root)
+	if len(recorded) == 0 {
+		return nil
+	}
+	var out []foreignHook
+	for _, path := range claudeSettingsPaths(root, true) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		rel := path
+		if r, rErr := filepath.Rel(root, path); rErr == nil && !strings.HasPrefix(r, "..") {
+			rel = r
+		}
+		out = append(out, foreignHookEntries(root, rel, doc, HarnessClaude)...)
+	}
+	if containsString(recorded, HarnessCodex) {
+		if raw, err := os.ReadFile(filepath.Join(root, ".codex", "hooks.json")); err == nil {
+			var doc map[string]any
+			if json.Unmarshal(raw, &doc) == nil {
+				out = append(out, foreignHookEntries(root, filepath.Join(".codex", "hooks.json"), doc, HarnessCodex)...)
+			}
+		}
+	}
+	return out
+}
+
+// foreignHookAckPaths trả về tệp ghi nhận hook lạ và tệp chữ ký HMAC trong thư mục trạng thái của dự án.
+func foreignHookAckPaths(root string) (string, string) {
+	dir := filepath.Join(root, ".sen")
+	return filepath.Join(dir, "foreign_hooks_ack.json"), filepath.Join(dir, "foreign_hooks_ack.hmac")
+}
+
+// foreignHookAckPayload gắn tiền tố miền cho dữ liệu được ký (không dùng chéo với chữ ký ghim đường dẫn sen).
+func foreignHookAckPayload(data []byte) []byte {
+	return append([]byte("foreignack:v1|"), data...)
+}
+
+// loadForeignHookAck đọc tập vân tay đã ghi nhận; thiếu tệp, thiếu khóa hoặc sai chữ ký đều coi như chưa ghi nhận gì.
+func loadForeignHookAck(root string) map[string]bool {
+	ackPath, macPath := foreignHookAckPaths(root)
+	data, err := os.ReadFile(ackPath)
+	if err != nil {
+		return nil
+	}
+	sig, err := os.ReadFile(macPath)
+	if err != nil {
+		return nil
+	}
+	key, err := readHookPinKey(root)
+	if err != nil || !workspace.VerifyHMAC(foreignHookAckPayload(data), key, strings.TrimSpace(string(sig))) {
+		return nil
+	}
+	var rec struct {
+		Fingerprints []string `json:"fingerprints"`
+	}
+	if json.Unmarshal(data, &rec) != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, fp := range rec.Fingerprints {
+		set[fp] = true
+	}
+	return set
+}
+
+// AcknowledgeForeignHooks ghi nhận (ký HMAC) các hook lạ hiện có để chúng không còn bị coi là tamper. Chỉ có hiệu lực khi
+// `sen init` do người dùng chạy ở terminal thật (cùng điều kiện đổi ghim đường dẫn sen); agent/mission chạy init thì không
+// đổi gì. Trả về nhãn các hook đã ghi nhận để in ra cho người dùng thấy.
+func AcknowledgeForeignHooks(root string) ([]string, error) {
+	if !hookPinHuman {
+		return nil, nil
+	}
+	if fi, err := os.Stat(filepath.Join(root, ".sen")); err != nil || !fi.IsDir() {
+		return nil, nil
+	}
+	set := map[string]bool{}
+	var fps, labels []string
+	for _, e := range currentForeignHooks(root) {
+		if set[e.fp] {
+			continue
+		}
+		set[e.fp] = true
+		fps = append(fps, e.fp)
+		labels = append(labels, e.label)
+	}
+	sort.Strings(fps)
+	ackPath, macPath := foreignHookAckPaths(root)
+	if len(fps) == 0 {
+		_ = os.Remove(ackPath)
+		_ = os.Remove(macPath)
+		return nil, nil
+	}
+	data, err := json.Marshal(map[string]any{"fingerprints": fps})
+	if err != nil {
+		return nil, err
+	}
+	key, err := ensureHookPinKey(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := workspace.WriteFileAtomic(ackPath, data, 0o600); err != nil {
+		return nil, err
+	}
+	if err := workspace.WriteFileAtomic(macPath, []byte(workspace.ComputeHMAC(foreignHookAckPayload(data), key)+"\n"), 0o600); err != nil {
+		return nil, err
+	}
+	sort.Strings(labels)
+	return labels, nil
 }
 
 // containsString báo danh sách có chứa phần tử s.

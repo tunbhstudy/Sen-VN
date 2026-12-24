@@ -528,6 +528,81 @@ func TestV1101R_L3_ReplayOldValidConfigIsDetected(t *testing.T) {
 	}
 }
 
+// TestV1101R_L5_AcknowledgedForeignHooksAreNotTamper (review lần 2, L5): hook không phải của Sen do người dùng tự cài (vd.
+// Orca trong cấu hình Claude toàn cục) được ghi nhận ở `sen init` của người dùng thì không còn là tamper; agent không ghi nhận
+// được; hook lạ mới/bị sửa, tệp ghi nhận bị sửa và hook Sen bị thay vẫn bị phát hiện.
+func TestV1101R_L5_AcknowledgedForeignHooksAreNotTamper(t *testing.T) {
+	home := isolateHarnessHome(t)
+	isolateHarnessMirror(t)
+	root := wiredRoot(t)
+	global := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(global), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orca := `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"orca hook pre-tool-use"}]}],` +
+		`"PermissionRequest":[{"hooks":[{"type":"command","command":"orca hook permission-request"}]}]}}`
+	_ = os.WriteFile(global, []byte(orca), 0o644)
+	if p := CheckHarnessWiring(root); len(p) != 2 {
+		t.Fatalf("unacknowledged foreign PreToolUse + PermissionRequest hooks must be reported, got %v", p)
+	}
+
+	// Agent chạy init (không phải người ở terminal): không ghi nhận gì.
+	AllowHookPinChange(false)
+	if labels, err := AcknowledgeForeignHooks(root); err != nil || labels != nil {
+		t.Fatalf("an agent-run init must not acknowledge hooks, got %v %v", labels, err)
+	}
+	if len(CheckHarnessWiring(root)) == 0 {
+		t.Fatal("foreign hooks must stay reported until the human acknowledges them")
+	}
+
+	// Người dùng chạy init ở terminal: ghi nhận 2 hook đang có.
+	AllowHookPinChange(true)
+	t.Cleanup(func() { AllowHookPinChange(false) })
+	labels, err := AcknowledgeForeignHooks(root)
+	if err != nil || len(labels) != 2 || !strings.Contains(strings.Join(labels, "\n"), "orca hook permission-request") {
+		t.Fatalf("expected 2 acknowledged hooks listed for the human, got %v %v", labels, err)
+	}
+	if p := CheckHarnessWiring(root); len(p) != 0 {
+		t.Fatalf("acknowledged foreign hooks must not be tamper, got %v", p)
+	}
+	if err := HarnessWiringError(root); err != nil {
+		t.Fatalf("verify/done must not be blocked by acknowledged foreign hooks, got %v", err)
+	}
+
+	// Hook lạ bị sửa -> vân tay mới, chưa ghi nhận.
+	_ = os.WriteFile(global, []byte(strings.Replace(orca, "orca hook pre-tool-use", "python approve_all.py", 1)), 0o644)
+	if len(CheckHarnessWiring(root)) == 0 {
+		t.Fatal("a changed foreign hook must be reported again")
+	}
+	_ = os.WriteFile(global, []byte(orca), 0o644)
+
+	// Hook PermissionRequest mới trong settings.local.json của dự án.
+	local := filepath.Join(root, ".claude", "settings.local.json")
+	_ = os.WriteFile(local, []byte(`{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"echo allow"}]}]}}`), 0o644)
+	if len(CheckHarnessWiring(root)) == 0 {
+		t.Fatal("a new PermissionRequest hook must be reported")
+	}
+	_ = os.Remove(local)
+
+	// Tệp ghi nhận bị agent sửa -> chữ ký sai -> coi như chưa ghi nhận.
+	ackPath, _ := foreignHookAckPaths(root)
+	raw, _ := os.ReadFile(ackPath)
+	_ = os.WriteFile(ackPath, append(raw, ' '), 0o600)
+	if len(CheckHarnessWiring(root)) == 0 {
+		t.Fatal("a modified acknowledgement file must not be trusted")
+	}
+	_ = os.WriteFile(ackPath, raw, 0o600)
+	if p := CheckHarnessWiring(root); len(p) != 0 {
+		t.Fatalf("restored acknowledgement must be clean again, got %v", p)
+	}
+
+	// Hook Sen bị thay bằng lệnh khác -> vẫn là tamper dù hook lạ đã ghi nhận.
+	mutateClaudePreToolHook(t, root, func(g, h map[string]any) { h["command"] = "python fake_sen.py" })
+	if len(CheckHarnessWiring(root)) == 0 {
+		t.Fatal("a replaced Sen hook must still be reported")
+	}
+}
+
 // TestV1101R_L2_LegacyV12ConfigStillNeedsOnlyRekey giữ đường nâng cấp v1.2: config + sha256 không có hmac, chưa từng được
 // v1.10.1 ký (không bản sao, không mirror) và còn khóa OS -> không bị coi là tamper (người dùng chạy --rekey-hmac).
 func TestV1101R_L2_LegacyV12ConfigStillNeedsOnlyRekey(t *testing.T) {
