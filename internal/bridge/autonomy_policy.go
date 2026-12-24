@@ -63,20 +63,34 @@ func AutonomyStateUnverifiable(root string) bool {
 	}
 }
 
-// configTrustBroken kiểm tra một thư mục dự án: bỏ qua thư mục không có .sen/config.json; cấu hình kiểu cũ thiếu config.hmac (nâng cấp v1.2, cần --rekey-hmac) chỉ bị coi là hỏng khi khóa OS cũng mất.
+// configTrustBroken kiểm tra một thư mục dự án; xóa BẤT KỲ tổ hợp nào trong 3 tệp config đều phải cho kết quả "không xác minh
+// được" (cổng quản trị fail-closed), trừ dự án mới thật sự (không dấu vết) và cấu hình kiểu cũ v1.2 thật sự (thiếu config.hmac,
+// chưa từng được v1.10.1 ký: không có bản sao đã ký ngoài workspace, không có mirror tự hành, còn khóa OS -> cần --rekey-hmac).
 func configTrustBroken(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, ".sen", "config.json")); err != nil {
-		// Config vắng mặt nhưng dự án còn dấu vết đã từng ký (khóa, bản sao, hồ sơ SSDS) -> bị xóa trộm, không xác minh được.
-		if _, sErr := os.Stat(filepath.Join(dir, ".sen")); sErr == nil {
-			return ConfigAbsenceTamperReason(dir) != ""
+	senDir := filepath.Join(dir, ".sen")
+	has := func(name string) bool { _, err := os.Stat(filepath.Join(senDir, name)); return err == nil }
+	if !has("config.json") {
+		if _, sErr := os.Stat(senDir); sErr != nil {
+			return false
 		}
-		return false
+		// Còn tệp băm hoặc chữ ký mà mất config.json -> xóa một phần; vắng cả 3 -> xét dấu vết dự án đã từng ký.
+		if has("config.sha256") || has("config.hmac") {
+			return true
+		}
+		return ConfigAbsenceTamperReason(dir) != ""
 	}
 	_, exists, err := workspace.VerifySignedConfig(dir)
 	if !exists || err == nil {
 		return false
 	}
-	if _, hErr := os.Stat(filepath.Join(dir, ".sen", "config.hmac")); hErr == nil {
+	if has("config.hmac") {
+		return true
+	}
+	// Thiếu config.hmac: dự án đã có dấu vết ký của v1.10.1 thì đây là xóa trộm, không phải cấu hình kiểu cũ.
+	if workspace.ConfigBackupExists(dir) {
+		return true
+	}
+	if st, _ := readAutonomyMirrorState(dir); st != mirrorAbsent {
 		return true
 	}
 	return !workspace.ProjectHMACKeyExists(dir)

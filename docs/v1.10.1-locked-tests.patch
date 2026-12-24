@@ -52,10 +52,10 @@ index ecc1c02..da763fc 100644
  	if !AutonomyEnabled(parent) {
  		t.Fatalf("env off must not lower a signed autonomy=on")
 diff --git a/internal/bridge/security_round6_test.go b/internal/bridge/security_round6_test.go
-index e962f1f..aafd9ad 100644
+index e962f1f..4eb304e 100644
 --- a/internal/bridge/security_round6_test.go
 +++ b/internal/bridge/security_round6_test.go
-@@ -22,14 +22,20 @@ func TestForgedConfigCannotLowerMirroredAutonomy(t *testing.T) {
+@@ -22,14 +22,25 @@ func TestForgedConfigCannotLowerMirroredAutonomy(t *testing.T) {
  	}
  	_ = os.WriteFile(filepath.Join(root, ".sen", "config.json"), []byte(`{"version":"1.3","autonomy":"off","git_auto_push_main":true}`), 0o644)
  	_ = os.Remove(filepath.Join(root, ".sen", "config.hmac"))
@@ -65,6 +65,11 @@ index e962f1f..aafd9ad 100644
 +	// (attended, the stricter value) instead of trusting a single source.
 +	if AutonomyEnabled(root) {
 +		t.Fatalf("forged config must resolve autonomy to off, not fall back to the mirror alone")
++	}
++	// The property this test protected in v1.10.0 must survive: the forged state keeps the governance gate fail-closed
++	// (in v1.10.0 the mirror kept autonomy on; in v1.10.1 the state is reported unverifiable instead).
++	if !AutonomyStateUnverifiable(root) {
++		t.Fatalf("forged config + removed signature must leave the autonomy state unverifiable (governance gate fail-closed)")
 +	}
 +	// The human repairs the config (sen status --repair-config): config off + signed mirror off -> off.
 +	if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.3", Autonomy: "off"}); err != nil {
@@ -80,7 +85,7 @@ index e962f1f..aafd9ad 100644
  	}
  }
  
-@@ -51,6 +57,10 @@ func TestAutonomyInheritanceStopsAtGitRoot(t *testing.T) {
+@@ -51,6 +62,10 @@ func TestAutonomyInheritanceStopsAtGitRoot(t *testing.T) {
  	if err := workspace.SaveSignedConfig(repo, workspace.RuntimeConfig{Version: "1.3", Autonomy: "on"}); err != nil {
  		t.Fatal(err)
  	}

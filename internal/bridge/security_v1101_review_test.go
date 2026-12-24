@@ -393,3 +393,56 @@ func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return string(bytesToHex(sum[:]))
 }
+
+// TestV1101R_L2_DeleteAnyConfigFileKeepsGovernanceFailClosed (review lần 2, L2): xóa bất kỳ tổ hợp nào trong 3 tệp config
+// (7/7, kể cả khi tự hành đang bật) đều phải giữ cổng quản trị fail-closed và hook không được ký lại.
+func TestV1101R_L2_DeleteAnyConfigFileKeepsGovernanceFailClosed(t *testing.T) {
+	files := []string{"config.json", "config.sha256", "config.hmac"}
+	for mask := 1; mask < 8; mask++ {
+		var del []string
+		for i, n := range files {
+			if mask&(1<<i) != 0 {
+				del = append(del, n)
+			}
+		}
+		for _, on := range []bool{true, false} {
+			name := strings.Join(del, "+")
+			if on {
+				name += "/autonomy_on"
+			}
+			t.Run(name, func(t *testing.T) {
+				root := newProject(t)
+				setAutonomyLikeHuman(t, root, on, workspace.RuntimeConfig{GovernanceMode: "enterprise"})
+				for _, n := range del {
+					if err := os.Remove(filepath.Join(root, ".sen", n)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if AutonomyEnabled(root) {
+					t.Fatal("autonomy must be off once the signed config is incomplete")
+				}
+				if !AutonomyStateUnverifiable(root) {
+					t.Fatalf("deleting %v must keep the governance gate fail-closed (AutonomyStateUnverifiable=false)", del)
+				}
+				if err := WriteSignedRuntimeConfig(root, true, ""); err == nil {
+					t.Fatal("hook write must refuse to re-sign an incomplete config")
+				}
+			})
+		}
+	}
+}
+
+// TestV1101R_L2_LegacyV12ConfigStillNeedsOnlyRekey giữ đường nâng cấp v1.2: config + sha256 không có hmac, chưa từng được
+// v1.10.1 ký (không bản sao, không mirror) và còn khóa OS -> không bị coi là tamper (người dùng chạy --rekey-hmac).
+func TestV1101R_L2_LegacyV12ConfigStillNeedsOnlyRekey(t *testing.T) {
+	root := newProject(t)
+	if _, err := workspace.EnsureProjectHMACKey(root); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"version":"1.2","express_mode":true}`)
+	_ = os.WriteFile(filepath.Join(root, ".sen", "config.json"), raw, 0o644)
+	_ = os.WriteFile(filepath.Join(root, ".sen", "config.sha256"), []byte(sha256Hex(raw)+"\n"), 0o644)
+	if AutonomyStateUnverifiable(root) {
+		t.Fatal("a genuine v1.2 config (no hmac, never signed by v1.10.1, OS key present) must keep the rekey path")
+	}
+}
