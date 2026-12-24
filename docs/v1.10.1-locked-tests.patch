@@ -1,0 +1,130 @@
+v1.10.1 locked-test updates (Sen task T-V1101R). These 5 files are locked pre-existing tests; Sen requires the human to run
+`sen begin <task> --allow-edit-tests --files ...` before they may change. Apply with: git apply docs/v1.10.1-locked-tests.patch
+
+diff --git a/internal/bridge/bridge_test.go b/internal/bridge/bridge_test.go
+index 0e5280a..8767320 100644
+--- a/internal/bridge/bridge_test.go
++++ b/internal/bridge/bridge_test.go
+@@ -51,7 +51,7 @@ func TestRenderAgentsMDConciseAndComplete(t *testing.T) {
+ 		t.Errorf("expected AGENTS.md around ~15-45 lines, got %d lines:\n%s", len(lines), md)
+ 	}
+ 	for _, must := range []string{
+-		"Sen-VN v1.10.0", "SSDS v1.1.0", "sen sdlc", "sen intake",
++		"Sen-VN v1.10.1", "SSDS v1.1.0", "sen sdlc", "sen intake",
+ 		"sen begin", "sen verify", "sen done", "systematic-debugging", "security-audit", "vn-law-check",
+ 	} {
+ 		if !strings.Contains(md, must) {
+@@ -362,7 +362,15 @@ func TestExpressHooksRawMediaFFmpegGuardAndQuarantineStop(t *testing.T) {
+ 	if !strings.Contains(out.String(), `"deny"`) || !strings.Contains(out.String(), "tampering") {
+ 		t.Fatalf("expected tampered config.json to be denied, got: %s", out.String())
+ 	}
+-	_ = bridge.WriteSignedRuntimeConfig(root, true, "video")
++	// v1.10.1 (H3): hooks no longer re-sign a tampered config; only the human repairs it with
++	// `sen status --repair-config`. The test re-signs directly and archives the tamper log, as that command does.
++	if err := bridge.WriteSignedRuntimeConfig(root, true, "video"); err == nil {
++		t.Fatalf("expected the hook-side writer to refuse re-signing a tampered config.json")
++	}
++	if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.3", TimeoutSeconds: 120, ExpressMode: true, DomainProfile: "video"}); err != nil {
++		t.Fatal(err)
++	}
++	_ = bridge.ArchiveHarnessTamper(root)
+ 
+ 	for i := 0; i < 3; i++ {
+ 		_, _ = st.AppendEvidence("T-EXP", "go test ./...", "TEST", 0, 1, "fail")
+diff --git a/internal/bridge/security_round5_test.go b/internal/bridge/security_round5_test.go
+index ecc1c02..da763fc 100644
+--- a/internal/bridge/security_round5_test.go
++++ b/internal/bridge/security_round5_test.go
+@@ -45,10 +45,15 @@ func TestGateReasonPicksStrongestAcrossArgsAndSegments(t *testing.T) {
+ 
+ // TestAutonomyCannotBeLoweredByEnvOrNestedProject kiểm tra SEN_AUTONOMY=off không hạ cấu hình đã ký, và dự án con thừa hưởng tự hành của dự án cha.
+ func TestAutonomyCannotBeLoweredByEnvOrNestedProject(t *testing.T) {
++	isolateHarnessMirror(t)
+ 	parent := t.TempDir()
+ 	if err := workspace.SaveSignedConfig(parent, workspace.RuntimeConfig{Version: "1.3", Autonomy: "on"}); err != nil {
+ 		t.Fatal(err)
+ 	}
++	// v1.10.1 (H1): autonomy needs the signed config AND the signed out-of-workspace mirror (same nonce).
++	if err := RecordAutonomyMirror(parent, true); err != nil {
++		t.Fatal(err)
++	}
+ 	t.Setenv("SEN_AUTONOMY", "off")
+ 	if !AutonomyEnabled(parent) {
+ 		t.Fatalf("env off must not lower a signed autonomy=on")
+diff --git a/internal/bridge/security_round6_test.go b/internal/bridge/security_round6_test.go
+index e962f1f..aafd9ad 100644
+--- a/internal/bridge/security_round6_test.go
++++ b/internal/bridge/security_round6_test.go
+@@ -22,14 +22,20 @@ func TestForgedConfigCannotLowerMirroredAutonomy(t *testing.T) {
+ 	}
+ 	_ = os.WriteFile(filepath.Join(root, ".sen", "config.json"), []byte(`{"version":"1.3","autonomy":"off","git_auto_push_main":true}`), 0o644)
+ 	_ = os.Remove(filepath.Join(root, ".sen", "config.hmac"))
+-	if !AutonomyEnabled(root) {
+-		t.Fatalf("forged config + env off must not lower mirrored autonomy")
++	// v1.10.1 (H1, R4): a forged/unsigned config is never overruled by the mirror alone; autonomy resolves to off
++	// (attended, the stricter value) instead of trusting a single source.
++	if AutonomyEnabled(root) {
++		t.Fatalf("forged config must resolve autonomy to off, not fall back to the mirror alone")
++	}
++	// The human repairs the config (sen status --repair-config): config off + signed mirror off -> off.
++	if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.3", Autonomy: "off"}); err != nil {
++		t.Fatal(err)
+ 	}
+ 	if err := RecordAutonomyMirror(root, false); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if AutonomyEnabled(root) {
+-		t.Fatalf("after the human turns autonomy off (mirror removed) and the config says off, autonomy is off")
++	if AutonomyEnabled(root) || AutonomyStateUnverifiable(root) {
++		t.Fatalf("after the human repairs the config with autonomy off, autonomy is off and verifiable")
+ 	}
+ }
+ 
+@@ -51,6 +57,10 @@ func TestAutonomyInheritanceStopsAtGitRoot(t *testing.T) {
+ 	if err := workspace.SaveSignedConfig(repo, workspace.RuntimeConfig{Version: "1.3", Autonomy: "on"}); err != nil {
+ 		t.Fatal(err)
+ 	}
++	// v1.10.1 (H1): the signed out-of-workspace mirror must agree with the signed config.
++	if err := RecordAutonomyMirror(repo, true); err != nil {
++		t.Fatal(err)
++	}
+ 	if !AutonomyEnabled(app) {
+ 		t.Fatalf("nested project inside the same repo must inherit the repo's autonomy")
+ 	}
+diff --git a/tests/e2e/plugin_wrapper_test.go b/tests/e2e/plugin_wrapper_test.go
+index 8d50664..0bbfbb2 100644
+--- a/tests/e2e/plugin_wrapper_test.go
++++ b/tests/e2e/plugin_wrapper_test.go
+@@ -68,7 +68,7 @@ func assertPluginManifestAndFiles(t *testing.T) map[string]any {
+ 	if err := json.Unmarshal(rawPlugin, &manifest); err != nil {
+ 		t.Fatalf("invalid plugin.json: %v", err)
+ 	}
+-	if manifest["name"] != "sen-vn" || manifest["version"] != "1.10.0" || manifest["repository"] != "https://gitlab.com/developer.fs.0110/Sen-VN" {
++	if manifest["name"] != "sen-vn" || manifest["version"] != "1.10.1" || manifest["repository"] != "https://gitlab.com/developer.fs.0110/Sen-VN" {
+ 		t.Fatalf("unexpected plugin.json metadata: %+v", manifest)
+ 	}
+ 
+diff --git a/tests/e2e/workflow_upgrades_test.go b/tests/e2e/workflow_upgrades_test.go
+index 37ead15..b7e571d 100644
+--- a/tests/e2e/workflow_upgrades_test.go
++++ b/tests/e2e/workflow_upgrades_test.go
+@@ -278,7 +278,7 @@ func TestV11_DocsDomainCompanionAutoInstallForkFallbackAndUpdate(t *testing.T) {
+ 
+ 	// Kiểm chứng `sen init --update` đối chiếu Releases API + nâng cấp gói từ commitV1 -> commitV2!
+ 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		_, _ = w.Write([]byte(`{"tag_name":"v1.10.0","html_url":"https://github.com/developerfs0110/Sen-VN/releases/tag/v1.10.0"}`))
++		_, _ = w.Write([]byte(`{"tag_name":"v1.10.1","html_url":"https://github.com/developerfs0110/Sen-VN/releases/tag/v1.10.1"}`))
+ 	}))
+ 	defer srv.Close()
+ 	ovV2, _ := json.Marshal(map[string]map[string]string{
+@@ -288,8 +288,8 @@ func TestV11_DocsDomainCompanionAutoInstallForkFallbackAndUpdate(t *testing.T) {
+ 		"SEN_UPDATE_API_URL=" + srv.URL,
+ 		"SEN_PACKAGE_URL_OVERRIDES=" + string(ovV2),
+ 	}, "init", "--update")
+-	if updCode != 0 || !strings.Contains(updOut, "v1.10.0") || !strings.Contains(updOut, "Updated package superpowers") {
+-		t.Fatalf("expected sen init --update to report v1.10.0 and update packages, got code=%d:\n%s", updCode, updOut)
++	if updCode != 0 || !strings.Contains(updOut, "v1.10.1") || !strings.Contains(updOut, "Updated package superpowers") {
++		t.Fatalf("expected sen init --update to report v1.10.1 and update packages, got code=%d:\n%s", updCode, updOut)
+ 	}
+ 
+ 	// Hoàn thành trọn vòng đời dự án thuần tài liệu (docs) không cần bộ test Go/Node và xác nhận đúng 5 bảng SQLite!

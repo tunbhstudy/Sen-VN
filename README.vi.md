@@ -4,7 +4,7 @@
 
 **Hệ Điều Hành Kỹ Nghệ Phần Mềm Cho AI • Dual-Mode `SSDS v1.1.0` (`WF_FAST` + `P0..P9`) • Chuẩn SEO Web, Comment Chi Tiết & Trust-Once Git/CI**
 
-[![Version](https://img.shields.io/badge/version-1.10.0-blue?style=flat-square)](docs/releases/README.md)
+[![Version](https://img.shields.io/badge/version-1.10.1-blue?style=flat-square)](docs/releases/README.md)
 [![Go Report](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat-square&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Standard](https://img.shields.io/badge/Ti%C3%AAu%20chu%E1%BA%A9n-SEN--STD--SDLC--001%20v1.1.0-success?style=flat-square)](internal/ssds/SSDS_CHANGELOG.md)
@@ -13,7 +13,7 @@
 
 ### 📑 ĐIỀU HƯỚNG / NAVIGATION TABS
 
-| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 📋 [**Release Notes v1.10.0**](docs/releases/v1.10.0.md) |
+| 🇬🇧 [**README (English)**](README.md) | 🇻🇳 [**README (Tiếng Việt)**](README.vi.md) | 🚀 [**Cài Đặt (Setup)**](docs/installation/README.md) | 📋 [**Release Notes v1.10.1**](docs/releases/v1.10.1.md) |
 |:---:|:---:|:---:|:---:|
 
 ---

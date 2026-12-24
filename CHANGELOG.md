@@ -2,6 +2,21 @@
 
 All notable changes to **Sen-VN** are documented in this file.
 
+## [1.10.1] - 2026-12-24
+
+### Added
+- `sen status --repair-config`: the one recovery path when .sen/config.json fails its HMAC check or was deleted. Only the human can run it, from an interactive terminal outside a mission. It shows the field diff, asks for the 6-character console code after the diff, re-signs the config from the last signed backup (or the current file, or defaults) with autonomy forced off and a fresh autonomy nonce, re-signs the autonomy mirror as off, and archives the tamper logs as `harness_tamper.<YYYYMMDD-HHMMSS>.archived.log` instead of deleting them. Every recovery message (hooks, sen init, sen doctor, verify/done blocker) now points to this command.
+- Signed config backup next to the project key (`<hash>.config.bak`, outside the workspace), written by every signed config save.
+
+### Fixed
+- Security (H3, config deletion): deleting all three config files no longer lets a hook or `sen init` re-create and sign a default config. If the project still has a signed backup, its HMAC key, an autonomy mirror, or an SSDS project in state.db, the hooks refuse, record tamper and alert; `sen init` refuses without a terminal (with a terminal it asks for the console code). The hook-side writers are now a single fail-closed path; the old branches that rebuilt defaults from an unverifiable config are gone. The repeated-prompt branch now also delivers the alert.
+- Security (H1, autonomy): autonomy is on only when the signed config says on AND the signed mirror (`v2:<on|off>:<nonce>:<hmac>`) says on with the same nonce. An unverifiable config, a missing mirror, a stale mirror from an older toggle, or a mirror that says off now always resolve to off (R2/R3/R4 replays). Restoring both an old config and its old mirror together (R1) remains a known same-user limit and is documented as such.
+- Security (H1, keys): a `.sen/.secret_key` inside the workspace (the project or a parent folder) is never used to verify or sign; only `sen status --rekey-hmac` (human, terminal) migrates such a legacy key to the OS key directory.
+- Security (H2, key directory guard): new rules block `*.key` / `*.autonomy` / `*.trust_mode` access together with APPDATA, Roaming, GetFolderPath, ApplicationData, SpecialFolder or expandvars, glob forms of the key folder name (`s?n-vn`, `sen-[v]n`, `sen-*`), joined string fragments and hex-named key/mirror files. Ten developer commands that were blocked by the draft (grep for `cfg.Autonomy`, `go build` installing sen, any command with the Sen-VN repository path or URL) now pass. This guard is a detection layer, not a security boundary.
+- Security (Antigravity): Antigravity runs hooks with `cmd /c` in the folder that holds hooks.json, so a `sen.*` file in `.agents\` would replace bare `sen`. Sen now reports such files as tamper and blocks creating them with write tools and shell commands; `sen doctor` fails when `.agents/hooks.json` calls bare `sen` on Windows.
+- Reliability: signed config, mirrors, keys and ledger anchors are written atomically (temp file, fsync, rename) under an inter-process lock, and a failed signature check waits for a running writer and re-reads once before reporting tamper (concurrent hooks no longer cause false tamper locks). Identical tamper events are logged once instead of on every hook call, and failed tamper writes are reported on stderr.
+- Tests: the test suites isolate the home directory (in-process override, and `SEN_TEST_HOME_DIR` for the `-tags=sentest` binary), so Claude Code hooks of other tools on the developer machine no longer fail the suites. `bin/` build output is gitignored.
+
 ## [1.10.0] - 2026-12-19
 
 ### Added

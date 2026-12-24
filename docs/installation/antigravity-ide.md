@@ -23,7 +23,7 @@ git clone https://gitlab.com/developer.fs.0110/Sen-VN.git .agents/plugins/sen-vn
 ```
 
 Sau khi clone, Antigravity sẽ tự động nhận diện:
-- `plugin.json`: Định danh plugin `sen-vn` (phiên bản ghi trong trường `version`, hiện là `1.10.0`).
+- `plugin.json`: Định danh plugin `sen-vn` (phiên bản ghi trong trường `version`, hiện là `1.10.1`).
 - `rules/AGENTS.md`: Tự động áp dụng quy tắc vận hành Sen Core Rule.
 - `skills/`: Cung cấp các kỹ năng tích hợp sẵn (`sen-setup`, `sen-dialectical`, `sen-skill-capture`).
 

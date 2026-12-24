@@ -1,5 +1,9 @@
 /sen.exe
 /sen
+# Bản build cục bộ trong bin/ (vd. bin/sen-v1.10.1.exe) không được commit; chỉ giữ 2 wrapper đã track.
+/bin/*
+!/bin/sen
+!/bin/sen.cmd
 .sen/
 .cache/
 .agents/
