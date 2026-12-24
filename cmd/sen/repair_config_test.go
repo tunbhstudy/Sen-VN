@@ -171,3 +171,71 @@ func TestRepairConfigWithOtherHumanFlagStillUsesGate(t *testing.T) {
 		t.Fatal("--repair-config alone must use the in-command challenge")
 	}
 }
+
+// TestRepairConfigWithoutTrustedBaseShowsAgentChanges (review lần 2, L4): mất khóa OS (bản sao không xác minh được) + agent hạ
+// governance -> repair không được so tệp với chính nó; phải cảnh báo, hiện governance_mode và ghi giá trị mặc định an toàn.
+func TestRepairConfigWithoutTrustedBaseShowsAgentChanges(t *testing.T) {
+	dir := signedProject(t)
+	stubHuman(t, true, nil)
+	key, err := workspace.ProjectHMACKeyPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(key)
+	_ = os.WriteFile(filepath.Join(dir, ".sen", "config.json"), []byte(`{"version":"1.4","governance_mode":"personal","project_verify_cmd":["go","version"]}`), 0o644)
+	code, out := runSenCmd(dir, "status", "--repair-config")
+	if code != 0 {
+		t.Fatalf("repair failed: %s", out)
+	}
+	if !strings.Contains(out, "SAFE DEFAULTS") || !strings.Contains(out, "NOT trusted") {
+		t.Fatalf("repair must warn that no trusted base exists, got:\n%s", out)
+	}
+	if !strings.Contains(out, `governance_mode: "personal" -> "auto"`) {
+		t.Fatalf("diff must show the agent-written governance_mode being replaced, got:\n%s", out)
+	}
+	cfg, _, err := workspace.VerifySignedConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GovernanceMode == "personal" || strings.Join(cfg.ProjectVerifyCmd, " ") == "go version" {
+		t.Fatalf("unverified on-disk values must not be re-signed, got governance=%q verify=%v", cfg.GovernanceMode, cfg.ProjectVerifyCmd)
+	}
+}
+
+// TestRepairConfigAfterReplayUsesSignedBackup (review lần 2, L3): bộ config cũ hợp lệ bị phát lại -> repair báo không xác minh
+// được, lấy bản sao đã ký mới nhất làm nền và diff hiện đúng trường bị hạ.
+func TestRepairConfigAfterReplayUsesSignedBackup(t *testing.T) {
+	dir := signedProject(t)
+	stubHuman(t, true, nil)
+	cfg, err := loadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GovernanceMode = "personal"
+	if err := saveConfig(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"config.json", "config.sha256", "config.hmac"}
+	weak := map[string][]byte{}
+	for _, n := range names {
+		weak[n], _ = os.ReadFile(filepath.Join(dir, ".sen", n))
+	}
+	cfg.GovernanceMode = "enterprise"
+	if err := saveConfig(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		_ = os.WriteFile(filepath.Join(dir, ".sen", n), weak[n], 0o644)
+	}
+	code, out := runSenCmd(dir, "status", "--repair-config")
+	if code != 0 {
+		t.Fatalf("repair failed: %s", out)
+	}
+	if !strings.Contains(out, "replayed") || !strings.Contains(out, "last signed config backup") || !strings.Contains(out, `governance_mode: "personal" -> "enterprise"`) {
+		t.Fatalf("repair must flag the replay, use the signed backup and show the downgrade, got:\n%s", out)
+	}
+	got, _, err := workspace.VerifySignedConfig(dir)
+	if err != nil || got.GovernanceMode != "enterprise" {
+		t.Fatalf("expected the strict backup values after repair, got %+v err=%v", got, err)
+	}
+}
