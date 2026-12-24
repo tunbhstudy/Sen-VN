@@ -13,4 +13,8 @@ func init() {
 	if dir := strings.TrimSpace(os.Getenv("SEN_TEST_KEY_DIR")); dir != "" {
 		trustedConfigDirOverride = dir
 	}
+	// Thư mục home giả cho binary E2E: cấu hình Claude/Codex thật của máy chạy test không được lọt vào kiểm tra hook.
+	if dir := strings.TrimSpace(os.Getenv("SEN_TEST_HOME_DIR")); dir != "" {
+		trustedHomeDirOverride = dir
+	}
 }
