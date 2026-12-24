@@ -41,7 +41,7 @@ Usage:
   sen [--project <dir>] verify <task_id> [--skip-seo] [--skip-comments] [--skip-security] -- <bin> [args...]
   sen [--project <dir>] undo [task_id]
   sen [--project <dir>] done [--skip-seo] [--skip-comments] [--skip-security] [--skip-hygiene] [--push] [--allow-main] [--watch-ci] [--commit-msg "..."] [--max-ci-rounds 3] [-- <suite_bin> <args...>]
-  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--set-timeout <seconds>] [--approve-auto-push-main] [--revoke-auto-push-main] [--clean-repo]
+  sen [--project <dir>] status [--approve] [--express] [--gc] [--sync-baseline] [--rekey-hmac] [--set-timeout <seconds>] [--approve-auto-push-main] [--revoke-auto-push-main] [--clean-repo] [--repair-config]
   sen [--project <dir>] sdlc <classify|status|gate|review|review-pack|review-submit|approve|impact|exception|sync|version> [flags]
   sen [--project <dir>] mission start --goal "..." [--spec plan.md] [--agents claude,codex] [--until 07:00|8h] [--detach] [--permission safe|bypass] [--max-items 20] [--agent-timeout 45m] [--no-branch]
   sen [--project <dir>] mission <run|status|report|stop|list> [mission_id]

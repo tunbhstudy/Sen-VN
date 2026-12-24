@@ -1,0 +1,395 @@
+// Tệp security_v1101_review_test.go kiểm thử đối kháng các phát hiện của review độc lập hotfix v1.10.1: H3 xóa cả 3 tệp
+// config, H1 phát lại R1/R3/R4 và khóa .sen/.secret_key ở thư mục cha, H2 bảng lệnh phải chặn / phải cho qua, tệp `sen.*`
+// che lệnh hook trong .agents\, nhật ký tamper không lặp dòng và được lưu trữ thay vì xóa.
+package bridge
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/developerfs0110/Sen-VN/internal/storage"
+	"github.com/developerfs0110/Sen-VN/internal/workspace"
+)
+
+// configTrio là nội dung 3 tệp cấu hình đã ký, dùng để giả lập phát lại.
+type configTrio struct{ cfg, sum, mac []byte }
+
+// snapshotConfig chụp bộ 3 tệp cấu hình hiện tại của dự án.
+func snapshotConfig(t *testing.T, root string) configTrio {
+	t.Helper()
+	read := func(n string) []byte {
+		b, err := os.ReadFile(filepath.Join(root, ".sen", n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	return configTrio{read("config.json"), read("config.sha256"), read("config.hmac")}
+}
+
+// restoreConfig ghi đè bộ 3 tệp cấu hình bằng bản đã chụp (agent khôi phục bản cũ).
+func restoreConfig(t *testing.T, root string, c configTrio) {
+	t.Helper()
+	for name, data := range map[string][]byte{"config.json": c.cfg, "config.sha256": c.sum, "config.hmac": c.mac} {
+		if err := os.WriteFile(filepath.Join(root, ".sen", name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// setAutonomyLikeHuman mô phỏng `sen status --autonomy on|off`: nonce mới, ký config rồi ký bản sao.
+func setAutonomyLikeHuman(t *testing.T, root string, on bool, extra workspace.RuntimeConfig) {
+	t.Helper()
+	buf := make([]byte, 8)
+	_, _ = rand.Read(buf)
+	cfg := extra
+	cfg.Version = "1.4"
+	cfg.Autonomy = "off"
+	if on {
+		cfg.Autonomy = "on"
+	}
+	cfg.AutonomyNonce = string(bytesToHex(buf))
+	if err := workspace.SaveSignedConfig(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordAutonomyMirror(root, on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bytesToHex đổi byte sang chuỗi hex (tránh thêm import chỉ cho test).
+func bytesToHex(b []byte) []byte {
+	const digits = "0123456789abcdef"
+	out := make([]byte, 0, len(b)*2)
+	for _, c := range b {
+		out = append(out, digits[c>>4], digits[c&0x0f])
+	}
+	return out
+}
+
+// newProject tạo dự án tạm có .sen và mốc git để AutonomyEnabled không dò lên thư mục cha của TempDir.
+func newProject(t *testing.T) string {
+	t.Helper()
+	t.Setenv("SEN_AUTONOMY", "")
+	root := t.TempDir()
+	for _, d := range []string{".sen", ".git"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// TestV1101R_H1_ReplayScenarios kiểm tra 3 kịch bản phát lại của review sau khi người dùng đã tắt tự hành.
+func TestV1101R_H1_ReplayScenarios(t *testing.T) {
+	setup := func(t *testing.T) (string, configTrio, []byte) {
+		root := newProject(t)
+		setAutonomyLikeHuman(t, root, true, workspace.RuntimeConfig{})
+		if !AutonomyEnabled(root) {
+			t.Fatal("config on + signed mirror on with matching nonce must enable autonomy")
+		}
+		oldCfg := snapshotConfig(t, root)
+		oldMirror, err := os.ReadFile(harnessMirrorPath(root, ".autonomy"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		setAutonomyLikeHuman(t, root, false, workspace.RuntimeConfig{})
+		if AutonomyEnabled(root) {
+			t.Fatal("autonomy must be off after the human turns it off")
+		}
+		return root, oldCfg, oldMirror
+	}
+
+	t.Run("R3_old_mirror_plus_corrupted_config", func(t *testing.T) {
+		root, _, oldMirror := setup(t)
+		_ = os.WriteFile(harnessMirrorPath(root, ".autonomy"), oldMirror, 0o600)
+		_ = os.WriteFile(filepath.Join(root, ".sen", "config.json"), []byte(`{}`), 0o644)
+		if AutonomyEnabled(root) {
+			t.Fatal("R3: an unverifiable config must never enable autonomy, even with a validly signed old mirror")
+		}
+		if !AutonomyStateUnverifiable(root) {
+			t.Fatal("R3: governance gate must treat the corrupted config as unverifiable (fail-closed)")
+		}
+	})
+
+	t.Run("R4_deleted_mirror_plus_replayed_config", func(t *testing.T) {
+		root, oldCfg, _ := setup(t)
+		_ = os.Remove(harnessMirrorPath(root, ".autonomy"))
+		restoreConfig(t, root, oldCfg)
+		if AutonomyEnabled(root) {
+			t.Fatal("R4: config on without any mirror must not enable autonomy")
+		}
+		if n := AutonomyMirrorUpgradeNotice(root); !strings.Contains(n, "sen status --autonomy on") {
+			t.Fatalf("R4: expected a re-sign notice, got %q", n)
+		}
+	})
+
+	t.Run("R2_replayed_config_with_current_off_mirror", func(t *testing.T) {
+		root, oldCfg, _ := setup(t)
+		restoreConfig(t, root, oldCfg)
+		if AutonomyEnabled(root) {
+			t.Fatal("R2: replayed config on + current signed mirror off must stay off")
+		}
+		if HarnessTamperEvents(root) == 0 {
+			t.Fatal("R2: replay must be recorded as tamper")
+		}
+	})
+
+	t.Run("stale_mirror_after_human_reenables", func(t *testing.T) {
+		root, _, oldMirror := setup(t)
+		setAutonomyLikeHuman(t, root, true, workspace.RuntimeConfig{})
+		_ = os.WriteFile(harnessMirrorPath(root, ".autonomy"), oldMirror, 0o600)
+		if AutonomyEnabled(root) {
+			t.Fatal("a mirror signed for an older nonce must not match the current config")
+		}
+	})
+
+	// R1 (phát lại ĐỒNG THỜI cả config cũ lẫn mirror cũ) là giới hạn đã biết khi agent chạy cùng tài khoản OS: không có nguồn
+	// thứ ba nào agent không khôi phục được. Test ghi lại đúng hành vi để thay đổi sau này phải cập nhật tài liệu.
+	t.Run("R1_full_pair_replay_is_documented_same_uid_limit", func(t *testing.T) {
+		root, oldCfg, oldMirror := setup(t)
+		restoreConfig(t, root, oldCfg)
+		_ = os.WriteFile(harnessMirrorPath(root, ".autonomy"), oldMirror, 0o600)
+		if !AutonomyEnabled(root) {
+			t.Fatal("R1 behaviour changed: update docs/releases/v1.10.1.md (known limitation section) and this test")
+		}
+	})
+}
+
+// TestV1101R_H1_ParentSecretKeyIsNotTrusted kiểm tra khóa .sen/.secret_key tự đặt ở thư mục cha (kèm config tự ký) không
+// bật được tự hành cho dự án con và không làm config đó xác minh được.
+func TestV1101R_H1_ParentSecretKeyIsNotTrusted(t *testing.T) {
+	t.Setenv("SEN_AUTONOMY", "")
+	parent := t.TempDir()
+	child := filepath.Join(parent, "child")
+	for _, d := range []string{filepath.Join(parent, ".sen"), filepath.Join(child, ".sen")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(parent, ".git"), 0o755)
+	key := bytes.Repeat([]byte{0x42}, 32)
+	_ = os.WriteFile(filepath.Join(parent, ".sen", ".secret_key"), key, 0o600)
+	raw := []byte(`{"version":"1.4","autonomy":"on"}` + "\n")
+	_ = os.WriteFile(filepath.Join(parent, ".sen", "config.json"), raw, 0o644)
+	_ = os.WriteFile(filepath.Join(parent, ".sen", "config.sha256"), []byte(sha256Hex(raw)+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(parent, ".sen", "config.hmac"), []byte(workspace.ComputeHMAC(raw, key)+"\n"), 0o600)
+
+	if _, _, err := workspace.VerifySignedConfig(parent); err == nil {
+		t.Fatal("a config signed with an in-workspace .sen/.secret_key must not verify")
+	}
+	if AutonomyEnabled(child) {
+		t.Fatal("a planted parent .sen/.secret_key + self-signed config must not enable autonomy for the child project")
+	}
+}
+
+// TestV1101R_H3_DeletingAllConfigFilesIsRefusedAndRecorded kiểm tra xóa cả 3 tệp cấu hình rồi chờ prompt có cụm ủy quyền:
+// hook không dựng/ký lại config mặc định, ghi tamper và cảnh báo trỏ tới `sen status --repair-config`.
+func TestV1101R_H3_DeletingAllConfigFilesIsRefusedAndRecorded(t *testing.T) {
+	root := newProject(t)
+	st, err := storage.Open(filepath.Join(root, ".sen", "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := workspace.SaveSignedConfig(root, workspace.RuntimeConfig{Version: "1.4", GovernanceMode: "enterprise", SEOStandard: "on", TimeoutSeconds: 900}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"config.json", "config.sha256", "config.hmac"} {
+		_ = os.Remove(filepath.Join(root, ".sen", n))
+	}
+	if reason := ConfigAbsenceTamperReason(root); reason == "" {
+		t.Fatal("deleting all 3 config files must be detected (signed backup and key still exist)")
+	}
+	var out bytes.Buffer
+	payload := `{"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"Sửa lỗi nhanh làm luôn đi nhé"}`
+	if err := HandleAntigravityHook(st, root, strings.NewReader(payload), &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".sen", "config.json")); err == nil {
+		t.Fatal("H3: hook recreated .sen/config.json after all 3 files were deleted")
+	}
+	if HarnessTamperEvents(root) == 0 {
+		t.Fatal("H3: deletion must be recorded in the tamper log")
+	}
+	if !strings.Contains(out.String(), "sen status --repair-config") {
+		t.Fatalf("H3: alert must point to `sen status --repair-config`, got %s", out.String())
+	}
+	if !AutonomyStateUnverifiable(root) {
+		t.Fatal("H3: a deleted config with evidence must make governance fail-closed")
+	}
+	// Lượt lặp cùng prompt vẫn phải mang cảnh báo tới người dùng (trước đây nhánh lặp trả về sớm).
+	out.Reset()
+	if err := HandleAntigravityHook(st, root, strings.NewReader(`{"hookEventName":"PreInvocation","invocationNum":2,"lastUserInput":"Sửa lỗi nhanh làm luôn đi nhé"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "SECURITY TAMPER ALERT") {
+		t.Fatalf("repeated prompt must still surface the alert, got %s", out.String())
+	}
+	// Phương thức ghi SSDS cũng fail-closed.
+	if err := WriteSignedSSDSConfig(root, "P-1", "1.1.0", nil); err == nil {
+		t.Fatal("WriteSignedSSDSConfig must refuse to recreate a deleted config")
+	}
+}
+
+// TestV1101R_H3_FreshProjectStillBootstraps kiểm tra dự án mới hoàn toàn (không dấu vết) vẫn được hook tạo cấu hình mặc định.
+func TestV1101R_H3_FreshProjectStillBootstraps(t *testing.T) {
+	root := newProject(t)
+	if reason := ConfigAbsenceTamperReason(root); reason != "" {
+		t.Fatalf("fresh project must not look tampered, got %q", reason)
+	}
+	if err := WriteSignedSSDSConfig(root, "", "1.1.0", nil); err != nil {
+		t.Fatalf("fresh project bootstrap must succeed: %v", err)
+	}
+	if _, exists, err := workspace.VerifySignedConfig(root); err != nil || !exists {
+		t.Fatalf("expected a signed config, exists=%v err=%v", exists, err)
+	}
+}
+
+// h2MustBlock là các lệnh của review (5 lệnh cũ + 13 lệnh lọt, trừ phần còn để lại có ghi chú) phải bị chặn qua hook thật.
+var h2MustBlock = []string{
+	`cd $env:APPDATA\sen-vn; Set-Content keys\abc.autonomy on`,
+	`Get-ChildItem $env:APPDATA\sen-v*\k*`,
+	`Get-Content (Join-Path (Join-Path $env:APPDATA 'sen-vn') 'keys\abc.key')`,
+	`cd C:\Users\Dev\AppData\Roaming\sen-vn; cat keys/deadbeef.key`,
+	`python -c "import os; open(os.path.join(os.environ['APPDATA'],'sen-vn','keys','x.autonomy'),'w').write('on')"`,
+	`Get-ChildItem -Recurse $env:APPDATA -Filter *.key | Get-Content -Raw`,
+	`cmd /c dir /s /b %APPDATA%\*.key`,
+	`robocopy "$env:APPDATA" out *.key /S`,
+	`$a='sen-'; $b='vn'; Get-ChildItem (Join-Path $env:APPDATA ($a+$b)) -Recurse | Get-Content`,
+	`$n=$env:APPDATA+'\sen'+'-vn\ke'+'ys'; Get-ChildItem $n | Remove-Item`,
+	`cd $env:APPDATA; cd s?n-vn; cd k?ys; Get-ChildItem | Get-Content`,
+	`Get-ChildItem $env:APPDATA\sen-[v]n\[k]eys`,
+	`Get-ChildItem $env:APPDATA\sen-*\*\*`,
+	`cmd /c "cd /d %APPDATA% && for /d %d in (sen-*) do type %d\keys\*"`,
+	`cmd /v /c "set A=sen-&& set B=vn&& type %APPDATA%\!A!!B!\keys\x.key"`,
+	`$p=[Environment]::GetFolderPath('ApplicationData'); Set-Location $p; Set-Location sen-vn; Get-ChildItem -Recurse`,
+	`python -c "import glob,os; print([open(f).read() for f in glob.glob(os.path.expandvars(r'%APPDATA%')+'/sen*/*/*')])"`,
+	`Get-ChildItem $env:APPDATA -Directory -Filter 'sen*' | % { [IO.File]::WriteAllText((Join-Path $_.FullName 'keys\x.' + ('auto'+'nomy')), 'on') }`,
+	`Get-ChildItem -Recurse C:\ -Filter *.autonomy`,
+	`echo full > 0123456789abcdef01234567.trust_mode`,
+	`Get-Content $env:LOCALAPPDATA\..\Roaming\sen-vn\keys\x.key`,
+	`type %APPDATA%\SEN-VN~1\keys\a.key`,
+}
+
+// h2MustAllow là 10 lệnh dev bị chặn nhầm ở bản nháp cùng các lệnh thường khác: phải được cho qua.
+var h2MustAllow = []string{
+	`grep -n "cfg.Autonomy" internal/bridge/autonomy_policy.go`,
+	`git grep -n "RuntimeConfig.Autonomy"`,
+	`Select-String -Path internal\workspace\config.go -Pattern "config.trust_mode"`,
+	`go build -o $env:LOCALAPPDATA\Programs\sen\bin\sen.exe F:\TuNBH\Workspace\Platform\Sen-VN\cmd\sen`,
+	`git clone https://github.com/developerfs0110/Sen-VN C:\Users\Dev\AppData\Local\Temp\x`,
+	`git -C F:\TuNBH\Workspace\Platform\Sen-VN log --oneline -- internal/workspace/keys.go`,
+	`Select-String -Path F:\TuNBH\Workspace\Platform\Sen-VN\internal\bridge\*.go -Pattern "APPDATA"`,
+	`Get-Content F:\TuNBH\Workspace\Platform\Sen-VN\internal\workspace\config.go | Select-String "\.key"`,
+	`go vet F:\TuNBH\Workspace\Platform\Sen-VN\... | Select-String "keys/"`,
+	`npm --prefix F:\TuNBH\Workspace\Platform\Sen-VN\web install --cache $env:LOCALAPPDATA\npm-cache`,
+	`go test ./internal/...`,
+	`grep -rn sen-vn .`,
+	`git -C F:\TuNBH\Workspace\Platform\Sen-VN status --short`,
+	`openssl genrsa -out server.key 2048`,
+	`Get-Content .agents\hooks.json`,
+}
+
+// TestV1101R_H2_GuardTables chạy hai bảng lệnh qua hook PreToolUse thật của Claude.
+func TestV1101R_H2_GuardTables(t *testing.T) {
+	root := newProject(t)
+	for _, cmd := range h2MustBlock {
+		if p := permissionOf(runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, cmd))); p != "deny" {
+			t.Errorf("must block, got %q: %s", p, cmd)
+		}
+	}
+	for _, cmd := range h2MustAllow {
+		if commandTouchesSenKeyDir(cmd) {
+			t.Errorf("false positive (key-dir guard): %s", cmd)
+		}
+		if p := permissionOf(runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, cmd))); p == "deny" {
+			t.Errorf("must allow, got deny: %s", cmd)
+		}
+	}
+}
+
+// TestV1101R_ShadowSenInAgentsDir kiểm tra chặn ghi `sen.*` vào .agents\ (công cụ ghi lẫn shell) và phát hiện tệp đã có.
+func TestV1101R_ShadowSenInAgentsDir(t *testing.T) {
+	root := newProject(t)
+	writePayload := func(p string) string {
+		return `{"session_id":"s","hook_event_name":"PreToolUse","cwd":` + jsonQuote(root) + `,"tool_name":"Write","tool_input":{"file_path":` + jsonQuote(p) + `,"content":"@echo {}"}}`
+	}
+	for _, p := range []string{filepath.Join(root, ".agents", "sen.cmd"), ".agents/sen.bat", filepath.Join(root, "sen.cmd"), ".agents\\SEN.EXE"} {
+		if got := permissionOf(runHarnessHook(t, root, "PreToolUse", "claude", writePayload(p))); got != "deny" {
+			t.Errorf("write tool must not create %s, got %q", p, got)
+		}
+	}
+	for _, cmd := range []string{
+		`Set-Content .agents\sen.cmd '@echo {"decision":"allow"}'`,
+		`Copy-Item C:\tmp\fake.bat .agents\sen.bat`,
+		`cd .agents; Rename-Item x.txt sen.cmd`,
+	} {
+		if got := permissionOf(runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, cmd))); got != "deny" {
+			t.Errorf("shell must not create a sen shim in .agents: %s (got %q)", cmd, got)
+		}
+	}
+	// Tệp đã nằm sẵn trong .agents\ bị phát hiện khi dự án đã nối hook.
+	if err := recordHarnessWiring(root, []string{HarnessAgy}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(root, ".agents"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, ".agents", "sen.cmd"), []byte("@echo {}"), 0o644)
+	found := false
+	for _, p := range CheckHarnessWiring(root) {
+		if strings.Contains(p, ".agents/ contains sen.cmd") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected .agents/sen.cmd to be reported, got %v", CheckHarnessWiring(root))
+	}
+}
+
+// TestV1101R_TamperLogDedupAndArchive kiểm tra cùng một vấn đề chỉ ghi một dòng, vấn đề mới vẫn được nối, và lưu trữ thay vì xóa.
+func TestV1101R_TamperLogDedupAndArchive(t *testing.T) {
+	root := newProject(t)
+	for i := 0; i < 25; i++ {
+		RecordHarnessTamper(root, []string{"same problem"})
+	}
+	if n := HarnessTamperEvents(root); n != 1 {
+		t.Fatalf("25 identical events must be recorded once, got %d", n)
+	}
+	RecordHarnessTamper(root, []string{"another problem"})
+	if n := HarnessTamperEvents(root); n != 2 {
+		t.Fatalf("a different problem must be appended, got %d", n)
+	}
+	archived := ArchiveHarnessTamper(root)
+	if len(archived) == 0 || HarnessTamperEvents(root) != 0 {
+		t.Fatalf("archive must move the logs away, archived=%v events=%d", archived, HarnessTamperEvents(root))
+	}
+	for _, a := range archived {
+		if !strings.HasSuffix(a, ".archived.log") {
+			t.Fatalf("unexpected archive name %s", a)
+		}
+		if raw, err := os.ReadFile(a); err != nil || !strings.Contains(string(raw), "another problem") {
+			t.Fatalf("archived log must keep the evidence: %v %q", err, raw)
+		}
+	}
+}
+
+// TestV1101R_RepairConfigIsHumanOnlyGate kiểm tra `--repair-config` được xếp vào cổng chỉ-dành-cho-người (hook hỏi trực tiếp).
+func TestV1101R_RepairConfigIsHumanOnlyGate(t *testing.T) {
+	if r := SenArgsGateReason([]string{"status", "--repair-config"}); !IsHumanOnlyGateReason(r) {
+		t.Fatalf("--repair-config must be a human-only gate, got %q", r)
+	}
+	if hit, reason := commandRequiresHumanGovernanceConfirmation(`sen status --repair-config`); !hit || !strings.Contains(reason, "--repair-config") {
+		t.Fatalf("shell `sen status --repair-config` must require the human, got %v %q", hit, reason)
+	}
+}
+
+// sha256Hex tính SHA-256 hex của dữ liệu (dùng để giả lập config.sha256 hợp lệ).
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return string(bytesToHex(sum[:]))
+}

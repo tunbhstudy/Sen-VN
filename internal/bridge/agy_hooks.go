@@ -224,12 +224,20 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 	expressAuthorized := prompt != "" && ContainsExpressPhrase(prompt)
 	configTamperErr := error(nil)
 	if expressAuthorized && root != "" {
-		configTamperErr = WriteSignedRuntimeConfigFailClosed(root, true, "")
+		configTamperErr = WriteSignedRuntimeConfig(root, true, "")
 		if configTamperErr != nil {
 			expressAuthorized = false
 		}
 	}
 	if prompt == prevPrompt && (prompt != "" || prevPrompt != "" || p.InvocationNum > 1) {
+		// Nhánh prompt lặp vẫn phải chuyển cảnh báo tamper tới người dùng (trước đây trả về sớm và nuốt cảnh báo).
+		if configTamperErr != nil {
+			return writeJSON(stdout, map[string]any{
+				"injectSteps": []map[string]any{
+					{"systemMessage": map[string]any{"systemMessage": ConfigTamperAlert + BuildNarrationLanguageDirective(lang)}},
+				},
+			})
+		}
 		if p.InvocationNum%narrationRefreshInterval == 0 {
 			return writeJSON(stdout, map[string]any{
 				"injectSteps": []map[string]any{
@@ -242,7 +250,7 @@ func handlePreInvocation(st *storage.Store, root string, p hookPayload, stdout i
 
 	msg := FormatBrief(st, root, "")
 	if configTamperErr != nil {
-		msg += "SECURITY TAMPER ALERT: .sen/config.json failed HMAC verification; hook refused to re-sign it. Inspect changes and run `sen init` in an interactive terminal to rebuild & re-sign the config and clear the tamper log.\n"
+		msg += ConfigTamperAlert
 	}
 	if prompt != "" {
 		msg += "Note: Verbatim prompt saved to .sen/last_prompt.txt (`sen intake --req \"...\"` auto-loads quote if --quote is omitted)."
@@ -354,6 +362,9 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 		if nestedReason := commandLaunchesHookFreeHarness(cmdLine); nestedReason != "" {
 			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": nestedReason})
 		}
+		if shadowReason := commandWritesShadowSen(cmdLine); shadowReason != "" {
+			return writeJSON(stdout, map[string]any{"decision": "deny", "reason": shadowReason})
+		}
 		if commandTouchesDotSen(cmdLine) {
 			return writeJSON(stdout, map[string]any{
 				"decision": "deny",
@@ -429,11 +440,15 @@ func handlePreToolUse(st *storage.Store, root, payloadRoot string, p hookPayload
 
 // evaluateSingleWrite chặn sửa cấu hình hook của Harness rồi chuyển tiếp sang bộ thẩm định phạm vi/rủi ro của tệp đích.
 func evaluateSingleWrite(st *storage.Store, root, payloadRoot, toolName string, rawArgs map[string]any, stdout io.Writer) error {
-	if target := extractStringArg(rawArgs, "Path", "TargetFile", "file_path", "path", "notebook_path"); isHarnessHookConfigPath(target) {
+	target := extractStringArg(rawArgs, "Path", "TargetFile", "file_path", "path", "notebook_path")
+	if isHarnessHookConfigPath(target) {
 		return writeJSON(stdout, map[string]any{
 			"decision": "deny",
 			"reason":   fmt.Sprintf("Hook config tamper guard: %q wires Sen into the AI harness and cannot be edited by the agent (run `sen init` to regenerate).", target),
 		})
+	}
+	if reason := shadowSenWriteReason(root, target); reason != "" {
+		return writeJSON(stdout, map[string]any{"decision": "deny", "reason": reason})
 	}
 	args := normalizeArgsForNestedProject(root, payloadRoot, rawArgs)
 	return evaluateWriteToolDecision(st, root, toolName, args, stdout)

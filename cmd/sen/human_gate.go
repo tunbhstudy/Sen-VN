@@ -39,6 +39,14 @@ func enforceHumanGate(root, cmd string, rest []string) error {
 		return nil
 	}
 	interactive := stdinIsTerminal() && !insideMission()
+	// `--repair-config` đứng một mình: chỉ cần terminal tương tác ở đây; thử thách mã được chạy bên trong lệnh SAU khi người dùng
+	// đã thấy khác biệt cấu hình (một lần gõ mã). Đi kèm cờ quản trị khác thì vẫn qua cổng thường bên dưới.
+	if onlyRepairConfigGate(cmd, rest) {
+		if !interactive {
+			return fmt.Errorf("refused: `sen status --repair-config` must be typed by the human in an interactive terminal (not by an AI agent, script, or mission). %s", reason)
+		}
+		return nil
+	}
 	// Lệnh chỉ dành cho người: duyệt quyết định, bật/tắt tự hành, khởi chạy mission (ngoại lệ: runner nền có mã một lần hợp lệ).
 	if bridge.IsHumanOnlyGateReason(reason) {
 		if cmd == "mission" && consumeRunnerNonce(root, rest) {
@@ -88,6 +96,23 @@ func requestsRekey(cmd string, rest []string) bool {
 		}
 	}
 	return false
+}
+
+// onlyRepairConfigGate báo lệnh là `status` và lý do cổng DUY NHẤT tìm thấy là của `--repair-config`.
+func onlyRepairConfigGate(cmd string, rest []string) bool {
+	if cmd != "status" {
+		return false
+	}
+	reasons := bridge.SenArgsGateReasons(append([]string{cmd}, rest...))
+	if len(reasons) == 0 {
+		return false
+	}
+	for _, r := range reasons {
+		if !strings.Contains(r, "`--repair-config`") {
+			return false
+		}
+	}
+	return true
 }
 
 // requestsCriticalBypass nhận diện các cờ vượt cổng nghiêm trọng (--skip-security, --sync-baseline) phải luôn do người dùng trực tiếp gõ ở terminal (H1).

@@ -69,8 +69,8 @@ func TestV1101_H1_SignedMirrorANDAndReplayDefense(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(string(rawMirror)), "v1:on:") {
-		t.Fatalf("expected signed mirror starting with v1:on:, got %q", string(rawMirror))
+	if !strings.HasPrefix(strings.TrimSpace(string(rawMirror)), "v2:on:") {
+		t.Fatalf("expected signed mirror starting with v2:on:, got %q", string(rawMirror))
 	}
 	if !AutonomyEnabled(root) {
 		t.Fatalf("valid signed config 'on' + valid signed mirror 'on' must enable autonomy")
@@ -149,7 +149,7 @@ func TestV1101_H2_ExpandedSenKeyDirGuardBlocksAllBypasses(t *testing.T) {
 		`python -c "import os; open(os.path.join(os.environ['APPDATA'],'sen-vn','keys','x.autonomy'),'w').write('on')"`,
 		`Get-Content (Join-Path (Join-Path $env:APPDATA 'sen-vn') 'keys\abc.key')`,
 		`cd C:\Users\Dev\AppData\Roaming\sen-vn; cat keys/deadbeef.key`,
-		`echo full > abc.trust_mode`,
+		`echo full > 0123456789abcdef01234567.trust_mode`,
 	}
 	for _, cmd := range bypasses {
 		resp := runHarnessHook(t, root, "PreToolUse", "claude", claudeShellPayload(root, cmd))

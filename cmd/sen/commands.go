@@ -317,10 +317,12 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 	cfgPath := filepath.Join(cwd, ".sen", "config.json")
 	sumPath := filepath.Join(cwd, ".sen", "config.sha256")
 	// Nếu dự án đã có cấu hình ký sẵn: nạp lại và chỉ cập nhật các cờ người dùng truyền tường minh.
-	if fileExists(cfgPath) || fileExists(sumPath) {
+	hmacPath := filepath.Join(cwd, ".sen", "config.hmac")
+	if fileExists(cfgPath) || fileExists(sumPath) || fileExists(hmacPath) {
 		cfg, err := loadConfig(cwd)
 		if err != nil {
-			return Config{}, err
+			bridge.RecordHarnessTamper(cwd, []string{"sen init found an unverifiable .sen/config.json: " + err.Error()})
+			return Config{}, fmt.Errorf("%w; sen init does not re-sign a tampered config — run `sen status --repair-config` yourself in an interactive terminal", err)
 		}
 		if profVisited {
 			cfg.DomainProfile = prof
@@ -373,6 +375,17 @@ func upsertInitConfigV14(cwd string, st *storage.Store, prof string, profVisited
 		}
 		cfg.Version = "1.4"
 		return cfg, saveConfig(cwd, cfg)
+	}
+	// Cấu hình vắng mặt nhưng dự án còn dấu vết đã ký (khóa, bản sao, hồ sơ SSDS): coi là bị xóa trộm. Agent/script/mission
+	// không được dựng lại cấu hình mặc định (sẽ gỡ mất thiết lập chặt); chỉ người dùng ở terminal xác nhận mã mới được làm.
+	if reason := bridge.ConfigAbsenceTamperReason(cwd); reason != "" {
+		bridge.RecordHarnessTamper(cwd, []string{"sen init found .sen/config.json deleted while " + reason})
+		if !stdinIsTerminal() || insideMission() {
+			return Config{}, fmt.Errorf("refused: .sen/config.json was deleted while %s (tampering suspected); sen init will not recreate it from a non-interactive session — run `sen status --repair-config` yourself in an interactive terminal", reason)
+		}
+		if err := confirmHuman("Sen Autonomy Gate: .sen/config.json was deleted while " + reason + "; confirm re-creating a fresh default config with `sen init` (prefer `sen status --repair-config` to restore the last signed config)."); err != nil {
+			return Config{}, err
+		}
 	}
 	// Khởi tạo mới hoàn toàn cấu hình v1.4 với phiên bản SSDS mới nhất và ký SHA-256 + HMAC-SHA256.
 	resolved := workspace.ResolveDomainProfile(cwd, prof)

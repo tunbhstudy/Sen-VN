@@ -91,10 +91,15 @@ func checkProjectLedgerAndHooks(root string, rep *DoctorReport) {
 	}
 	// Kiểm tra chữ ký HMAC cấu hình dự án.
 	if cfg, exists, err := workspace.VerifySignedConfig(root); err != nil {
-		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Signed Config", Status: "FAIL", Detail: err.Error(), FixHint: "Run `sen status --rekey-hmac` or `sen init` in an interactive terminal"})
+		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Signed Config", Status: "FAIL", Detail: err.Error(), FixHint: "Run `sen status --repair-config` yourself in an interactive terminal"})
 	} else if exists && cfg != nil {
 		prof := workspace.ResolveDomainProfile(root, cfg.DomainProfile)
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Signed Config", Status: "PASS", Detail: fmt.Sprintf("profile=%s autonomy=%q express=%t", prof, cfg.Autonomy, cfg.ExpressMode)})
+	} else if reason := ConfigAbsenceTamperReason(root); reason != "" {
+		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Signed Config", Status: "FAIL", Detail: ".sen/config.json was deleted while " + reason, FixHint: "Run `sen status --repair-config` yourself in an interactive terminal"})
+	}
+	if AgyHooksUseBareSenOnWindows(root) {
+		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Antigravity Hook Path", Status: "FAIL", Detail: ".agents/hooks.json calls bare `sen`; cmd.exe runs hooks in .agents\\ and would prefer a sen.cmd/sen.exe placed there", FixHint: "Run `sen init` yourself in an interactive terminal from the installed sen.exe to pin its absolute path"})
 	}
 	// Kiểm tra tính toàn vẹn hook Harness và nhật ký can thiệp dính.
 	if problems := CheckHarnessWiring(root); len(problems) > 0 {
@@ -103,7 +108,7 @@ func checkProjectLedgerAndHooks(root string, rep *DoctorReport) {
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Harness Hooks", Status: "PASS", Detail: "wired harnesses clean (" + strings.Join(loadHarnessRecord(root), ",") + ")"})
 	}
 	if ev := HarnessTamperEvents(root); ev > 0 {
-		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Tamper Log", Status: "FAIL", Detail: fmt.Sprintf("%d recorded event(s) blocking verify/done", ev), FixHint: "Fix root cause then run `sen init` yourself in PowerShell/Windows Terminal"})
+		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Tamper Log", Status: "FAIL", Detail: fmt.Sprintf("%d recorded event(s) blocking verify/done", ev), FixHint: "Fix the root cause, then yourself in PowerShell/Windows Terminal run `sen init` (hook tamper) or `sen status --repair-config` (config tamper); both archive the log"})
 	} else {
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: "Tamper Log", Status: "PASS", Detail: "0 events"})
 	}

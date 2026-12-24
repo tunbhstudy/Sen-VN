@@ -127,40 +127,72 @@ func ReadVerifiedRuntimeConfig(root string) (bool, string, bool) {
 	return cfg.ExpressMode, workspace.ResolveDomainProfile(root, cfg.DomainProfile), false
 }
 
-// WriteSignedRuntimeConfigFailClosed cập nhật express_mode và domain_profile nhưng từ chối ghi đè và ghi nhận tamper nếu .sen/config.json hiện có không xác minh được chữ ký HMAC (H3).
-func WriteSignedRuntimeConfigFailClosed(root string, expressMode bool, domainProfile string) error {
-	if _, _, err := workspace.VerifySignedConfig(root); err != nil {
-		RecordHarnessTamper(root, []string{"config HMAC verification failed before hook auto-write: " + err.Error()})
-		return fmt.Errorf("refusing to re-sign unverified .sen/config.json: %w", err)
+// ConfigAbsenceTamperReason trả về lý do (rỗng nếu không có) khiến việc vắng .sen/config.json phải coi là bị xóa trộm thay
+// vì dự án mới: còn bản sao cấu hình đã ký ngoài workspace, còn khóa HMAC của dự án, còn bản sao tự hành, hoặc state.db đã
+// có hồ sơ SSDS. Trả về rỗng khi một trong 3 tệp cấu hình còn tồn tại (trường hợp đó do VerifySignedConfig xử lý).
+func ConfigAbsenceTamperReason(root string) string {
+	if strings.TrimSpace(root) == "" {
+		return ""
 	}
-	return WriteSignedRuntimeConfig(root, expressMode, domainProfile)
-}
-
-// WriteSignedSSDSConfigFailClosed cập nhật project_id và ssds_version nhưng từ chối ghi đè và ghi nhận tamper nếu .sen/config.json hiện có không xác minh được chữ ký HMAC (H3).
-func WriteSignedSSDSConfigFailClosed(root, projectID, ssdsVersion string, expressMode *bool) error {
-	if _, _, err := workspace.VerifySignedConfig(root); err != nil {
-		RecordHarnessTamper(root, []string{"config HMAC verification failed before SSDS hook auto-write: " + err.Error()})
-		return fmt.Errorf("refusing to re-sign unverified .sen/config.json: %w", err)
-	}
-	return WriteSignedSSDSConfig(root, projectID, ssdsVersion, expressMode)
-}
-
-// WriteSignedRuntimeConfig cập nhật express_mode và domain_profile vào .sen/config.json (không kế thừa dữ liệu từ tệp cấu hình bị sửa trộm).
-func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile string) error {
-	existing, hasExisting, err := workspace.VerifySignedConfig(root)
-	cfg := workspace.RuntimeConfig{
-		Version:        "1.3",
-		TimeoutSeconds: 120,
-		DomainProfile:  "auto",
-	}
-	if err == nil && hasExisting && existing != nil {
-		cfg = *existing
-	} else if st, oErr := storage.Open(filepath.Join(root, ".sen", "state.db")); oErr == nil {
-		if proj, _ := st.GetSSDSProject(); proj != nil {
-			cfg.ProjectID = proj.ProjectID
-			cfg.SSDSVersion = proj.AppliedSSDSVersion
+	for _, name := range []string{"config.json", "config.sha256", "config.hmac"} {
+		if _, err := os.Stat(filepath.Join(root, ".sen", name)); err == nil {
+			return ""
 		}
-		_ = st.Close()
+	}
+	switch {
+	case workspace.ConfigBackupExists(root):
+		return "a signed config backup for this project exists in the Sen key directory"
+	case workspace.ProjectHMACKeyExists(root):
+		return "the project HMAC key still exists in the Sen key directory"
+	}
+	if p := harnessMirrorPath(root, ".autonomy"); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return "the autonomy mirror for this project still exists in the Sen key directory"
+		}
+	}
+	dbPath := filepath.Join(root, ".sen", "state.db")
+	if _, err := os.Stat(dbPath); err == nil {
+		if st, oErr := storage.Open(dbPath); oErr == nil {
+			proj, _ := st.GetSSDSProject()
+			_ = st.Close()
+			if proj != nil {
+				return ".sen/state.db already holds an SSDS project"
+			}
+		}
+	}
+	return ""
+}
+
+// configRepairHint là câu hướng dẫn phục hồi duy nhất cho cấu hình hỏng chữ ký hoặc bị xóa.
+const configRepairHint = "run `sen status --repair-config` yourself in an interactive terminal to review the diff, re-sign a safe config (autonomy off) and archive the tamper log"
+
+// loadConfigForHookWrite nạp cấu hình đã ký để hook cập nhật (fail-closed): chữ ký hỏng hoặc cấu hình bị xóa trong khi dự án
+// còn dấu vết cũ thì ghi tamper và từ chối; chỉ dự án mới hoàn toàn (không dấu vết) mới được dựng cấu hình mặc định.
+func loadConfigForHookWrite(root, label string) (workspace.RuntimeConfig, error) {
+	existing, exists, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		RecordHarnessTamper(root, []string{label + ": config HMAC verification failed, hook refused to re-sign: " + err.Error()})
+		return workspace.RuntimeConfig{}, fmt.Errorf("refusing to re-sign unverified .sen/config.json (%v); %s", err, configRepairHint)
+	}
+	if exists && existing != nil {
+		return *existing, nil
+	}
+	if reason := ConfigAbsenceTamperReason(root); reason != "" {
+		RecordHarnessTamper(root, []string{label + ": .sen/config.json was deleted while " + reason + "; hook refused to recreate it"})
+		return workspace.RuntimeConfig{}, fmt.Errorf("refusing to recreate a deleted .sen/config.json (%s); %s", reason, configRepairHint)
+	}
+	return workspace.RuntimeConfig{Version: "1.3", TimeoutSeconds: 120, DomainProfile: "auto"}, nil
+}
+
+// ConfigTamperAlert là cảnh báo hiển thị khi hook từ chối ghi cấu hình (trỏ đúng lệnh phục hồi).
+const ConfigTamperAlert = "SECURITY TAMPER ALERT: .sen/config.json failed HMAC verification or was deleted; the hook refused to re-sign it. Tell the user to " + configRepairHint + ".\n"
+
+// WriteSignedRuntimeConfig cập nhật express_mode và domain_profile vào .sen/config.json (fail-closed: không bao giờ ký lại cấu
+// hình bị sửa trộm hay dựng lại cấu hình đã bị xóa).
+func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile string) error {
+	cfg, err := loadConfigForHookWrite(root, "hook express write")
+	if err != nil {
+		return err
 	}
 	if cfg.Version == "" || cfg.Version == "1.0" || cfg.Version == "1.1" || cfg.Version == "1.2" {
 		cfg.Version = "1.3"
@@ -172,18 +204,15 @@ func WriteSignedRuntimeConfig(root string, expressMode bool, domainProfile strin
 	return workspace.SaveSignedConfig(root, cfg)
 }
 
-// WriteSignedSSDSConfig cập nhật project_id và ssds_version vào .sen/config.json (không kế thừa dữ liệu từ tệp cấu hình bị sửa trộm).
+// WriteSignedSSDSConfig cập nhật project_id và ssds_version vào .sen/config.json (fail-closed như WriteSignedRuntimeConfig).
 func WriteSignedSSDSConfig(root, projectID, ssdsVersion string, expressMode *bool) error {
-	existing, hasExisting, err := workspace.VerifySignedConfig(root)
-	cfg := workspace.RuntimeConfig{
-		Version:        "1.3",
-		TimeoutSeconds: 120,
-		DomainProfile:  "auto",
+	cfg, err := loadConfigForHookWrite(root, "hook SSDS write")
+	if err != nil {
+		return err
 	}
-	if err == nil && hasExisting && existing != nil {
-		cfg = *existing
+	if cfg.Version == "" || cfg.Version == "1.0" || cfg.Version == "1.1" || cfg.Version == "1.2" {
+		cfg.Version = "1.3"
 	}
-	cfg.Version = "1.3"
 	if strings.TrimSpace(projectID) != "" {
 		cfg.ProjectID = strings.TrimSpace(projectID)
 	}

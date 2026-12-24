@@ -19,7 +19,7 @@ func init() {
 	applyHookPolicy = autonomyHookPolicy
 }
 
-// AutonomyEnabled cho biết dự án đang chạy tự hành: SEN_AUTONOMY=on (do `sen mission` đặt) chỉ có thể BẬT; khi kiểm cấu hình + bản sao ngoài workspace, bản sao phải có chữ ký HMAC hợp lệ và bị ràng buộc bởi cấu hình đã ký (chống ghi lén `"on"` vào bản sao hoặc phát lại cấu hình cũ).
+// AutonomyEnabled cho biết dự án đang chạy tự hành: SEN_AUTONOMY=on (do `sen mission` đặt) chỉ có thể BẬT; ngoài ra cấu hình đã ký VÀ bản sao ký HMAC ngoài workspace phải cùng "on" và cùng nonce (ghi lén "on" vào một nơi, xóa bản sao hay làm hỏng config đều cho kết quả tắt; phát lại đồng bộ cả cặp cũ là giới hạn cùng tài khoản OS, xem autonomyEnabledForDir).
 func AutonomyEnabled(root string) bool {
 	if autonomy.EnvOverride() == "on" {
 		return true
@@ -66,6 +66,10 @@ func AutonomyStateUnverifiable(root string) bool {
 // configTrustBroken kiểm tra một thư mục dự án: bỏ qua thư mục không có .sen/config.json; cấu hình kiểu cũ thiếu config.hmac (nâng cấp v1.2, cần --rekey-hmac) chỉ bị coi là hỏng khi khóa OS cũng mất.
 func configTrustBroken(dir string) bool {
 	if _, err := os.Stat(filepath.Join(dir, ".sen", "config.json")); err != nil {
+		// Config vắng mặt nhưng dự án còn dấu vết đã từng ký (khóa, bản sao, hồ sơ SSDS) -> bị xóa trộm, không xác minh được.
+		if _, sErr := os.Stat(filepath.Join(dir, ".sen")); sErr == nil {
+			return ConfigAbsenceTamperReason(dir) != ""
+		}
 		return false
 	}
 	_, exists, err := workspace.VerifySignedConfig(dir)
@@ -89,103 +93,115 @@ const (
 	mirrorInvalid
 )
 
-// readAutonomyMirrorState đọc và xác thực chữ ký HMAC tệp bản sao tự hành ngoài workspace (phân biệt bản ký hợp lệ, bản cũ v1.10 chưa ký và bản bị giả mạo).
-func readAutonomyMirrorState(dir string) autonomyMirrorState {
+// autonomyMirrorValue ghép giá trị được ký của bản sao: trạng thái + mã nonce của lần bật/tắt (gắn bản sao với đúng cấu hình đã ký).
+func autonomyMirrorValue(val, nonce string) string {
+	return val + "|" + strings.TrimSpace(nonce)
+}
+
+// readAutonomyMirrorState đọc và xác thực bản sao tự hành ngoài workspace; trả về trạng thái và nonce đã ký. Định dạng hiện
+// hành là `v2:<on|off>:<nonce>:<hmac>`; `on` trần (v1.10.0) và `v1:on:<sig>` (bản nháp v1.10.1 chưa phát hành) là bản cũ chưa
+// gắn cấu hình, chỉ được coi là "cần người dùng ký lại", không bao giờ bật tự hành.
+func readAutonomyMirrorState(dir string) (autonomyMirrorState, string) {
 	if _, err := os.Stat(filepath.Join(dir, ".sen")); err != nil {
-		return mirrorAbsent
+		return mirrorAbsent, ""
 	}
 	path := harnessMirrorPath(dir, ".autonomy")
 	if path == "" {
-		return mirrorAbsent
+		return mirrorAbsent, ""
 	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return mirrorAbsent
+		return mirrorAbsent, ""
 	}
 	if err != nil {
-		return mirrorInvalid
+		return mirrorInvalid, ""
 	}
 	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "on" {
-		return mirrorLegacyOn
+	if trimmed == "on" || strings.HasPrefix(trimmed, "v1:on:") {
+		return mirrorLegacyOn, ""
+	}
+	if strings.HasPrefix(trimmed, "v1:off:") {
+		return mirrorSignedOff, ""
 	}
 	parts := strings.Split(trimmed, ":")
-	if len(parts) == 3 && parts[0] == "v1" && (parts[1] == "on" || parts[1] == "off") {
-		if workspace.VerifyProjectMirrorHMAC(dir, "autonomy", parts[1], parts[2]) {
+	if len(parts) == 4 && parts[0] == "v2" && (parts[1] == "on" || parts[1] == "off") {
+		if workspace.VerifyProjectMirrorHMAC(dir, "autonomy", autonomyMirrorValue(parts[1], parts[2]), parts[3]) {
 			if parts[1] == "on" {
-				return mirrorSignedOn
+				return mirrorSignedOn, parts[2]
 			}
-			return mirrorSignedOff
+			return mirrorSignedOff, parts[2]
 		}
 	}
-	return mirrorInvalid
+	return mirrorInvalid, ""
 }
 
-// autonomyEnabledForDir kết hợp cấu hình đã ký HMAC và bản sao đã ký ngoài workspace (chống ghi lén "on" vào bản sao, chống phát lại cấu hình cũ và giữ chốt chống hạ bằng config giả).
+// autonomyEnabledForDir chỉ bật tự hành khi CẢ HAI nguồn cùng hợp lệ và khớp nhau: cấu hình .sen/config.json xác minh được
+// chữ ký và ghi "on", VÀ bản sao ngoài workspace ký HMAC là "on" với cùng nonce. Mọi trường hợp còn lại lấy giá trị chặt hơn
+// (tắt); không có nhánh nào quyết định bằng một nguồn duy nhất.
+//
+// Giới hạn đã biết: agent chạy cùng tài khoản OS mà khôi phục được ĐỒNG THỜI cả bộ config cũ lẫn bản sao cũ (phát lại cả cặp)
+// thì không phân biệt được với trạng thái thật; cơ chế này chỉ buộc phải khôi phục đồng bộ cả hai nơi.
 func autonomyEnabledForDir(dir string) bool {
 	if _, err := os.Stat(filepath.Join(dir, ".sen")); err != nil {
 		return false
 	}
-	mState := readAutonomyMirrorState(dir)
-	cfgPath := filepath.Join(dir, ".sen", "config.json")
-	if _, err := os.Stat(cfgPath); err != nil {
-		if mState == mirrorLegacyOn || mState == mirrorInvalid {
-			RecordHarnessTamper(dir, []string{"unsigned or forged autonomy mirror detected without signed config"})
-		}
-		return false
-	}
+	mState, mNonce := readAutonomyMirrorState(dir)
 	cfg, exists, cfgErr := workspace.VerifySignedConfig(dir)
+	// Nhánh 1: cấu hình không xác minh được -> luôn tắt (cổng quản trị đã fail-closed riêng qua AutonomyStateUnverifiable).
 	if cfgErr != nil {
-		// Cấu hình bị sửa trộm hoặc thiếu .hmac: chỉ duy trì tự hành nếu bản sao ngoài workspace có chữ ký HMAC hợp lệ là "on".
-		if mState == mirrorSignedOn {
-			return true
-		}
-		if mState == mirrorLegacyOn || mState == mirrorInvalid {
-			RecordHarnessTamper(dir, []string{"unsigned or forged autonomy mirror detected alongside invalid config"})
+		if mState == mirrorInvalid {
+			RecordHarnessTamper(dir, []string{"autonomy mirror HMAC verification failed alongside an unverifiable config"})
 		}
 		return false
 	}
+	// Nhánh 2: cấu hình vắng mặt -> tắt; còn bản sao tự hành mà mất cấu hình là dấu hiệu xóa trộm.
 	if !exists || cfg == nil {
+		if mState != mirrorAbsent {
+			RecordHarnessTamper(dir, []string{"autonomy mirror present but the signed .sen/config.json is missing"})
+		}
 		return false
 	}
 	cfgOn := strings.EqualFold(strings.TrimSpace(cfg.Autonomy), "on")
 	if !cfgOn {
-		// Cấu hình đã ký đang tắt/rỗng: mọi bản sao chưa ký hoặc hỏng chữ ký đều bị chặn và ghi nhận tamper; không bao giờ bật bằng phép OR.
-		if mState == mirrorLegacyOn || mState == mirrorInvalid {
-			RecordHarnessTamper(dir, []string{"unsigned or forged autonomy mirror detected while signed config autonomy is off"})
+		if mState == mirrorLegacyOn || mState == mirrorInvalid || mState == mirrorSignedOn {
+			RecordHarnessTamper(dir, []string{"autonomy mirror says on (or is forged) while the signed config autonomy is off"})
 		}
 		return false
 	}
+	// Nhánh 3: cấu hình "on" -> bản sao phải là "on" đã ký với đúng nonce của cấu hình.
 	switch mState {
 	case mirrorSignedOn:
-		return true
-	case mirrorSignedOff:
-		// Người dùng đã tắt tự hành (bản sao đã ký là "off"): chặn phát lại tệp config.json cũ.
+		if mNonce == strings.TrimSpace(cfg.AutonomyNonce) {
+			return true
+		}
+		RecordHarnessTamper(dir, []string{"autonomy mirror nonce does not match the signed config (stale mirror or replayed config)"})
 		return false
-	case mirrorLegacyOn:
-		// Dự án nâng cấp từ v1.10.0 có bản sao "on" chưa ký: hạ an toàn không ghi tamper giả, nhắc ký lại 1 lần trên TTY.
+	case mirrorSignedOff:
+		RecordHarnessTamper(dir, []string{"signed config says autonomy on but the signed mirror says off (replayed config)"})
 		return false
 	case mirrorInvalid:
 		RecordHarnessTamper(dir, []string{"autonomy mirror HMAC verification failed"})
 		return false
 	default:
-		// Không có tệp bản sao (dự án đã có config.json ký HMAC hợp lệ là "on").
-		return true
+		// Bản sao cũ chưa ký (nâng cấp từ v1.10.0) hoặc vắng bản sao: tạm dừng an toàn, nhắc người dùng ký lại trên TTY.
+		return false
 	}
 }
 
-// AutonomyMirrorUpgradeNotice trả về thông báo ngắn 1 dòng khi dự án v1.10 có config "on" hợp lệ nhưng bản sao tự hành chưa được ký HMAC.
+// AutonomyMirrorUpgradeNotice trả về thông báo 1 dòng khi cấu hình ký "on" nhưng bản sao tự hành vắng mặt hoặc là bản cũ chưa
+// gắn cấu hình (tự hành đang tạm dừng an toàn cho tới khi người dùng chạy lại `sen status --autonomy on` trên terminal).
 func AutonomyMirrorUpgradeNotice(root string) string {
-	if strings.TrimSpace(root) == "" {
+	if strings.TrimSpace(root) == "" || !signedAutonomyOn(root) {
 		return ""
 	}
-	if signedAutonomyOn(root) && readAutonomyMirrorState(root) == mirrorLegacyOn {
-		return "autonomy_notice: legacy unsigned autonomy mirror detected (autonomy paused fail-safe; run `sen status --autonomy on` once in an interactive terminal to sign the mirror)\n"
+	if st, _ := readAutonomyMirrorState(root); st == mirrorLegacyOn || st == mirrorAbsent {
+		return "autonomy_notice: autonomy mirror is missing or unsigned (autonomy paused fail-safe; run `sen status --autonomy on` once in an interactive terminal to re-sign it)\n"
 	}
 	return ""
 }
 
-// RecordAutonomyMirror ghi bản sao trạng thái tự hành có chữ ký HMAC (v1:on:<sig> hoặc v1:off:<sig>) ngoài workspace; chỉ gọi từ lệnh `sen status --autonomy` của người dùng.
+// RecordAutonomyMirror ghi bản sao trạng thái tự hành `v2:<on|off>:<nonce>:<hmac>` ngoài workspace, lấy nonce từ cấu hình đã
+// ký hiện tại (cấu hình phải xác minh được và cùng trạng thái); chỉ gọi từ lệnh `sen status --autonomy` / `--repair-config`.
 func RecordAutonomyMirror(root string, on bool) error {
 	path := harnessMirrorPath(root, ".autonomy")
 	if path == "" {
@@ -195,14 +211,27 @@ func RecordAutonomyMirror(root string, on bool) error {
 	if on {
 		val = "on"
 	}
-	sig, err := workspace.ComputeProjectMirrorHMAC(root, "autonomy", val)
+	cfg, exists, err := workspace.VerifySignedConfig(root)
+	if err != nil {
+		return fmt.Errorf("refusing to sign the autonomy mirror against an unverifiable config: %w", err)
+	}
+	nonce := ""
+	if exists && cfg != nil {
+		if on != strings.EqualFold(strings.TrimSpace(cfg.Autonomy), "on") {
+			return fmt.Errorf("autonomy mirror (%s) must match the signed config (autonomy=%q)", val, cfg.Autonomy)
+		}
+		nonce = strings.TrimSpace(cfg.AutonomyNonce)
+	} else if on {
+		return fmt.Errorf("cannot sign an autonomy=on mirror without a signed .sen/config.json")
+	}
+	if strings.ContainsAny(nonce, ":|\r\n") {
+		return fmt.Errorf("invalid autonomy nonce in config")
+	}
+	sig, err := workspace.ComputeProjectMirrorHMAC(root, "autonomy", autonomyMirrorValue(val, nonce))
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte("v1:"+val+":"+sig+"\n"), 0o600)
+	return workspace.WriteFileAtomic(path, []byte("v2:"+val+":"+nonce+":"+sig+"\n"), 0o600)
 }
 
 // signedAutonomyOn đọc cấu hình đã ký của một thư mục dự án (bỏ qua nhanh nếu không có .sen/config.json) và báo tự hành đang bật.

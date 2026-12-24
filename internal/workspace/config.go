@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/developerfs0110/Sen-VN/internal/storage"
 )
@@ -38,6 +39,8 @@ type RuntimeConfig struct {
 	ResponseLanguage         string   `json:"response_language,omitempty"`
 	// Autonomy bật chế độ tự hành không ngắt quãng ("on"): force_ask thường được tự cho phép kèm nhật ký, nhóm quyết định quan trọng bị hoãn vào .sen/decisions.json.
 	Autonomy string `json:"autonomy,omitempty"`
+	// AutonomyNonce là mã ngẫu nhiên sinh mỗi lần người dùng chạy `sen status --autonomy`; bản sao ngoài workspace phải mang đúng mã này (bản sao cũ của lần bật trước không khớp cấu hình hiện tại).
+	AutonomyNonce string `json:"autonomy_nonce,omitempty"`
 }
 
 // NormalizeResponseLanguage chuẩn hóa tùy chọn ngôn ngữ phản hồi (auto|vi|en) dùng cho chỉ thị chống lãng quên tại hook.
@@ -153,8 +156,23 @@ func SetTrustedConfigDirForTesting(dir string) (restore func()) {
 	return func() { trustedConfigDirOverride = prev }
 }
 
+// trustedHomeDirOverride chỉ được đặt từ bên trong tiến trình (test qua SetTrustedHomeDirForTesting, hoặc bản build
+// -tags=sentest đọc SEN_TEST_HOME_DIR); bản phát hành không đọc biến môi trường nào để đổi thư mục home.
+var trustedHomeDirOverride string
+
+// SetTrustedHomeDirForTesting trỏ thư mục home (nơi Sen kiểm ~/.claude, ~/.codex) vào thư mục tạm của bộ test để cấu hình
+// Harness thật của máy (vd. hook Orca trong ~/.claude/settings.json) không làm hỏng kết quả test; trả về hàm khôi phục.
+func SetTrustedHomeDirForTesting(dir string) (restore func()) {
+	prev := trustedHomeDirOverride
+	trustedHomeDirOverride = dir
+	return func() { trustedHomeDirOverride = prev }
+}
+
 // TrustedUserHomeDir trả về thư mục home phân giải qua API hồ sơ của hệ điều hành (không đọc USERPROFILE/HOME do tiến trình con tự đặt).
 func TrustedUserHomeDir() (string, error) {
+	if trustedHomeDirOverride != "" {
+		return trustedHomeDirOverride, nil
+	}
 	dir, err := osTrustedHomeDir()
 	if err != nil || strings.TrimSpace(dir) == "" {
 		return "", fmt.Errorf("cannot resolve the user home directory from the OS profile: %v", err)
@@ -181,41 +199,127 @@ func rawProjectHMACKeyPath(root string) (string, error) {
 	return filepath.Join(cfgDir, "sen-vn", "keys", rootHash[:24]+".key"), nil
 }
 
-// EnsureProjectHMACKey đọc hoặc sinh mới khóa bí mật HMAC 32-byte tại thư mục user của OS (tự động di chuyển khóa cũ từ .sen/.secret_key).
+// EnsureProjectHMACKey đọc hoặc sinh mới khóa bí mật HMAC 32-byte tại thư mục khóa của OS. Không bao giờ nhận khóa
+// .sen/.secret_key trong workspace (agent tự ghi được tệp đó); khóa cũ chỉ được di trú qua `sen status --rekey-hmac` trên TTY.
 func EnsureProjectHMACKey(root string) ([]byte, error) {
+	if key, err := readExistingProjectHMACKey(root); err == nil {
+		return key, nil
+	}
 	osKeyPath, err := ProjectHMACKeyPath(root)
 	if err != nil {
 		return nil, err
 	}
-	if key, rErr := os.ReadFile(osKeyPath); rErr == nil && len(key) >= 32 {
-		return key, nil
-	}
-
-	// Tương thích ngược: tự động di chuyển khóa cũ từ .sen/.secret_key ra ngoài workspace nếu tồn tại.
-	legacyPath := filepath.Join(root, ".sen", ".secret_key")
-	if legacyPath != osKeyPath {
-		if legacyKey, lErr := os.ReadFile(legacyPath); lErr == nil && len(legacyKey) >= 32 {
-			if mErr := os.MkdirAll(filepath.Dir(osKeyPath), 0o700); mErr == nil {
-				if wErr := os.WriteFile(osKeyPath, legacyKey, 0o600); wErr == nil {
-					_ = os.Remove(legacyPath)
-					return legacyKey, nil
-				}
-			}
-			return legacyKey, nil
-		}
-	}
-
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(osKeyPath), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(osKeyPath, key, 0o600); err != nil {
+	if err := WriteFileAtomic(osKeyPath, key, 0o600); err != nil {
 		return nil, err
 	}
 	return key, nil
+}
+
+// MigrateLegacySecretKey chuyển khóa kiểu cũ .sen/.secret_key ra thư mục khóa của OS khi dự án chưa có khóa OS; chỉ gọi từ
+// `sen status --rekey-hmac` (lệnh buộc người dùng gõ ở terminal). Trả về true nếu đã di trú.
+func MigrateLegacySecretKey(root string) (bool, error) {
+	if _, err := readExistingProjectHMACKey(root); err == nil {
+		return false, nil
+	}
+	legacyPath := filepath.Join(root, ".sen", ".secret_key")
+	legacyKey, err := os.ReadFile(legacyPath)
+	if err != nil || len(legacyKey) < 32 {
+		return false, nil
+	}
+	osKeyPath, err := ProjectHMACKeyPath(root)
+	if err != nil {
+		return false, err
+	}
+	if err := WriteFileAtomic(osKeyPath, legacyKey, 0o600); err != nil {
+		return false, err
+	}
+	_ = os.Remove(legacyPath)
+	return true, nil
+}
+
+// WriteFileAtomic ghi tệp qua tệp tạm cùng thư mục, fsync rồi đổi tên đè lên đích, để tiến trình đọc song song không bao giờ
+// thấy nội dung ghi dở (nguyên nhân báo tamper giả khi hai hook chạy cùng lúc).
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		cleanup()
+		return err
+	}
+	// Windows có thể từ chối đổi tên khi tiến trình khác đang mở tệp đích để đọc: thử lại vài lần trong thời gian ngắn.
+	var rErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		if rErr = os.Rename(tmpName, path); rErr == nil {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cleanup()
+	return rErr
+}
+
+// configLockStale là tuổi tối đa của tệp khóa ghi cấu hình; quá hạn nghĩa là tiến trình ghi đã chết giữa chừng.
+const configLockStale = 10 * time.Second
+
+// acquireConfigLock giữ khóa liên tiến trình .sen/config.lock trong lúc ghi bộ 3 tệp cấu hình (hai hook chạy song song
+// không được xen kẽ config.json của bên này với config.sha256 của bên kia).
+func acquireConfigLock(senDir string) (func(), error) {
+	lock := filepath.Join(senDir, "config.lock")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(lock) }, nil
+		}
+		if fi, sErr := os.Stat(lock); sErr == nil && time.Since(fi.ModTime()) > configLockStale {
+			_ = os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("another sen process is writing .sen/config.json (config.lock busy)")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+// waitConfigLock chờ tối đa d cho tới khi không còn tiến trình nào đang ghi cấu hình (bỏ qua khóa quá hạn).
+func waitConfigLock(root string, d time.Duration) {
+	lock := filepath.Join(root, ".sen", "config.lock")
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		fi, err := os.Stat(lock)
+		if err != nil || time.Since(fi.ModTime()) > configLockStale {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 }
 
 // ComputeHMAC tính mã xác thực HMAC-SHA256 dạng chuỗi thập lục phân viết thường.
@@ -236,8 +340,25 @@ func VerifyHMAC(data, key []byte, expectedHex string) bool {
 	return hmac.Equal(m.Sum(nil), got)
 }
 
+// configVerifyRetryDelay là khoảng chờ trước lần đọc lại duy nhất khi chữ ký không khớp (tránh kết luận tamper giữa lúc tiến trình khác đang ghi).
+var configVerifyRetryDelay = 60 * time.Millisecond
+
 // VerifySignedConfig kiểm tra nghiêm ngặt .sen/config.json, .sen/config.sha256 và bắt buộc .sen/config.hmac (chống hạ cấp HMAC).
+// Lần đầu không khớp thì chờ tiến trình đang ghi (nếu có) và đọc lại đúng một lần rồi mới kết luận tamper.
+// Trả về exists=false, err=nil khi cả 3 tệp đều vắng: bên gọi muốn ghi cấu hình phải tự kiểm dấu vết dự án cũ (khóa, bản sao)
+// trước khi coi đây là dự án mới (xem bridge.ConfigAbsenceTamperReason).
 func VerifySignedConfig(root string) (*RuntimeConfig, bool, error) {
+	cfg, exists, err := verifySignedConfigOnce(root)
+	if err == nil {
+		return cfg, exists, nil
+	}
+	waitConfigLock(root, time.Second)
+	time.Sleep(configVerifyRetryDelay)
+	return verifySignedConfigOnce(root)
+}
+
+// verifySignedConfigOnce là một lần đọc và đối chiếu bộ 3 tệp cấu hình đã ký.
+func verifySignedConfigOnce(root string) (*RuntimeConfig, bool, error) {
 	cfgPath := filepath.Join(root, ".sen", "config.json")
 	sumPath := filepath.Join(root, ".sen", "config.sha256")
 	hmacPath := filepath.Join(root, ".sen", "config.hmac")
@@ -282,7 +403,8 @@ func VerifySignedConfig(root string) (*RuntimeConfig, bool, error) {
 	return &cfg, true, nil
 }
 
-// SaveSignedConfig ghi .sen/config.json kèm chữ ký .sen/config.sha256 và .sen/config.hmac bằng khóa OS-level.
+// SaveSignedConfig ghi .sen/config.json kèm chữ ký .sen/config.sha256 và .sen/config.hmac bằng khóa OS-level: giữ khóa
+// liên tiến trình, ghi từng tệp nguyên tử (tệp tạm + fsync + rename) rồi lưu bản sao đã ký ra thư mục khóa ngoài workspace.
 func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 	senDir := filepath.Join(root, ".sen")
 	if err := os.MkdirAll(senDir, 0o755); err != nil {
@@ -293,21 +415,96 @@ func SaveSignedConfig(root string, cfg RuntimeConfig) error {
 		return err
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(filepath.Join(senDir, "config.json"), data, 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(senDir, "config.sha256"), []byte(sha256HexBytes(data)+"\n"), 0o644); err != nil {
-		return err
-	}
+	// Lấy khóa trước khi ghi: không xác định được thư mục khóa thì không ghi gì (tránh để lại config không có chữ ký).
 	key, err := EnsureProjectHMACKey(root)
 	if err != nil {
 		return err
 	}
+	release, err := acquireConfigLock(senDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := WriteFileAtomic(filepath.Join(senDir, "config.json"), data, 0o644); err != nil {
+		return err
+	}
+	if err := WriteFileAtomic(filepath.Join(senDir, "config.sha256"), []byte(sha256HexBytes(data)+"\n"), 0o644); err != nil {
+		return err
+	}
 	mac := ComputeHMAC(data, key)
-	return os.WriteFile(filepath.Join(senDir, "config.hmac"), []byte(mac+"\n"), 0o600)
+	if err := WriteFileAtomic(filepath.Join(senDir, "config.hmac"), []byte(mac+"\n"), 0o600); err != nil {
+		return err
+	}
+	return writeSignedConfigBackup(root, data, key)
 }
 
-// readExistingProjectHMACKey đọc khóa HMAC hiện có (ưu tiên khóa chuẩn EvalSymlinks, tự đồng bộ từ đường dẫn Junction cũ hoặc .secret_key).
+// configBackupPayload là dữ liệu được ký cho bản sao cấu hình ngoài workspace (gắn đường dẫn dự án để không dùng chéo dự án).
+func configBackupPayload(root string, raw []byte) []byte {
+	return append([]byte("configbak:v1|"+PathKey(canonicalProjectPath(root))+"|"), raw...)
+}
+
+// ConfigBackupPath trả về đường dẫn bản sao cấu hình đã ký cạnh khóa HMAC của dự án (ngoài workspace).
+func ConfigBackupPath(root string) (string, error) {
+	keyPath, err := ProjectHMACKeyPath(root)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + ".config.bak", nil
+}
+
+// writeSignedConfigBackup ghi "v1:<hmac>\n<config.json>" vào bản sao ngoài workspace: vừa là bằng chứng dự án đã từng có
+// cấu hình ký (xóa cả 3 tệp trong .sen không xóa được dấu vết), vừa là bản tốt gần nhất cho `sen status --repair-config`.
+func writeSignedConfigBackup(root string, raw, key []byte) error {
+	path, err := ConfigBackupPath(root)
+	if err != nil {
+		return err
+	}
+	sig := ComputeHMAC(configBackupPayload(root, raw), key)
+	return WriteFileAtomic(path, append([]byte("v1:"+sig+"\n"), raw...), 0o600)
+}
+
+// ReadSignedConfigBackup đọc bản sao cấu hình ngoài workspace và chỉ trả về khi chữ ký HMAC khớp khóa hiện có của dự án.
+func ReadSignedConfigBackup(root string) (*RuntimeConfig, []byte, error) {
+	path, err := ConfigBackupPath(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	blob, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	nl := strings.IndexByte(string(blob), '\n')
+	if nl < 0 || !strings.HasPrefix(string(blob[:nl]), "v1:") {
+		return nil, nil, fmt.Errorf("config backup has an unknown format")
+	}
+	sig, raw := strings.TrimPrefix(strings.TrimSpace(string(blob[:nl])), "v1:"), blob[nl+1:]
+	key, err := readExistingProjectHMACKey(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !VerifyHMAC(configBackupPayload(root, raw), key, sig) {
+		return nil, nil, fmt.Errorf("config backup HMAC signature mismatch")
+	}
+	var cfg RuntimeConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, nil, fmt.Errorf("config backup is not valid JSON: %w", err)
+	}
+	return &cfg, raw, nil
+}
+
+// ConfigBackupExists báo bản sao cấu hình ngoài workspace còn tồn tại (không cần chữ ký hợp lệ: chỉ dùng làm dấu vết dự án cũ).
+func ConfigBackupExists(root string) bool {
+	path, err := ConfigBackupPath(root)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(path)
+	return err == nil
+}
+
+// readExistingProjectHMACKey đọc khóa HMAC hiện có CHỈ từ thư mục khóa ngoài workspace (đường dẫn chuẩn EvalSymlinks, hoặc
+// đường dẫn Junction cũ được tự đồng bộ). Không bao giờ nhận .sen/.secret_key trong dự án hay ở thư mục cha: agent tự ghi được
+// tệp đó kèm config tự ký để bật tự hành mà không cần chạm thư mục khóa.
 func readExistingProjectHMACKey(root string) ([]byte, error) {
 	// Bước 1: Kiểm tra khóa tại đường dẫn vật lý đã phân giải EvalSymlinks.
 	osKeyPath, err := ProjectHMACKeyPath(root)
@@ -322,18 +519,12 @@ func readExistingProjectHMACKey(root string) ([]byte, error) {
 	if rawKeyPath, rawErr := rawProjectHMACKeyPath(root); rawErr == nil && rawKeyPath != "" && rawKeyPath != osKeyPath {
 		if key, rErr := os.ReadFile(rawKeyPath); rErr == nil && len(key) >= 32 {
 			if osKeyPath != "" {
-				_ = os.MkdirAll(filepath.Dir(osKeyPath), 0o700)
-				_ = os.WriteFile(osKeyPath, key, 0o600)
+				_ = WriteFileAtomic(osKeyPath, key, 0o600)
 			}
 			return key, nil
 		}
 	}
-	legacyPath := filepath.Join(root, ".sen", ".secret_key")
-	key, err := os.ReadFile(legacyPath)
-	if err != nil || len(key) < 32 {
-		return nil, fmt.Errorf("project HMAC key missing")
-	}
-	return key, nil
+	return nil, fmt.Errorf("project HMAC key missing")
 }
 
 // sha256HexBytes tính mã băm SHA-256 dạng chuỗi thập lục phân viết thường.
@@ -365,7 +556,7 @@ func WriteLedgerAnchor(root, lastEvidenceHash, lastGovernanceHash string) error 
 	if err := os.MkdirAll(filepath.Dir(anchorPath), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(anchorPath, []byte(mac+"\n"), 0o600)
+	return WriteFileAtomic(anchorPath, []byte(mac+"\n"), 0o600)
 }
 
 // VerifyLedgerAnchor xác thực chữ ký HMAC của mốc đầu chuỗi evidence & ssds_governance để chống tính lại toàn chuỗi SHA-256 trái phép.
@@ -404,7 +595,7 @@ func ComputeProjectMirrorHMAC(root, label, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	payload := fmt.Sprintf("mirror:v1|%s|%s|%s", strings.TrimSpace(label), strings.TrimSpace(value), PathKey(canonicalProjectPath(root)))
+	payload := fmt.Sprintf("mirror:v2|%s|%s|%s", strings.TrimSpace(label), strings.TrimSpace(value), PathKey(canonicalProjectPath(root)))
 	return ComputeHMAC([]byte(payload), key), nil
 }
 
@@ -414,7 +605,7 @@ func VerifyProjectMirrorHMAC(root, label, value, sig string) bool {
 	if err != nil {
 		return false
 	}
-	payload := fmt.Sprintf("mirror:v1|%s|%s|%s", strings.TrimSpace(label), strings.TrimSpace(value), PathKey(canonicalProjectPath(root)))
+	payload := fmt.Sprintf("mirror:v2|%s|%s|%s", strings.TrimSpace(label), strings.TrimSpace(value), PathKey(canonicalProjectPath(root)))
 	return VerifyHMAC([]byte(payload), key, sig)
 }
 
@@ -432,7 +623,11 @@ func RekeyLegacyHMAC(root string, st *storage.Store) error {
 	}
 	// Xác thực tệp cấu hình gốc khớp hoàn toàn SHA-256 để chống chỉnh sửa lén trước khi ký lại HMAC.
 	if strings.TrimSpace(string(sumBytes)) != sha256HexBytes(raw) {
-		return fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected; rekey refused)")
+		return fmt.Errorf(".sen/config.json integrity hash mismatch (tampering detected; rekey refused; run `sen status --repair-config` in an interactive terminal)")
+	}
+	// Dự án v1.2 còn khóa .sen/.secret_key: chỉ đường này (người dùng gõ ở terminal) mới được chuyển khóa đó ra thư mục khóa OS.
+	if _, err := MigrateLegacySecretKey(root); err != nil {
+		return err
 	}
 	if st != nil {
 		if err := st.VerifyEvidenceChain(); err != nil {

@@ -292,8 +292,13 @@ func cmdStatus(cwd string, args []string, stdout io.Writer) error {
 	decideFlag := fs.String("decide", "", "approve/reject deferred decisions: D-1=approve,D-2=reject or all=approve (human-only)")
 	setTimeout := fs.Int("set-timeout", 0, "set the signed verify/done subprocess timeout in seconds (30-7200; requires human confirmation)")
 	checkCIEvidence := fs.Bool("check-ci-evidence", false, "verify signed evidence chain and P6 security-audit PASS verdict for server-side CI gate (H2)")
+	repairConfig := fs.Bool("repair-config", false, "human-only: show the diff, re-sign .sen/config.json with safe values (autonomy off) and archive the tamper log")
 	if err := fs.Parse(reorderFlagsFirst(args, map[string]bool{"autonomy": true, "decide": true, "set-timeout": true})); err != nil {
 		return err
+	}
+	// Lối phục hồi cấu hình hỏng/bị xóa chạy trước mọi bước nạp cấu hình khác (các bước đó sẽ thất bại khi chữ ký hỏng).
+	if *repairConfig {
+		return runRepairConfig(root, st, stdout)
 	}
 	// Cổng kiểm chứng phía server CI (H2): xác thực chuỗi bằng chứng và biên bản P6 security-audit PASS rồi thoát ngay.
 	if *checkCIEvidence {
@@ -431,6 +436,12 @@ func handleAutonomyFlags(root, autonomyVal, decideSpec string, listDecisions boo
 			return err
 		}
 		cfg.Autonomy = v
+		// Nonce mới cho mỗi lần bật/tắt: bản sao ngoài workspace của lần trước không còn khớp cấu hình hiện tại.
+		nonce, nErr := newAutonomyNonce()
+		if nErr != nil {
+			return nErr
+		}
+		cfg.AutonomyNonce = nonce
 		if err := saveConfig(root, cfg); err != nil {
 			return err
 		}

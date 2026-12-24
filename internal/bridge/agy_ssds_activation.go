@@ -85,6 +85,7 @@ func shouldAttemptAutoSSDS(st *storage.Store) bool {
 // autoBootstrapAndInjectSSDS tự động tạo sổ cái .sen/state.db, chạy kiểm toán Brownfield (nếu có) và bơm Workflow Declaration (§3.4).
 func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds.DetectionResult, stdout io.Writer) error {
 	effSt := st
+	var bootstrapErr error
 	if effSt == nil {
 		if err := os.MkdirAll(filepath.Join(root, ".sen", "snapshots"), 0o755); err != nil {
 			return writeJSON(stdout, map[string]any{})
@@ -96,7 +97,8 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 		defer func() { _ = opened.Close() }()
 		effSt = opened
 		_ = workspace.CaptureBaseline(effSt, root)
-		_ = WriteSignedSSDSConfigFailClosed(root, "", ssds.BundledLatestVersion, nil)
+		// Lỗi ở đây (cấu hình bị xóa/sửa trong dự án còn dấu vết cũ) đã được ghi tamper; giữ lại để báo cho người dùng cùng lần ghi sau.
+		bootstrapErr = WriteSignedSSDSConfig(root, "", ssds.BundledLatestVersion, nil)
 	}
 	if det.HasExistingCode {
 		_, _ = ssds.AuditBrownfieldProject(effSt, root)
@@ -110,7 +112,10 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 	if expAuth {
 		expPtr = &expAuth
 	}
-	ssdsTamperErr := WriteSignedSSDSConfigFailClosed(root, proj.ProjectID, proj.AppliedSSDSVersion, expPtr)
+	ssdsTamperErr := WriteSignedSSDSConfig(root, proj.ProjectID, proj.AppliedSSDSVersion, expPtr)
+	if ssdsTamperErr == nil && bootstrapErr != nil {
+		ssdsTamperErr = bootstrapErr
+	}
 	_ = savePromptIfChanged(root, prompt)
 	_ = ssds.SyncProjectStateFiles(effSt, root)
 
@@ -126,7 +131,7 @@ func autoBootstrapAndInjectSSDS(st *storage.Store, root, prompt string, det ssds
 	decl := ssds.FormatActivationDeclaration(proj, phases, ssds.BundledLatestVersion)
 	tamperBanner := ""
 	if ssdsTamperErr != nil {
-		tamperBanner = "\nSECURITY TAMPER ALERT: .sen/config.json failed HMAC verification; hook refused to re-sign it. Inspect changes and run `sen init` in an interactive terminal to rebuild & re-sign the config and clear the tamper log.\n"
+		tamperBanner = "\n" + ConfigTamperAlert
 	}
 	directive := fmt.Sprintf(
 		"MANDATORY USER NOTIFICATION: Display the above [SSDS v%s — Đã kích hoạt tự động] Workflow Declaration banner to the user at the start of your reply, and execute Phase %s as %s (production code edits are physically locked until upstream gates/approvals pass).%s",

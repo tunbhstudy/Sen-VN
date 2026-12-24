@@ -61,11 +61,9 @@ func recordHarnessWiring(root string, harnesses []string) error {
 	sort.Strings(list)
 	data, _ := json.Marshal(map[string]any{"harnesses": list})
 	if mirror := harnessMirrorPath(root, ".harness.json"); mirror != "" {
-		if err := os.MkdirAll(filepath.Dir(mirror), 0o700); err == nil {
-			_ = os.WriteFile(mirror, data, 0o600)
-		}
+		_ = workspace.WriteFileAtomic(mirror, data, 0o600)
 	}
-	return os.WriteFile(harnessRecordPath(root), data, 0o600)
+	return workspace.WriteFileAtomic(harnessRecordPath(root), data, 0o600)
 }
 
 // readHarnessList đọc danh sách Harness từ một tệp ghi nhận (rỗng nếu thiếu/hỏng).
@@ -122,25 +120,77 @@ func RecordHarnessTamper(root string, problems []string) {
 	if _, err := os.Stat(filepath.Join(root, ".sen")); err != nil {
 		return
 	}
-	line := fmt.Sprintf("%s %s\n", time.Now().UTC().Format(time.RFC3339), strings.Join(problems, "; "))
+	msg := strings.Join(problems, "; ")
+	line := fmt.Sprintf("%s %s\n", time.Now().UTC().Format(time.RFC3339), msg)
 	for _, path := range []string{harnessTamperLogPath(root), harnessMirrorPath(root, ".harness_tamper.log")} {
 		if path == "" {
 			continue
 		}
-		_ = os.MkdirAll(filepath.Dir(path), 0o700)
-		if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-			_, _ = f.WriteString(line)
-			_ = f.Close()
+		// Cùng một vấn đề lặp lại ở mỗi lần gọi hook chỉ ghi một dòng (nhật ký không phình vô hạn); vấn đề mới vẫn được nối.
+		if lastTamperMessage(path) == msg {
+			continue
 		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			fmt.Fprintf(os.Stderr, "[SEN] warning: cannot record tamper event in %s: %v\n", path, err)
+			continue
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[SEN] warning: cannot record tamper event in %s: %v\n", path, err)
+			continue
+		}
+		if _, err := f.WriteString(line); err != nil {
+			fmt.Fprintf(os.Stderr, "[SEN] warning: cannot record tamper event in %s: %v\n", path, err)
+		}
+		_ = f.Close()
 	}
 }
 
-// ClearHarnessTamper xóa nhật ký dính (cả bản sao) sau khi người dùng chạy lại `sen init` để khôi phục hook.
-func ClearHarnessTamper(root string) {
-	_ = os.Remove(harnessTamperLogPath(root))
-	if mirror := harnessMirrorPath(root, ".harness_tamper.log"); mirror != "" {
-		_ = os.Remove(mirror)
+// lastTamperMessage trả về phần nội dung (bỏ dấu thời gian) của dòng cuối trong nhật ký tamper, rỗng nếu không có.
+func lastTamperMessage(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
 	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if i := strings.IndexByte(last, ' '); i > 0 {
+		return last[i+1:]
+	}
+	return ""
+}
+
+// ClearHarnessTamper lưu trữ nhật ký dính (cả bản sao) thành harness_tamper.<thời điểm>.archived.log thay vì xóa, để bằng
+// chứng tamper vẫn còn sau khi người dùng phục hồi (`sen init` hoặc `sen status --repair-config` ở terminal).
+func ClearHarnessTamper(root string) {
+	_ = ArchiveHarnessTamper(root)
+}
+
+// ArchiveHarnessTamper đổi tên nhật ký tamper trong .sen và bản sao ngoài workspace thành `*.<YYYYMMDD-HHMMSS>.archived.log`
+// và trả về danh sách tệp đã lưu trữ.
+func ArchiveHarnessTamper(root string) []string {
+	stamp := time.Now().UTC().Format("20060102-150405")
+	var archived []string
+	for _, path := range []string{harnessTamperLogPath(root), harnessMirrorPath(root, ".harness_tamper.log")} {
+		if path == "" {
+			continue
+		}
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		base := strings.TrimSuffix(path, ".log")
+		dst := base + "." + stamp + ".archived.log"
+		for n := 1; ; n++ {
+			if _, err := os.Stat(dst); os.IsNotExist(err) {
+				break
+			}
+			dst = fmt.Sprintf("%s.%s-%d.archived.log", base, stamp, n)
+		}
+		if err := os.Rename(path, dst); err == nil {
+			archived = append(archived, dst)
+		}
+	}
+	return archived
 }
 
 // HarnessTamperEvents trả về số sự kiện còn trong nhật ký dính (lấy số lớn hơn giữa bản trong .sen và bản sao ngoài workspace) để sen init báo rõ đã xóa hay chưa.
@@ -196,14 +246,10 @@ func CheckHarnessWiring(root string) []string {
 		}
 		problems = append(problems, missingSenHookEvents(root, h, rel, raw)...)
 	}
-	// Bước 2: Tệp thực thi tên sen ở gốc dự án sẽ được Windows ưu tiên hơn PATH khi hook gọi `sen` trần -> coi là can thiệp.
+	// Bước 2: Tệp thực thi tên sen ở gốc dự án (thư mục làm việc của hook Claude/Codex) hoặc trong .agents\ (Antigravity chạy
+	// hook qua `cmd /c` với thư mục làm việc là thư mục chứa hooks.json) được cmd.exe ưu tiên hơn PATH khi hook gọi `sen` trần.
 	if len(recorded) > 0 {
-		for _, name := range shadowingSenNames() {
-			path := filepath.Join(root, name)
-			if fi, err := os.Stat(path); err == nil && !fi.IsDir() && !sameAsRunningSen(path) {
-				problems = append(problems, fmt.Sprintf("project root contains %s, which would shadow the real sen binary in hook commands", name))
-			}
-		}
+		problems = append(problems, shadowingSenProblems(root)...)
 	}
 	// Bước 3: Cấu hình Claude (dự án, settings.local.json và toàn cục ~/.claude khi đã nối hook) không được tắt hook, tự đặt biến SEN_* hay thêm hook lạ vượt quyền.
 	claudeFiles := []string{filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".claude", "settings.local.json")}
@@ -676,5 +722,5 @@ func HarnessWiringError(root string) error {
 	if len(problems) == 0 {
 		return nil
 	}
-	return fmt.Errorf("Sen harness hooks were tampered with: %s. Review the changes, then re-run `sen init` yourself in an interactive terminal to restore hooks and clear the tamper log", strings.Join(problems, "; "))
+	return fmt.Errorf("Sen harness hooks or config were tampered with: %s. Review the changes, then yourself in an interactive terminal re-run `sen init` to restore hooks (this archives the tamper log), or `sen status --repair-config` if .sen/config.json fails verification or was deleted", strings.Join(problems, "; "))
 }
