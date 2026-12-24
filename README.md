@@ -128,6 +128,15 @@ For complete options and detailed environment setup, visit [**Setup Hub (docs/in
 - **Conversation Auto-Archive (`sen archive`):** after 4 hours of inactivity, Sen summarizes each Antigravity, Claude Code, or Codex conversation into a single secret-scrubbed `.senchat.md` file (turn-by-turn timeline + lossless replay) for cloud backup via `--dir` or `rclone` (`--rclone-remote`), driven by Stop-hook sweeps and `sen archive schedule --install` (Windows Task Scheduler) and restored on any new machine with `sen archive restore <file>`.
 - **Diagnostics, Safe Uninstall, Web Profiles, GitLab CI & MCP (`sen doctor`, `sen uninstall`, `sen mcp`):** `sen doctor` audits binary/PATH/HMAC keys/hooks/archive health; `sen uninstall [--global] [--confirm]` cleanly strips Sen hooks while keeping user hooks; `--profile web-public|web-internal` and `--web-guard auto|on|off` let internal dashboards skip public SEO/anti-inspect without weakening core security (`SEN-STD-SEC-001` also checks dynamic `fetch()` SSRF redirects, and `SEN-STD-CODE-001` now covers `.rs`, `.cs`, `.java`, `.dart`); `sen done --watch-ci` supports GitLab CI via `glab`; and `sen mcp` serves a lightweight JSON-RPC 2.0 MCP server over stdin/stdout.
 - **Anti-Fake Test Gates & Multi-Phase Cross-Model Mission (v1.10.0):** `sen mission start` adds 2-phase (`WF_FAST`) and 3-phase (`WF_STANDARD`/`WF_CRITICAL`) orchestration with automatic cross-model Independent Reviewer (`--reviewer`, `--workflow`, `--max-turns`) and runner-signed HMAC review evidence; `sen verify`/`sen done` enforce structured `go test -json`/JUnit XML parsing, new skip/`.only` detection, bugfix red-before-green, diff coverage, locked runner configs, and server-side CI evidence checks via `sen status --check-ci-evidence` — see [Release Notes v1.10.0](docs/releases/v1.10.0.md).
+- **Security Hotfix (v1.10.1):**
+  - `sen status --repair-config` is the only way back from a broken or deleted config. Only a human in an interactive terminal can run it. Add `--keep-current` to keep the current file; Sen first shows what it loosens against the last signed backup, marked `LOOSENED`.
+  - Every save stamps a growing `config_generation`, so an older signed config copied back is detected.
+  - Non-Sen hooks are signed only with `sen status --accept-hooks`.
+  - Lowering `sen init --mode`, `--seo` or `--comments` needs a human code.
+  - The key-directory guard normalizes `$HOME`, `~` and `USERPROFILE`, and does not allow commands that use find `-o`/`-not`. Known limits such as `Get-PSDrive` scans are listed in the release notes.
+  - Test suites isolate the home directory with `SEN_TEST_HOME_DIR`.
+  
+  See [Release Notes v1.10.1](docs/releases/v1.10.1.md).
 
 ---
 

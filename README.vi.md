@@ -123,6 +123,15 @@ Xem đầy đủ các tùy chọn tại [**Setup Hub (docs/installation/README.m
 - **Tự Động Tóm Tắt & Sao Lưu Hội Thoại (`sen archive`):** sau 4 giờ không có tương tác mới, Sen tự tóm tắt từng cuộc trò chuyện Antigravity, Claude Code, Codex thành đúng 1 tệp `.senchat.md` đã ẩn bí mật (diễn biến từng vòng không mất chi tiết + bản ghi khôi phục toàn phần) để đẩy lên cloud qua `--dir` hoặc `rclone` (`--rclone-remote`), chạy bằng cả hook `Stop` lẫn Windows Task Scheduler (`sen archive schedule --install`), và tái hiện trên máy mới bằng `sen archive restore <file>`.
 - **Chẩn Đoán, Gỡ Sạch, Profile Web Nội Bộ, GitLab CI & MCP (`sen doctor`, `sen uninstall`, `sen mcp`):** `sen doctor` kiểm tra toàn bộ nhị phân/PATH/khóa HMAC/hook/archive; `sen uninstall [--global] [--confirm]` gỡ sạch hook Sen mà giữ nguyên hook người dùng; `--profile web-public|web-internal` và `--web-guard auto|on|off` cho phép dashboard/app nội bộ bỏ qua SEO và anti-inspect nhưng vẫn giữ trọn an ninh lõi (`SEN-STD-SEC-001` bổ sung chặn `fetch()` SSRF, `SEN-STD-CODE-001` hỗ trợ thêm `.rs`, `.cs`, `.java`, `.dart`); `sen done --watch-ci` hỗ trợ thêm GitLab CI qua `glab`; và `sen mcp` cung cấp máy chủ MCP JSON-RPC 2.0 gọn nhẹ qua stdin/stdout.
 - **Hệ Cổng Chống Test Giả & `sen mission` Đa Pha Chéo Model (v1.10.0):** `sen mission start` hỗ trợ điều phối 2 pha (`WF_FAST`) và 3 pha (`WF_STANDARD`/`WF_CRITICAL`) với Independent Reviewer tự động chọn khác model (`--reviewer`, `--workflow`, `--max-turns`) và biên bản review ký HMAC từ runner; `sen verify`/`sen done` bổ sung phân tích `go test -json`/JUnit XML, chặn thêm mới `t.Skip`/`.only`, red-before-green cho bugfix, diff coverage, khóa cấu hình runner, và cổng kiểm chứng bằng chứng phía server CI `sen status --check-ci-evidence` — xem [Release Notes v1.10.0](docs/releases/v1.10.0.md).
+- **Hotfix Bảo Mật (v1.10.1):**
+  - `sen status --repair-config` là lối phục hồi duy nhất khi config hỏng hoặc bị xóa, và chỉ người ở terminal tương tác chạy được. Thêm `--keep-current` để giữ tệp hiện tại; Sen sẽ hiện trước những gì bị nới lỏng so với bản sao đã ký, đánh dấu `LOOSENED`.
+  - Mỗi lần lưu ghi một `config_generation` tăng dần, nên config cũ đã ký bị chép lại sẽ bị phát hiện.
+  - Hook không phải của Sen chỉ được ký bằng `sen status --accept-hooks`.
+  - Hạ `sen init --mode`, `--seo` hay `--comments` cần mã của người.
+  - Guard thư mục khóa chuẩn hóa `$HOME`, `~` và `USERPROFILE`, và không cho qua lệnh dùng find `-o`/`-not`. Các giới hạn đã biết (như quét `Get-PSDrive`) được liệt kê trong release notes.
+  - Bộ test cô lập thư mục home bằng `SEN_TEST_HOME_DIR`.
+  
+  Xem [Release Notes v1.10.1](docs/releases/v1.10.1.md).
 
 ---
 
